@@ -15,17 +15,19 @@ import { ReviewPage } from './ReviewPage';
 import { usePassLive } from './usePassLive';
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'cards' | 'approve' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl'>;
+  api: Pick<ProductionApi, 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
   onBack: (batchId: number | null) => void;
+  /** Opens one pipeline on the Pipeline tab, from the pipeline name in the card's stage panel. */
+  onOpenPipeline?: (pipelineId: number) => void;
 }
 
 const NO_PIPELINES: PipelineChoice[] = [];
 
 /** The review page of one card: finds it on the board, keeps it fresh and runs its actions. */
-export function ReviewRoute({ api, cardId, onBack }: ReviewRouteProps) {
+export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRouteProps) {
   const board = useBoard(api);
   const action = useAction();
   const pipelines = useLoad(() => api.pipelines(), []);
@@ -93,7 +95,7 @@ export function ReviewRoute({ api, cardId, onBack }: ReviewRouteProps) {
         { label: lastSegment(card.folder) },
       ]}
       clipCount={clipCount}
-      flow={<PassFlow card={card} pass={live.pass} now={live.now} />}
+      flow={<PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={(index) => act(() => api.rerunFrom(card.passId, index))} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} />}
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={setOpenClip} />}
       clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={setOpenClip} />}
       editor={editing ? (

@@ -31,6 +31,21 @@ export class ProductionApi extends HttpClient {
     return this.send<StageHandoff>(`${BASE}/passes/${passId}/approve`, 'POST', {});
   }
 
+  /** Runs a card again from one stage (counting enabled stages from 0), without making the video again. */
+  rerunFrom(passId: number, stageIndex: number): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex });
+  }
+
+  /** Uses a stored version of a clip's cut points in this card and runs the card again. confirm is needed once the card is in Review or Approved. */
+  chooseCutVersion(passId: number, clip: string, version: number, confirm: boolean): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/cut-versions`, 'POST', { clip, version, confirm });
+  }
+
+  /** Sends one clip (or every clip, with no clip) to the model again as a new version and runs the card again. */
+  resendCuts(passId: number, clip: string | null, confirm: boolean): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/cut-versions/resend`, 'POST', { clip, confirm });
+  }
+
   /** Answers a blocked pass. picks are the clips kept, when the stop was Review by hand. */
   resolve(passId: number, choice: string, picks?: number[], caption?: string): Promise<Pass> {
     return this.send<Pass>(`${BASE}/passes/${passId}/resolve`, 'POST', { choice, ...(picks === undefined ? {} : { picks }), ...(caption === undefined ? {} : { caption }) });

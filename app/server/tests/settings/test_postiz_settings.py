@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from collector_server.production.postiz_client import Channel, Folder, Pipeline, PostizError
 from collector_server.settings.app_settings import AppSettings
-from collector_server.settings.postiz_settings import POSTIZ_KEY, POSTIZ_URL, build_postiz_router
+from collector_server.settings.postiz_settings import POSTIZ_KEY, POSTIZ_LOCAL_URL, POSTIZ_URL, active_url, build_postiz_router
 
 
 class FakeClient:
@@ -44,7 +44,7 @@ def api(db):
 def test_put_stores_full_url_and_hides_key(api):
     saved = api.client.put("/api/settings/postiz", json={"url": "postiz.example", "key": "abcd1234"})
     assert saved.status_code == 200
-    assert saved.json() == {"url": "https://postiz.example/api", "keySet": True, "keyHint": "...1234"}
+    assert saved.json() == {"url": "https://postiz.example/api", "localUrl": None, "keySet": True, "keyHint": "...1234"}
     assert "abcd1234" not in saved.text and "abcd1234" not in api.client.get("/api/settings/postiz").text
     assert api.store.get(POSTIZ_URL) == "https://postiz.example/api" and api.store.get(POSTIZ_KEY) == "abcd1234"
 
@@ -57,7 +57,7 @@ def test_empty_string_removes_key_and_none_leaves_it(api):
     api.client.put("/api/settings/postiz", json={"url": "postiz.example", "key": "abcd1234"})
     assert api.client.put("/api/settings/postiz", json={"url": "other.example"}).json()["keySet"] is True
     removed = api.client.put("/api/settings/postiz", json={"key": ""}).json()
-    assert removed == {"url": "https://other.example/api", "keySet": False, "keyHint": None}
+    assert removed == {"url": "https://other.example/api", "localUrl": None, "keySet": False, "keyHint": None}
 
 
 def test_channels_and_folders_need_setup(api):
@@ -90,3 +90,21 @@ def test_pipelines_list_names_with_their_channels(api):
     assert api.client.get("/api/settings/postiz/pipelines").status_code == 409
     api.client.put("/api/settings/postiz", json={"url": "postiz.example", "key": "abcd1234"})
     assert api.client.get("/api/settings/postiz/pipelines").json() == [{"id": "p1", "name": "Class Highlights", "channels": [{"id": "c1", "name": "London Parkour", "identifier": "instagram"}]}]
+
+
+def test_local_address_is_saved_and_preferred(api):
+    api.client.put("/api/settings/postiz", json={"url": "postiz.example", "key": "abcd1234"})
+    assert api.store.get(POSTIZ_URL) == "https://postiz.example/api"
+    assert active_url(api.store) == "https://postiz.example/api"
+    saved = api.client.put("/api/settings/postiz", json={"localUrl": "192.168.1.20:5000"})
+    assert saved.json()["localUrl"] == "http://192.168.1.20:5000/api"
+    assert api.store.get(POSTIZ_LOCAL_URL) == "http://192.168.1.20:5000/api"
+    assert active_url(api.store) == "http://192.168.1.20:5000/api"
+    api.client.post("/api/settings/postiz/test")
+    assert FakeClient.made[-1] == ("http://192.168.1.20:5000/api", "abcd1234")
+    assert api.client.put("/api/settings/postiz", json={"localUrl": ""}).json()["localUrl"] is None
+    assert active_url(api.store) == "https://postiz.example/api"
+
+
+def test_a_public_http_local_address_is_refused(api):
+    assert api.client.put("/api/settings/postiz", json={"localUrl": "http://postiz.example"}).status_code == 400

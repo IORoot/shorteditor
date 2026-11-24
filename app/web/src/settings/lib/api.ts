@@ -12,6 +12,8 @@ export interface AiKeyState {
 export interface PostizState {
   /** The saved address, in full form (https://host/api), or null. */
   url: string | null;
+  /** A LAN or Tailscale address, used instead of the public one when set. */
+  localUrl: string | null;
   keySet: boolean;
   keyHint: string | null;
 }
@@ -53,7 +55,7 @@ export class SettingsApi extends HttpClient {
   }
 
   /** A missing field is left alone; an empty string removes it. */
-  savePostiz(update: { url?: string; key?: string }): Promise<PostizState> {
+  savePostiz(update: { url?: string; localUrl?: string; key?: string }): Promise<PostizState> {
     return this.send<PostizState>(`${BASE}/postiz`, 'PUT', update);
   }
 

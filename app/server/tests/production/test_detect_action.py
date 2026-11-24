@@ -45,21 +45,128 @@ def test_action_parts_are_placed_inside_their_piece(monkeypatch, tmp_path):
     assert [(p.clip, p.start, p.end) for p in result.items] == [(str(clip), 12.0, 15.0)]
 
 
-def test_saved_results_are_reused_without_asking_the_model(monkeypatch, tmp_path):
-    monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: ["f1.jpg"])
-    clip = tmp_path / "a.mp4"
+class Model:
+    """A stand-in for the model that counts how often it is asked and answers from a list."""
+
+    def __init__(self, monkeypatch, answers):
+        self.answers, self.asked = list(answers), 0
+        monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: ["f1.jpg"])
+        monkeypatch.setattr(stage, "send", self.send)
+
+    def send(self, model, messages, key):
+        self.asked += 1
+        return self.answers[min(self.asked, len(self.answers)) - 1], "stop"
+
+
+def answer(start, end):
+    return '{"actions": [{"start": %s, "end": %s}]}' % (start, end)
+
+
+def one_clip(tmp_path, name="a.mp4"):
+    clip = tmp_path / name
     clip.write_bytes(b"x")
-    data = PiecesData(items=[Piece(clip=str(clip), clip_duration=60)])
+    return PiecesData(items=[Piece(clip=str(clip), clip_duration=60)])
+
+
+def run(tmp_path, data, **settings):
     ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="test-key")
-    monkeypatch.setattr(stage, "send", lambda *args: ('{"actions": [{"start": 2, "end": 5}]}', "stop"))
-    first = stage.DetectAction().run(data, stage.DetectSettings(), ctx)
-    monkeypatch.setattr(stage, "send", lambda *args: pytest.fail("the model should not be asked again"))
-    again = stage.DetectAction().run(data, stage.DetectSettings(), ctx)
-    assert [(p.start, p.end) for p in again.items] == [(p.start, p.end) for p in first.items]
-    asked = []
-    monkeypatch.setattr(stage, "send", lambda *args: asked.append(args) or ('{"actions": [{"start": 1, "end": 3}]}', "stop"))
-    stage.DetectAction().run(data, stage.DetectSettings(prompt="Find the goals."), ctx)
-    assert len(asked) == 1  # a changed prompt is a different result, so the model is asked again
+    ctx.card_id = settings.pop("card", 1)
+    ctx.ai_model = settings.pop("model", ctx.ai_model)
+    result = stage.DetectAction().run(data, stage.DetectSettings(padding_before=0, padding_after=0, **settings), ctx)
+    return [(p.start, p.end) for p in result.items], ctx
+
+
+def test_stored_cut_points_are_used_without_asking_the_model_again(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5)])
+    data = one_clip(tmp_path)
+    first, _ = run(tmp_path, data)
+    again, ctx = run(tmp_path, data)
+    assert again == first == [(2.0, 5.0)]
+    assert model.asked == 1
+    assert ctx.stage_report["clips"][0]["status"] == "stored"
+    assert ctx.stage_report["clips"][0]["version"] == 1
+
+
+def test_a_changed_prompt_or_model_still_uses_the_stored_cut_points(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5)])
+    data = one_clip(tmp_path)
+    run(tmp_path, data)
+    run(tmp_path, data, prompt="Find the goals.", model="other/model")
+    assert model.asked == 1
+
+
+def test_always_send_makes_a_new_version_that_is_used(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5), answer(10, 12)])
+    data = one_clip(tmp_path)
+    run(tmp_path, data)
+    second, ctx = run(tmp_path, data, cut_points="always_send")
+    assert second == [(10.0, 12.0)] and model.asked == 2
+    clip = ctx.stage_report["clips"][0]
+    assert (clip["status"], clip["version"], [v["number"] for v in clip["versions"]]) == ("new", 2, [1, 2])
+    third, _ = run(tmp_path, data)  # back to stored: the newest version is selected
+    assert third == [(10.0, 12.0)] and model.asked == 2
+
+
+def test_a_clip_that_changed_or_a_different_part_has_no_stored_cut_points(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5)])
+    data = one_clip(tmp_path)
+    run(tmp_path, data)
+    piece = data.items[0].model_copy(update={"start": 10})
+    run(tmp_path, PiecesData(items=[piece]))
+    assert model.asked == 2
+    (tmp_path / "a.mp4").write_bytes(b"longer file")
+    run(tmp_path, data)
+    assert model.asked == 3
+
+
+def test_padding_changes_apply_to_a_stored_version_without_asking(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5)])
+    data = one_clip(tmp_path)
+    run(tmp_path, data)
+    ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="k")
+    result = stage.DetectAction().run(data, stage.DetectSettings(padding_before=1, padding_after=1), ctx)
+    assert [(p.start, p.end) for p in result.items] == [(1.0, 6.0)] and model.asked == 1
+
+
+def test_the_old_reuse_setting_maps_to_the_new_choice():
+    assert stage.DetectSettings(**{"reuseResults": False}).cut_points == "always_send"
+    assert stage.DetectSettings(**{"reuseResults": True}).cut_points == "use_stored"
+    assert stage.DetectSettings().cut_points == "use_stored"
+
+
+def test_send_again_makes_a_new_version_for_the_named_clips_only(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5), answer(10, 12), answer(20, 22)])
+    data = one_clip(tmp_path)
+    run(tmp_path, data)
+    key = stage.clip_key(data.items[0])
+    again, ctx = run(tmp_path, data, resend=[key])
+    assert again == [(10.0, 12.0)] and model.asked == 2
+    everything, _ = run(tmp_path, data, resend=["*"])
+    assert everything == [(20.0, 22.0)] and model.asked == 3
+
+
+def test_each_card_keeps_its_own_chosen_version(monkeypatch, tmp_path):
+    Model(monkeypatch, [answer(2, 5), answer(10, 12)])
+    data = one_clip(tmp_path)
+    run(tmp_path, data, card=1)
+    run(tmp_path, data, card=1, cut_points="always_send")  # card 1 now has v2 selected
+    cache = str(tmp_path / "cache")
+    stage.versions.select(cache, stage.clip_key(data.items[0]), card=2, number=1)
+    other, _ = run(tmp_path, data, card=2)
+    mine, _ = run(tmp_path, data, card=1)
+    assert other == [(2.0, 5.0)] and mine == [(10.0, 12.0)]
+
+
+def test_at_most_ten_versions_are_kept_and_a_chosen_one_is_never_dropped(monkeypatch, tmp_path):
+    Model(monkeypatch, [answer(1, 2)])
+    data = one_clip(tmp_path)
+    key = stage.clip_key(data.items[0])
+    run(tmp_path, data, card=7)  # card 7 chooses v1
+    for _ in range(11):
+        run(tmp_path, data, card=1, cut_points="always_send")
+    numbers = [v["number"] for v in stage.versions.list_versions(str(tmp_path / "cache"), key)]
+    assert len(numbers) == 10 and 1 in numbers and numbers[-1] == 12
+    assert 2 not in numbers  # the oldest version nobody chose went first
 
 
 @pytest.mark.full
@@ -85,7 +192,7 @@ def test_a_user_variable_fills_the_prompt_sent_to_the_model(monkeypatch, tmp_pat
     clip = tmp_path / "a.mp4"
     clip.write_bytes(b"x")
     data = PiecesData(items=[Piece(clip=str(clip), clip_duration=20)])
-    settings = stage.DetectSettings(prompt="Max {{CLASS_LIMIT}} s in {{SOURCE_NAME}}.", variables={"CLASS_LIMIT": "45"}, reuse_results=False)
+    settings = stage.DetectSettings(prompt="Max {{CLASS_LIMIT}} s in {{SOURCE_NAME}}.", variables={"CLASS_LIMIT": "45"}, cut_points="always_send")
     with open(tmp_path / "f1.jpg", "wb") as f:
         f.write(b"x")
     stage.DetectAction().run(data, settings, ctx_for(tmp_path, key="k"))

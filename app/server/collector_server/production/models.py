@@ -52,6 +52,7 @@ class StageRun(CamelModel):
     started_at: str
     finished_at: str | None = None
     details: dict | None = None  # what the stage produced: the clips it found or made, or the video it wrote
+    video: VideoData | None = None  # the video this stage left, kept so a later stage can run again without the earlier ones
 
 
 class Pass(CamelModel):
@@ -71,6 +72,7 @@ class Pass(CamelModel):
     overrides: dict[str, dict] = {}
     steps_used: list[StageStep] = []  # the steps this pass ran with, saved when it started
     stages: list[StageRun] = []  # each stage this pass has reached, with its start and end
+    resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
     error: str | None = None
     output: VideoData | None = None
     created_at: str
@@ -97,6 +99,21 @@ class BatchesDelete(CamelModel):
 
 class BatchesDeleted(CamelModel):
     deleted: int
+
+
+class RerunFrom(CamelModel):
+    stage_index: Annotated[int, Field(ge=1, le=1000)]
+
+
+class CutVersionChoice(CamelModel):
+    clip: Annotated[str, Field(min_length=1, max_length=100)]  # the clip piece's key, as the card's details give it
+    version: Annotated[int, Field(ge=1, le=10**6)]
+    confirm: bool = False  # needed for a card that is already in Review or Approved
+
+
+class CutResend(CamelModel):
+    clip: Annotated[str, Field(min_length=1, max_length=100)] | None = None  # None sends every clip in the card again
+    confirm: bool = False
 
 
 class ActionRequest(CamelModel):
@@ -171,6 +188,7 @@ class BatchCard(CamelModel):
     blocked_items: list[str] = []
     error: str | None
     output: VideoData | None
+    can_resume_from: list[bool] = []  # per stage of `pipeline`: whether it can run again alone, using the video kept from the stage before
 
 
 class BatchDetail(CamelModel):

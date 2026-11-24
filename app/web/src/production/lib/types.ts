@@ -49,6 +49,8 @@ export interface BatchCard {
   blockedItems: string[];
   error: string | null;
   output: VideoData | null;
+  /** Per stage of `pipeline`: whether it can run again on its own, using the video kept from the stage before. */
+  canResumeFrom: boolean[];
 }
 
 export interface WorkerInfo {
@@ -144,9 +146,31 @@ export interface ClipDetail {
   length: number;
 }
 
+/** One stored answer of the model for a clip piece, with the cuts it would make now (seconds inside the piece). */
+export interface CutVersion {
+  number: number;
+  createdAt: string;
+  model: string;
+  prompt: string;
+  cuts: number[][];
+  cutCount: number;
+  keptSeconds: number;
+}
+
+/** A clip piece in Detect action: the version this card uses and every stored version. */
+export interface CutClip {
+  clipKey: string;
+  name: string;
+  start: number;
+  end: number;
+  status: 'stored' | 'new';
+  version: number;
+  versions: CutVersion[];
+}
+
 /** What a stage made: a list of clips, or the video it wrote. */
 export type StageDetails =
-  | { kind: 'clips'; clips: ClipDetail[]; total: number; before?: number | null; limit?: number; choice?: string | null }
+  | { kind: 'clips'; clips: ClipDetail[]; total: number; before?: number | null; limit?: number; choice?: string | null; versions?: CutClip[] }
   | { kind: 'video'; name: string; duration: number; sizeBytes: number; width: number | null; height: number | null; fps: number | null; attempts?: number; target?: { width: number; height: number; fps: number } };
 
 export interface StageRun {

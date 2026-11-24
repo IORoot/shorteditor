@@ -9,8 +9,8 @@ function api(over: Record<string, unknown> = {}) {
     aiKey: vi.fn().mockResolvedValue({ keySet: true, keyHint: '...1234', model: DEFAULT }),
     saveAiKey: vi.fn().mockResolvedValue({ keySet: true, keyHint: '...1234', model: DEFAULT }),
     saveAiModel: vi.fn().mockResolvedValue({ keySet: true, keyHint: '...1234', model: 'openai/gpt-6.2-astra' }),
-    postiz: vi.fn().mockResolvedValue({ url: null, keySet: false, keyHint: null }),
-    savePostiz: vi.fn().mockResolvedValue({ url: 'https://postiz.example/api', keySet: true, keyHint: '...9876' }),
+    postiz: vi.fn().mockResolvedValue({ url: null, localUrl: null, keySet: false, keyHint: null }),
+    savePostiz: vi.fn().mockResolvedValue({ url: 'https://postiz.example/api', localUrl: null, keySet: true, keyHint: '...9876' }),
     testPostiz: vi.fn().mockResolvedValue({ channels: [{ id: 'c1', name: 'London Parkour', identifier: 'instagram' }], folders: 4 }),
     ...over,
   };
@@ -47,7 +47,7 @@ describe('SettingsPage', () => {
   });
 
   describe('Post-iz', () => {
-    const saved = { url: 'https://postiz.example/api', keySet: true, keyHint: '...9876' };
+    const saved = { url: 'https://postiz.example/api', localUrl: null, keySet: true, keyHint: '...9876' };
 
     it('shows the saved address and a key hint, never the key', async () => {
       render(<SettingsPage api={api({ postiz: vi.fn().mockResolvedValue(saved) })} />);
@@ -65,6 +65,14 @@ describe('SettingsPage', () => {
       await waitFor(() => expect(a.savePostiz).toHaveBeenCalledWith({ url: 'postiz.example', key: 'abc9876' }));
       expect(await screen.findByText('A Postiz key is saved (...9876)')).toBeInTheDocument();
       expect(screen.getByLabelText('Postiz API key')).toHaveValue('');
+    });
+
+    it('saves a local address on its own', async () => {
+      const a = api();
+      render(<SettingsPage api={a} />);
+      fireEvent.change(await screen.findByLabelText('Postiz local address'), { target: { value: '192.168.1.20:5000' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save Post-iz' }));
+      await waitFor(() => expect(a.savePostiz).toHaveBeenCalledWith({ localUrl: '192.168.1.20:5000' }));
     });
 
     it('sends only what changed', async () => {

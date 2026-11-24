@@ -8,7 +8,7 @@ from collector_server.production.postiz_client import Enqueued, Media, PostizErr
 from collector_server.production.repositories import BatchRepository, PassRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import BlockedError, StageError
-from collector_server.production.stages.postiz_export import POST_IT, STAGE, TRY_AGAIN, channel_defaults, render_caption
+from collector_server.production.stages.postiz_export import POST_IT, STAGE, TRY_AGAIN, caption_labels, channel_defaults, render_caption
 from tests.production.helpers import make_ctx
 
 NOW = "2026-11-21T10:00:00+00:00"
@@ -136,16 +136,15 @@ def test_no_pipeline_or_no_channels_skips_queue_with_log(env):
     assert env.client.names == ["upload", "move"] and any("skipped" in line.lower() for line in env.log)
 
 
-def test_manual_blocks_with_caption_as_item_then_posts_on_choice(env):
-    with pytest.raises(BlockedError) as blocked:
-        env.run(approval="manual", caption="Hello {{name}}")
-    assert blocked.value.choices == [POST_IT] and blocked.value.items == ["Hello Saturday class"] and env.client.calls == []
-    env.run(approval="manual", caption="Hello {{name}}", choice=POST_IT)
+def test_manual_mode_asks_the_runner_to_hold_the_card_for_approval(env):
+    assert STAGE.holds_for_approval(STAGE.settings_model(approval="manual")) is True
+    assert STAGE.holds_for_approval(STAGE.settings_model(approval="auto")) is False
+    env.run(approval="manual", caption="Hello {{name}}")  # the stage itself never waits: the runner stops before it
     assert env.client.calls[2][3] == "Hello Saturday class"
 
 
-def test_manual_uses_the_caption_the_user_changed(env):
-    env.run(approval="manual", choice=POST_IT, caption_override="My own words")
+def test_a_caption_set_on_the_card_is_used(env):
+    env.run(caption_override="My own words")
     assert env.client.calls[2][3] == "My own words"
     assert env.exports.for_card(env.card.id).caption == "My own words"
 
@@ -185,16 +184,6 @@ def test_a_choice_that_stays_on_the_card_never_skips_the_check_of_a_later_unclea
     with pytest.raises(BlockedError):
         env.run(choice=TRY_AGAIN)  # the choice is still saved on the card, but nobody checked this time
     assert env.client.calls == []
-
-
-def test_try_again_also_counts_as_the_approval_in_manual_mode(env):
-    env.client.upload_error = PostizUnclear("no answer")
-    with pytest.raises(BlockedError):
-        env.run(approval="manual", choice=POST_IT)
-    env.client.upload_error = None
-    env.exports.mark_checked(env.card.id)
-    env.run(approval="manual", choice=TRY_AGAIN)
-    assert env.exports.for_card(env.card.id).status == "queued"
 
 
 def test_an_already_posted_card_passes_its_new_video_on_without_posting(env):
@@ -267,3 +256,46 @@ def test_export_stages_come_after_every_other_last_stage_and_only_once():
     base = ["scan_folder", "order_clips", "limit_length", "join_pieces"]
     assert any("must be last" in m for m in validate_pipeline(registry, [StageStep(key=k) for k in [*base, "postiz_export", "render_output"]]))
     assert any("only be used once" in m for m in validate_pipeline(registry, [StageStep(key=k) for k in [*base, "render_output", "postiz_export", "postiz_export"]]))
+
+
+DATED = r"(?P<session_date>\d{4}-\d{2}-\d{2})/(?P<class>[^/]+)"
+
+
+def test_caption_uses_named_parts_of_the_source_folder():
+    labels = caption_labels("{{class}} highlights from {{session_date}} on {{date}}", LABELS, DATED, "2026-11-20/Advanced/Clip 3")
+    assert render_caption("{{class}} highlights from {{session_date}} on {{date}}", labels) == "Advanced highlights from 2026-11-20 on 2026-11-21"
+
+
+def test_no_source_pattern_keeps_the_run_labels():
+    assert caption_labels("{{name}}", LABELS, "", "anything") is LABELS
+
+
+def test_source_pattern_that_does_not_match_stops_only_a_caption_that_uses_it():
+    assert caption_labels("{{name}}", LABELS, DATED, "loose files") == LABELS
+    with pytest.raises(StageError, match="session_date"):
+        caption_labels("{{session_date}}", LABELS, DATED, "loose files")
+
+
+def test_a_run_posts_the_caption_built_from_the_source_folder(env):
+    ctx = env.ctx()
+    ctx.source_path = "2026-11-20/Advanced/Clip 3"
+    settings = STAGE.settings_model(folderId="f1", pipelineId="p1", channels=[INSTAGRAM], sourcePattern=DATED, caption="{{class}} highlights from {{session_date}}")
+    STAGE.run(env.video, settings, ctx)
+    assert env.exports.for_card(env.card.id).caption == "Advanced highlights from 2026-11-20"
+
+
+def test_source_pattern_must_name_a_part_and_not_reuse_a_built_in_name():
+    with pytest.raises(ValueError, match="Name at least one part"):
+        STAGE.settings_model(sourcePattern=r"\d{4}")
+    with pytest.raises(ValueError, match="built in"):
+        STAGE.settings_model(sourcePattern=r"(?P<date>\d{4})")
+    with pytest.raises(ValueError, match="not valid"):
+        STAGE.settings_model(sourcePattern="(?P<class>[")
+
+
+def test_default_folder_regex_reads_the_default_collection_folder():
+    from collector_server.production.stages.postiz_export import DEFAULT_FOLDER_REGEX
+
+    assert STAGE.settings_model().source_pattern == DEFAULT_FOLDER_REGEX
+    labels = caption_labels("{{weekday}} class from {{session_date}}", LABELS, DEFAULT_FOLDER_REGEX, "2026-11-20_Fri-class")
+    assert render_caption("{{weekday}} class from {{session_date}}", labels) == "Fri class from 2026-11-20"

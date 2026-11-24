@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import ExportRecord, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from .models import CutResend, CutVersionChoice, RerunFrom, ExportRecord, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
 
 from .service import ProductionService
@@ -26,6 +26,14 @@ def build_router(service: ProductionService) -> APIRouter:
     @router.get("/passes/{pass_id}/still")
     def still(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)], at: Annotated[float, Query(ge=0, allow_inf_nan=False)]) -> FileResponse:
         return FileResponse(guarded(lambda: service.still_path(pass_id, clip, at)), media_type="image/jpeg")
+
+    @router.post("/passes/{pass_id}/cut-versions", response_model=Pass)
+    def choose_cut_version(pass_id: Id, body: CutVersionChoice) -> Pass:
+        return guarded(lambda: service.select_cut_version(pass_id, body.clip, body.version, body.confirm))
+
+    @router.post("/passes/{pass_id}/cut-versions/resend", response_model=Pass)
+    def resend_cuts(pass_id: Id, body: CutResend) -> Pass:
+        return guarded(lambda: service.resend_cuts(pass_id, body.clip, body.confirm))
 
     @router.put("/passes/{pass_id}/trims", response_model=Pass)
     def save_trims(pass_id: Id, body: TrimsSave) -> Pass:
@@ -110,6 +118,10 @@ def build_router(service: ProductionService) -> APIRouter:
     @router.post("/passes/{pass_id}/resolve", response_model=Pass)
     def resolve(pass_id: Id, request: Resolve) -> Pass:
         return guarded(lambda: service.resolve_block(pass_id, request.choice, request.picks, request.caption))
+
+    @router.post("/passes/{pass_id}/rerun-from", response_model=Pass)
+    def rerun_from(pass_id: Id, request: RerunFrom) -> Pass:
+        return guarded(lambda: service.rerun_from(pass_id, request.stage_index))
 
     @router.post("/passes/{pass_id}/approve", response_model=StageHandoff)
     def approve(pass_id: Id) -> StageHandoff:

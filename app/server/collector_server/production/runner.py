@@ -17,6 +17,7 @@ from collector_server.shared.pipeline import PipelineSource
 from .postiz_client import PostizClient
 from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext, StageError, StageStep
 from .stage_details import describe
+from .stages import cut_versions
 from .validation import build_settings, validate_pipeline
 from .worker import Worker
 
@@ -50,6 +51,16 @@ class _Cancelled(Exception):
     """The card was paused, stopped or deleted while it ran. Its half-made files are removed; its status is already set."""
 
 
+class _Held(Exception):
+    """An export stage that needs approval is next. The card waits in Review with the video made so far."""
+
+    def __init__(self, video: VideoData, title: str) -> None:
+        self.video, self.title = video, title
+
+
+_ONE_RUN = ("resend", "use_stored_once")
+
+
 class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
@@ -61,13 +72,17 @@ class PassRunner:
         self._postiz, self._exports = postiz, exports
 
     def run(self, pass_id: int, worker: Worker) -> None:
+        waiting = self._passes.get(pass_id)
+        resume = waiting.resume_at if waiting is not None else None  # run again from this stage, with the video kept before it
+        fresh = {} if resume else {"output": None, "stage_index": 0, "stages": []}  # a resumed run keeps what the earlier stages made
         claimed = self._passes.update(
             pass_id, only_if_status="queued", status="running", started_at=self._now(), finished_at=None,
-            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], output=None, stage_index=0, stage_key="", stages=[],
+            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, **fresh,
         )
         if claimed is None:
             return  # someone else took it, or it is not waiting any more
-        self._logs.clear(pass_id)  # a pass run again starts with a clean log
+        if not resume:
+            self._logs.clear(pass_id)  # a pass run again starts with a clean log
         pipeline = LogSink(self._logs, pass_id, "pipeline", self._now)  # every line at once: it is the live progress
         ffmpeg = LogSink(self._logs, pass_id, "ffmpeg", self._now, batch=_FFMPEG_BATCH, keep=_FFMPEG_LINES_KEPT)
         root = output_dir = work_dir = made_dir = None
@@ -79,14 +94,19 @@ class PassRunner:
             steps = with_trims_step(self._steps_for(batch))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             output_dir, work_dir = output_paths(batch, pass_id, claimed.number)
-            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}")
+            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", keep_output=bool(resume))
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, cache_root=os.path.join(root, ".detect-cache"), ai_key=self._ai_key(), ai_model=self._ai_model(),
+            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
-                             labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]})
-            video = self._execute(claimed, steps, ctx)
-            if not self._finish(pass_id, "review", pipeline, output=video):
+                             labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
+                             source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))
+            video = self._execute(claimed, steps, ctx, resume or 0)
+            exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
+            if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
                 self._discard(root, made_dir)  # changed while it ran: the result is not valid, so it is not kept
+        except _Held as held:
+            pipeline(f"Ready for approval: {held.title} runs when you approve the card")
+            self._finish(pass_id, "review", pipeline, output=held.video)
         except _Cancelled:
             pipeline("Stopped: the card was paused, stopped or deleted while it ran")
             self._discard_if_deleted(pass_id, root, made_dir)
@@ -115,9 +135,14 @@ class PassRunner:
                 ffmpeg.flush()
 
     @staticmethod
-    def _prepare(root: str, output_dir: str, work_dir: str, owner: str) -> None:
+    def _prepare(root: str, output_dir: str, work_dir: str, owner: str, keep_output: bool = False) -> None:
         try:
             claim_root(root)  # refuses a folder that holds someone else's files
+            if keep_output:  # a run from a later stage uses the video already in this folder
+                if _read_owner(output_dir) != owner:
+                    raise StageError("The result folder of the earlier stages is gone. Run the whole card again")
+                os.makedirs(work_dir, exist_ok=True)
+                return
             if os.path.isdir(output_dir) and os.listdir(output_dir):
                 # A re-run of this pass reuses its own folder and replaces what it kept. A folder that
                 # this pass did not make (for example from before a database reset started the ids again)
@@ -165,12 +190,15 @@ class PassRunner:
     def _details(key: str, before, after, settings, ctx: StageContext) -> dict | None:  # noqa: ANN001
         """What a finished stage made, for the card's detail page. Never fails the pass: a probe that cannot read a file leaves it out."""
         try:
-            return describe(key, before, after, settings, ctx.ffmpeg)
+            details = describe(key, before, after, settings, ctx.ffmpeg)
+            if details is not None and "clips" in ctx.stage_report:
+                details["versions"] = ctx.stage_report["clips"]  # Detect action: the versions of each clip's cut points
+            return details
         except Exception:  # noqa: BLE001 - the details are a convenience; the result is already made
             ctx.log("Could not read the details of this stage")
             return None
 
-    def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext) -> VideoData:
+    def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0) -> VideoData:
         errors = validate_pipeline(self._registry, steps)
         if errors:
             raise StageError(". ".join(errors))
@@ -178,15 +206,34 @@ class PassRunner:
         for step in (s for s in steps if s.enabled):
             stage = self._registry.get(step.key)
             plan.append((step, stage, build_settings(stage, {**step.settings, **current.overrides.get(step.key, {})})))
+        if any(name in setting for setting in current.overrides.values() for name in _ONE_RUN):  # a send again or a chosen version is for this run only
+            kept = {stage: {name: value for name, value in setting.items() if name not in _ONE_RUN} for stage, setting in current.overrides.items()}
+            self._passes.update(current.id, overrides={stage: setting for stage, setting in kept.items() if setting})
         data = None
         stages: list[dict] = []  # saved after every change, so the review screen shows where the pass is
+        if resume:
+            kept = current.stages[:resume]
+            if len(kept) < resume or [row.key for row in kept] != [step.key for step, _, _ in plan[:resume]]:
+                raise StageError("The pipeline changed since the earlier stages ran. Run the whole card again")
+            if any(not getattr(stage, "export", False) for _, stage, _ in plan[resume:]):
+                raise StageError("Only export stages can run again on their own")
+            data = kept[-1].video or current.output  # a card made before stages kept their video: exports pass it through unchanged
+            if data is None or not os.path.isfile(data.path):
+                raise StageError("The video from the earlier stages is gone. Run the whole card again")
+            stages = [row.model_dump(mode="json") for row in kept]
+            ctx.log(f"Running again from {plan[resume][1].title}")
         for index, (step, stage, settings) in enumerate(plan):  # the index counts enabled stages only
+            if index < resume:
+                continue
             if self._passes.get(current.id) is None or self._passes.get(current.id).status != "running":
                 raise _Cancelled()  # paused, stopped or deleted: no more stages
+            if not resume and isinstance(data, VideoData) and getattr(stage, "holds_for_approval", lambda _: False)(settings):
+                raise _Held(data, stage.title)
             stages.append({"key": step.key, "title": stage.title, "status": "running", "started_at": self._now(), "finished_at": None})
             self._passes.update(current.id, stage_index=index, stage_key=step.key, stages=stages)
             ctx.log(f"{stage.title} started")
             before = data
+            ctx.stage_report.clear()
             try:
                 data = stage.run(data, settings, ctx)
             except BlockedError:
@@ -197,7 +244,8 @@ class PassRunner:
                 stages[-1].update(status="failed", finished_at=self._now())
                 self._passes.update(current.id, stages=stages)
                 raise
-            stages[-1].update(status="done", finished_at=self._now(), details=self._details(step.key, before, data, settings, ctx))
+            stages[-1].update(status="done", finished_at=self._now(), details=self._details(step.key, before, data, settings, ctx),
+                              video=data.model_dump(mode="json") if isinstance(data, VideoData) else None)
             self._passes.update(current.id, stages=stages)
             ctx.log(f"{stage.title} done")
         if not isinstance(data, VideoData):

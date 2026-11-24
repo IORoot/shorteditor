@@ -21,6 +21,11 @@ type Section = 'collection' | 'pipeline' | 'production' | 'settings';
 
 export default function App() {
   const [section, setSection] = useState<Section>('collection');
+  const [openPipelineId, setOpenPipelineId] = useState<number | null>(null);  // set only by a link to one pipeline
+  const show = (next: Section, pipelineId: number | null = null) => {
+    setOpenPipelineId(pipelineId);
+    setSection(next);
+  };
   const hash = useHash();
   const cardId = cardIdFromHash(hash);
   const batchId = batchIdFromHash(hash);
@@ -30,7 +35,7 @@ export default function App() {
       activeTab={section}
       onSelect={(id) => {
         goTo('');  // a tab leaves any review page behind
-        setSection(id as Section);
+        show(id as Section);
       }}
       onSettings={() => setSection('settings')}
       settingsActive={section === 'settings'}
@@ -44,14 +49,14 @@ export default function App() {
       <div className={section === 'collection' ? 'flex flex-1 flex-col' : 'hidden'}>
         <CollectionPage active={section === 'collection'} />
       </div>
-      {section === 'pipeline' ? <PipelinePage api={pipelineApi} /> : null}
+      {section === 'pipeline' ? <PipelinePage api={pipelineApi} openId={openPipelineId} /> : null}
       {section === 'settings' ? <SettingsPage api={settingsApi} /> : null}
       {section === 'production' && cardId !== null ? (
-        <ReviewRoute api={productionApi} cardId={cardId} onBack={(batch) => goTo(batch === null ? '' : batchHash(batch))} />
+        <ReviewRoute api={productionApi} cardId={cardId} onBack={(batch) => goTo(batch === null ? '' : batchHash(batch))} onOpenPipeline={(id) => { goTo(''); show('pipeline', id); }} />
       ) : null}
       {section === 'production' && cardId === null && batchId !== null ? <BatchBoardPage api={productionApi} batchId={batchId} onBack={() => goTo('')} /> : null}
       {section === 'production' && cardId === null && batchId === null ? (
-        <BoardPage api={productionApi} onManagePipelines={() => setSection('pipeline')} onOpenBatch={(id) => goTo(batchHash(id))} />
+        <BoardPage api={productionApi} onManagePipelines={() => show('pipeline')} onOpenBatch={(id) => goTo(batchHash(id))} />
       ) : null}
     </div>
   );

@@ -1,4 +1,4 @@
-import { ArrowDownUp, ChevronRight, Clapperboard, Film, FolderSearch, Hand, LucideIcon, Pencil, ScanEye, Scissors, ListOrdered, Circle } from 'lucide-react';
+import { ArrowDownUp, ChevronRight, Play, Clapperboard, Film, FolderSearch, Hand, LucideIcon, Pencil, ScanEye, Scissors, ListOrdered, Circle } from 'lucide-react';
 import { useState } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { formatMegabytes } from '../../../shared/lib/format';
@@ -6,6 +6,7 @@ import { clock, elapsed, span, timelineRows, type TimelineRow } from '../../lib/
 import { stageSummary } from '../../lib/stageSummary';
 import type { BatchCard, Pass } from '../../lib/types';
 import { StageDetailsView } from './StageDetails';
+import { CONFIRM_ASK, NEEDS_CONFIRM } from './CutVersions';
 
 const CHIP: Record<TimelineRow['status'], { tone: 'ok' | 'info' | 'bad' | 'warn'; label: string }> = {
   running: { tone: 'info', label: 'Running' },
@@ -28,16 +29,25 @@ const ICON: Record<string, LucideIcon> = {
   review_by_hand: Hand,
 };
 
+const CUTS_CHANGEABLE = ['failed', 'review', 'approved', 'stopped', 'blocked'];
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
 
 export interface PassFlowProps {
   card: BatchCard;
   pass: Pass | undefined;
   now: number;
+  /** Runs the card again from this stage. When given, every stage gets a play button. */
+  onPlayFrom?: (stageIndex: number) => void;
+  /** Detect action's cut points: choose a stored version of a clip's cuts, or send clips to the model again (no clip means every clip in the card). */
+  onChooseCut?: (clip: string, version: number, confirm: boolean) => void;
+  onResendCuts?: (clip: string | null, confirm: boolean) => void;
+  busy?: boolean;
+  /** Opens the card's pipeline on the Pipeline tab. The pipeline name is a link only when this is given. */
+  onOpenPipeline?: (pipelineId: number) => void;
 }
 
 /** The pipeline of the card as a row of stage boxes joined by chevrons, with the failure reason above it when the pass failed. */
-export function PassFlow({ card, pass, now }: PassFlowProps) {
+export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCuts, busy = false, onOpenPipeline }: PassFlowProps) {
   const rows = timelineRows(pass?.stages ?? [], card.pipeline);
   const failed = pass?.stages.find((stage) => stage.status === 'failed');
   const running = card.status === 'running';
@@ -65,6 +75,13 @@ export function PassFlow({ card, pass, now }: PassFlowProps) {
             </p>
           ) : null}
         </div>
+        <p className="text-small text-text-2">
+          {card.pipelineId !== null && card.pipelineName && onOpenPipeline ? (
+            <button type="button" onClick={() => onOpenPipeline(card.pipelineId as number)} className="break-words font-medium text-primary hover:underline">{card.pipelineName}</button>
+          ) : (
+            card.pipelineName ?? 'Own steps'
+          )}
+        </p>
         {rows.length === 0 ? <p className="text-small text-text-3">No stages have started yet.</p> : null}
         <ol aria-label="Stages" className="flex min-w-0 items-center gap-0 overflow-x-auto pb-1">
           {rows.map((row, index) => {
@@ -80,7 +97,33 @@ export function PassFlow({ card, pass, now }: PassFlowProps) {
                       <Icon size={15} aria-hidden="true" className="shrink-0" />
                       <span className="truncate text-small font-semibold">{row.title}</span>
                     </span>
-                    <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
+                      {onPlayFrom && card.canResumeFrom[index] ? (
+                        <button
+                          type="button"
+                          aria-label={`Run again from ${row.title}`}
+                          title={`Run again from ${row.title}, keeping the video already made`}
+                          disabled={busy}
+                          onClick={() => onPlayFrom(index)}
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white disabled:bg-fill-2 disabled:text-text-3"
+                        >
+                          <Play size={12} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      {onResendCuts && row.key === 'detect_action' && row.status === 'done' && CUTS_CHANGEABLE.includes(card.status) ? (
+                        <button
+                          type="button"
+                          aria-label="Send every clip in this card to the model again"
+                          title="Send every clip in this card to the model again, as a new version"
+                          disabled={busy}
+                          onClick={() => { if (!NEEDS_CONFIRM.includes(card.status) || window.confirm(CONFIRM_ASK)) onResendCuts(null, NEEDS_CONFIRM.includes(card.status)); }}
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white disabled:bg-fill-2 disabled:text-text-3"
+                        >
+                          <Play size={12} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </span>
                   </div>
                   <span className="text-caption text-text-2 tabular-nums">{stageSummary(row, now)}</span>
                   {video ? <span className="text-caption font-semibold tabular-nums">{formatMegabytes(video.sizeBytes)}</span> : null}
@@ -109,7 +152,10 @@ export function PassFlow({ card, pass, now }: PassFlowProps) {
         {open?.details ? (
           <section id="stage-details-panel" aria-label={`${open.title} details`} className="flex w-full flex-col gap-2 rounded-[14px] bg-fill-2 p-3.5 text-small">
             <p className="font-semibold">{open.title}</p>
-            <StageDetailsView details={open.details} />
+            <StageDetailsView
+              details={open.details}
+              cuts={onChooseCut && onResendCuts && CUTS_CHANGEABLE.includes(card.status) ? { cardStatus: card.status, busy, onChoose: onChooseCut, onResend: onResendCuts } : undefined}
+            />
           </section>
         ) : null}
       </section>

@@ -8,7 +8,7 @@
 
 **Caption**: the text sent with a post to Postiz. Avoid "description".
 
-**Approval mode**: a setting on an export stage. In *manual* mode the card waits for a person to approve the post. In *auto* mode the stage posts when the card reaches it. Default: auto.
+**Approval mode**: a setting on an export stage. In *auto* mode the card goes straight through the export stage and lands in Approved. In *manual* mode the card stops in Review before the export stage, and approving it runs the stage, after which the card lands in Approved. Default: auto.
 
 **Channel**: a social account in Postiz that a post goes to. Chosen from Postiz's full list, independent of the Postiz pipeline.
 
@@ -19,3 +19,9 @@
 **Auto-collect**: a collector mode, chosen instead of a schedule, that runs the collector when files matching its filters appear in the source and have stopped changing. It only collects; it does not start Production. Not the same as a Production watch, which creates batches from a folder.
 
 **Watching batch**: a batch made from subfolders with watching on. It checks its input folder every few minutes, and each new matching folder that has stopped changing becomes a new card in the same batch. Separate watches from before were converted into watching batches at startup.
+
+**Cut-point version**: one stored answer of the AI model for one clip piece in Detect action, numbered from 1 per clip piece. The raw time ranges are stored, so padding and joining apply to old versions without a new model call. At most 10 are kept per clip piece; the oldest one no card uses is dropped first.
+
+**Stored cut points / New cut points**: the card view's label for a clip in Detect action. *Stored* means the card reused a version made earlier; *New* means the model was asked in the card's latest run.
+
+**Selected version**: the cut-point version a card uses for a clip. Each card has its own; the newest version is used until the card chooses another, and sending a clip again selects the new version.

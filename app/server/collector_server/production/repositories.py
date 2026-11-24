@@ -11,7 +11,7 @@ from .stage_api import StageStep
 
 _PASS_FIELDS = {
     "status", "stage_index", "stage_key", "blocked_reason", "blocked_choices",
-    "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages",
+    "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages", "resume_at",
 }
 _JSON_FIELDS = {"blocked_choices", "blocked_items", "overrides", "output", "steps_used", "stages"}
 
@@ -194,6 +194,7 @@ class PassRepository:
             blocked_choices=json.loads(row["blocked_choices"]), blocked_items=json.loads(row["blocked_items"]), overrides=json.loads(row["overrides"]),
             steps_used=[StageStep(**step) for step in json.loads(row["steps_used"])],
             stages=[StageRun(**stage) for stage in json.loads(row["stages"])],
+            resume_at=row["resume_at"],
             error=row["error"], output=VideoData.model_validate_json(row["output"]) if row["output"] else None,
             created_at=row["created_at"], started_at=row["started_at"], finished_at=row["finished_at"],
         )

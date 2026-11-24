@@ -339,3 +339,16 @@ def test_subfolders_are_the_default(world):
     [batch] = world.service.create_batches(world.request()).created
     assert batch.ignore_subfolders is False
     assert card_names(world, batch.id) == ["2026-11-07_a"]
+
+
+def test_a_second_batch_on_the_same_parent_with_a_different_pattern_is_allowed(world):
+    world.folder("_Sat-coach-1")
+    world.folder("_Sat-class-1")
+    first = world.service.create_batches(world.request(pattern=r"^_Sat-coach.*$"))
+    assert card_names(world, first.created[0].id) == ["_Sat-coach-1"]
+    preview = world.service.preview_folders(str(world.parent), r"^_Sat-class.*$")
+    assert [(i.name, i.status) for i in preview.matches] == [("_Sat-class-1", "will_create")]
+    second = world.service.create_batches(world.request(pattern=r"^_Sat-class.*$"))
+    assert card_names(world, second.created[0].id) == ["_Sat-class-1"] and len(world.batches.list()) == 2
+    with pytest.raises(InvalidInputError, match="already has a batch"):
+        world.service.create_batches(world.request(pattern=r"^_Sat-class.*$"))

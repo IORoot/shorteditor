@@ -1,13 +1,14 @@
 import type { StageDetails } from '../../lib/types';
 import { span } from '../../lib/passDetail';
 import { formatMegabytes } from '../../../shared/lib/format';
+import { CutVersions, type CutVersionsProps } from './CutVersions';
 
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
 
 const CHOICE: Record<string, string> = { drop_shortest: 'drop the shortest clips', keep_first: 'keep the first clips and trim the last' };
 
 /** The clips a stage found or kept, or the video it wrote: shown under the stage on the card's detail page. */
-export function StageDetailsView({ details }: { details: StageDetails }) {
+export function StageDetailsView({ details, cuts }: { details: StageDetails; cuts?: Omit<CutVersionsProps, 'clips'> }) {
   if (details.kind === 'video') {
     const target = details.target;
     return (
@@ -30,6 +31,7 @@ export function StageDetailsView({ details }: { details: StageDetails }) {
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-caption font-semibold text-text-2">{summary}</p>
+      {cuts && details.versions && details.versions.length > 0 ? <CutVersions clips={details.versions} {...cuts} /> : null}
       {details.clips.length > 0 ? (
         <ol aria-label="Clips" className="max-h-[240px] overflow-auto rounded-lg bg-surface text-caption">
           {details.clips.map((clip, index) => (

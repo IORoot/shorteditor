@@ -4,15 +4,18 @@ import hashlib
 import re
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from collector_server.shared.camel_model import CamelModel
 
+from ..pattern import compile_pattern
 from ..pieces import VideoData
 from ..postiz_client import ChannelPost, PostizError, PostizUnclear
 from ..stage_api import POST_IT, TRY_AGAIN, BlockedError, StageContext, StageError
 _TAG = re.compile(r"\{\{\s*(\w+)\s*\}\}")
-_TAGS = {"name", "id", "date"}
+_BUILT_IN = ("name", "id", "date")  # the run's own tags; a folder regex cannot reuse these names
+# Matches the default collection folders, made from {date:YYYY-MM-DD}_{weekday}-class, such as 2026-11-20_Fri-class
+DEFAULT_FOLDER_REGEX = r"(?P<session_date>\d{4}-\d{2}-\d{2})_(?P<weekday>[A-Za-z]+)-class"
 _YOUTUBE_TITLE = 100
 
 
@@ -28,19 +31,48 @@ class PostizSettings(CamelModel):
     folder_id: str | None = Field(None, max_length=100, title="Media folder", description="The Postiz media folder for the video. Empty uses the Postiz root.", json_schema_extra={"widget": "postiz_folder"})
     pipeline_id: str | None = Field(None, max_length=100, title="Postiz pipeline", description="The Postiz pipeline whose queue gets the post. Empty skips the queue.", json_schema_extra={"widget": "postiz_pipeline"})
     channels: list[ChannelChoice] = Field([], max_length=20, title="Channels", description="The channels come from the pipeline. Set each channel's options here.", json_schema_extra={"widget": "postiz_channels"})
-    caption: str = Field("{{name}}", max_length=2000, title="Caption", description="The text sent with the post. Tags: {{name}}, {{id}}, {{date}}.")
-    approval: Literal["auto", "manual"] = Field("auto", title="Approval", description="Auto posts when the card reaches this stage. Manual waits for you to approve each post.")
+    caption: str = Field("{{name}}", max_length=2000, title="Caption")
+    source_pattern: str = Field(DEFAULT_FOLDER_REGEX, max_length=200, title="Folder regex", description="Matches the card's folder inside the scan folder, with / between folders. Each named part, such as (?P<session_date>\\d{4}-\\d{2}-\\d{2}), becomes a caption tag. Name and date are built in and cannot be used. The default matches the default collection folders, such as 2026-11-20_Fri-class.")
+    approval: Literal["auto", "manual"] = Field("auto", title="Approval", description="Auto approves the card and posts as soon as it reaches this stage. Manual keeps the card in Review, and approving it posts.")
     post_type: Literal["schedule", "draft"] = Field("schedule", title="Post type", description="Schedule puts the post in the next free slot of the Postiz pipeline. Draft saves it for you to schedule in Postiz.")
     choice: str | None = Field(None, json_schema_extra={"hidden": True})  # set from the blocked card, not by hand
     caption_override: str | None = Field(None, max_length=2000, json_schema_extra={"hidden": True})  # the caption edited for one card
+
+    @field_validator("source_pattern")
+    @classmethod
+    def _pattern_names_parts(cls, value: str) -> str:
+        if not value:
+            return value
+        names = compile_pattern(value).groupindex
+        if not names:
+            raise ValueError("Name at least one part of the folder regex, such as (?P<class>[^/]+)$, so the caption can use it")
+        for name in names:
+            if name in _BUILT_IN:
+                raise ValueError(f"{name} is built in. Pick another name for that part of the folder regex")
+        return value
+
+
+def caption_labels(template: str, labels: dict[str, str], source_pattern: str, source_path: str) -> dict[str, str]:
+    """The tags for one caption: the run's own, plus the named parts of the folder regex found in the card's folder."""
+    if not source_pattern:
+        return labels
+    regex = compile_pattern(source_pattern)
+    used = set(_TAG.findall(template)) & set(regex.groupindex)
+    found = regex.search(source_path)
+    if found is None:
+        if used:
+            raise StageError(f"The caption uses {{{{{sorted(used)[0]}}}}}, but the card's folder '{source_path}' does not match the folder regex")
+        return labels
+    return {**labels, **{name: value or "" for name, value in found.groupdict().items()}}
 
 
 def render_caption(template: str, labels: dict[str, str]) -> str:
     def swap(match: re.Match) -> str:
         tag = match.group(1)
-        if tag not in _TAGS:
-            raise StageError(f"The caption has an unknown tag {{{{{tag}}}}}. Use {{{{name}}}}, {{{{id}}}} or {{{{date}}}}")
-        return labels.get(tag, "")
+        if tag not in labels:
+            names = ", ".join("{{" + name + "}}" for name in sorted(labels))
+            raise StageError(f"The caption has an unknown tag {{{{{tag}}}}}. Use {names}")
+        return labels[tag]
 
     return _TAG.sub(swap, template)
 
@@ -80,6 +112,11 @@ class PostizExport:
     position = "last"
     export = True  # an export stage comes after every other stage that must be last, and a pipeline may hold only one
 
+    @staticmethod
+    def holds_for_approval(settings: PostizSettings) -> bool:
+        """Manual: the runner stops the card in Review before this stage, and approving the card runs it."""
+        return settings.approval == "manual"
+
     def run(self, data: VideoData, settings: PostizSettings, ctx: StageContext) -> VideoData:
         postiz, exports = ctx.postiz(), ctx.exports
         if postiz is None or exports is None:
@@ -94,9 +131,7 @@ class PostizExport:
             raise BlockedError("Postiz may already have this video. Check Postiz first", [TRY_AGAIN])  # choosing try again marks it checked
         if earlier and earlier.status == "checked":
             exports.delete(earlier.id)
-        caption = settings.caption_override or render_caption(settings.caption, ctx.labels)
-        if settings.approval == "manual" and settings.choice not in (POST_IT, TRY_AGAIN):
-            raise BlockedError("Ready to post", [POST_IT], [caption])
+        caption = settings.caption_override or render_caption(settings.caption, caption_labels(settings.caption, ctx.labels, settings.source_pattern, ctx.source_path))
         record = exports.start(ctx.card_id, sha, caption)
         try:
             ctx.log("Uploading the video to Postiz")

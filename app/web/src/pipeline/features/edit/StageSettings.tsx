@@ -74,17 +74,45 @@ export function StageSettings({ step, info, position, total, drafts, problems, o
   );
 }
 
+/** The named parts of a folder regex (Python (?P<name>...) or (?<name>...)), in the order written. */
+export function regexGroupNames(pattern: string): string[] {
+  const names: string[] = [];
+  for (const match of pattern.matchAll(/\(\?P?<([A-Za-z_]\w*)>/g)) {
+    if (!names.includes(match[1])) names.push(match[1]);
+  }
+  return names;
+}
+
+/** The caption tags available for this pattern: the built-in ones, then the regex's named parts. */
+function CaptionTags({ pattern }: { pattern: string }) {
+  const tags = ['name', 'id', 'date', ...regexGroupNames(pattern).filter((name) => !['name', 'id', 'date'].includes(name))];
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className={HELP}>Caption tags</span>
+      <div className="flex flex-wrap gap-1.5">
+        {tags.map((tag) => (
+          <code key={tag} className="rounded-lg bg-accent-soft px-2 py-1 font-mono text-caption font-medium text-primary">{`{{${tag}}}`}</code>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Lays the fields out top to bottom, pairing the short ones side by side. */
 function fieldRows(fields: Field[], step: StageStep, drafts: Record<string, string>, problems: Record<string, string>, onText: (field: Field, text: string) => void, onValue: (field: Field, value: unknown) => void): ReactNode[] {
   const rows: ReactNode[] = [];
   let pair: Field[] = [];
   const flush = () => {
     if (pair.length === 0) return;
-    rows.push(
-      <div key={`pair-${pair[0].name}`} className="grid grid-cols-2 gap-4">
-        {pair.map((field) => renderField(field, step, drafts, problems, onText, onValue))}
-      </div>,
-    );
+    if (pair.length === 1) {
+      rows.push(renderField(pair[0], step, drafts, problems, onText, onValue));  // alone in its row, so it takes the full width
+    } else {
+      rows.push(
+        <div key={`pair-${pair[0].name}`} className="grid grid-cols-2 gap-4">
+          {pair.map((field) => renderField(field, step, drafts, problems, onText, onValue))}
+        </div>,
+      );
+    }
     pair = [];
   };
   for (const field of fields) {
@@ -94,6 +122,12 @@ function fieldRows(fields: Field[], step: StageStep, drafts: Record<string, stri
     } else {
       flush();
       rows.push(renderField(field, step, drafts, problems, onText, onValue));
+      if (field.name === 'caption') {
+        // the tags under the caption follow the folder regex as it is typed, so they use the draft text
+        const regex = fields.find((item) => item.name === 'sourcePattern');
+        const pattern = regex ? (drafts[regex.name] ?? toText(regex, step.settings[regex.name])) : '';
+        rows.push(<CaptionTags key="caption-tags" pattern={pattern} />);
+      }
     }
   }
   flush();

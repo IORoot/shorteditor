@@ -20,6 +20,7 @@ from .stage_api import POST_IT, TRY_AGAIN
 from .repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from .stage_api import StageStep
 from . import stills
+from .stages import cut_versions
 from .thumbnail import first_clip, make_thumbnail
 
 _WITH_STAGE = {"running", "blocked", "failed"}
@@ -49,6 +50,7 @@ def _inherited(overrides: dict[str, dict]) -> dict[str, dict]:
     for stage, setting in overrides.items():
         if "picks" in setting:
             continue
+        setting = {name: value for name, value in setting.items() if name not in ("resend", "use_stored_once")}  # a send again or a chosen version was for one run
         if "caption_override" in setting or setting.get("choice") in (POST_IT, TRY_AGAIN):
             setting = {name: value for name, value in setting.items() if name not in ("choice", "caption_override")}
         if setting:
@@ -338,7 +340,7 @@ class ProductionService:
             self._check_apart(parent, output_root)
         scan = scan_parent(parent, compiled)
         taken = self.taken_folders()
-        return FolderPreview(matches=[self._item(c, taken, self._parent_batched(parent, taken)) for c in scan.matches],
+        return FolderPreview(matches=[self._item(c, taken, self._parent_batched(parent, pattern)) for c in scan.matches],
                              not_matching=scan.not_matching, truncated=scan.truncated)
 
     @staticmethod
@@ -360,7 +362,7 @@ class ProductionService:
         name = request.name.strip() if request.name and request.name.strip() else render_name(request.name_template, re.match("", ""), parent_name)
         with self._lock:  # the check and the creation are one step, so two requests never make the same batch
             taken = self.taken_folders()
-            if self._parent_batched(request.parent_folder, taken):
+            if self._parent_batched(request.parent_folder, None if request.ignore_subfolders else request.pattern):
                 raise InvalidInputError("This folder already has a batch. Run that batch again to pick up new folders")
             folders = [f for f in folders if os.path.realpath(f) not in taken]  # a folder already in a batch stays in that batch
             if request.watching and not request.watch_existing:
@@ -410,9 +412,14 @@ class ProductionService:
         folders = {os.path.realpath(batch.input_folder) for batch in self._batches.list()}
         return folders | {os.path.realpath(folder) for folder in self._passes.folders()}
 
-    @staticmethod
-    def _parent_batched(parent: str, taken: set[str]) -> bool:
-        return os.path.realpath(parent) in taken
+    def _parent_batched(self, parent: str, pattern: str | None) -> bool:
+        """Does a batch already cover this parent folder for this pattern? Another batch on the same parent with a different
+        pattern (for example _Sat-class beside _Sat-coach) is fine. A batch of the whole parent, or with the same pattern, is not."""
+        real = os.path.realpath(parent)
+        return any(
+            os.path.realpath(batch.input_folder) == real and (pattern is None or batch.ignore_subfolders or batch.folder_pattern in (None, pattern))
+            for batch in self._batches.list()
+        )
 
     @staticmethod
     def _item(candidate: Candidate, taken: set[str], batched: bool) -> PreviewItem:
@@ -463,14 +470,105 @@ class ProductionService:
                 self._exports.mark_checked(pass_id)
             return updated
 
+    _RESUMABLE = ("failed", "review", "approved")
+    _CUTS_CHANGEABLE = ("failed", "review", "approved", "stopped", "blocked")
+
+    def _detect_step(self, card: Pass) -> str:
+        step = next((s.key for s in card.steps_used if s.enabled and s.key == "detect_action"), None)
+        if step is None:
+            raise StateError("This card has no Detect action stage")
+        return step
+
+    def _run_again_with_cuts(self, card: Pass, step: str, confirm: bool, **setting) -> Pass:  # noqa: ANN003
+        """Call with the lock held. The whole card runs again; Detect action reads the choice from the version store or the one-time resend."""
+        if card.status not in self._CUTS_CHANGEABLE:
+            raise StateError(f"A {card.status} card cannot change its cut points now")
+        if card.status in ("review", "approved") and not confirm:
+            raise StateError("This card is finished. Send confirm to run it again with different cut points")
+        overrides = {**card.overrides, step: {**card.overrides.get(step, {}), **setting}} if setting else card.overrides
+        updated = self._passes.update(card.id, only_if_status=card.status, status="queued", overrides=overrides, resume_at=None, **_FRESH)
+        if updated is None:
+            raise StateError("The card changed while you acted on it. Try again")
+        return updated
+
+    def select_cut_version(self, pass_id: int, clip_key: str, number: int, confirm: bool = False) -> Pass:
+        """Use a stored version of a clip's cut points in this card, then run the card again. The model is not asked."""
+        with self._lock:
+            card = self._need_pass(pass_id)
+            self._need_newest(card)
+            step = self._detect_step(card)
+            if card.status not in self._CUTS_CHANGEABLE:
+                raise StateError(f"A {card.status} card cannot change its cut points now")
+            root = cut_versions.store_root(self._need_batch(card.batch_id).output_root)
+            if not any(v["number"] == number for v in cut_versions.list_versions(root, clip_key)):
+                raise StateError(f"This clip has no version {number}")
+            if card.status in ("review", "approved") and not confirm:
+                raise StateError("This card is finished. Send confirm to run it again with different cut points")
+            updated = self._run_again_with_cuts(card, step, confirm, use_stored_once=True)
+            cut_versions.select(root, clip_key, card.id, number)  # after the card is queued, so a failed change leaves the choice alone
+            return updated
+
+    def resend_cuts(self, pass_id: int, clip_key: str | None, confirm: bool = False) -> Pass:
+        """Send one clip (or every clip, with no clip key) to the model again as a new version, then run the card again."""
+        with self._lock:
+            card = self._need_pass(pass_id)
+            self._need_newest(card)
+            return self._run_again_with_cuts(card, self._detect_step(card), confirm, resend=[clip_key] if clip_key else ["*"], use_stored_once=True)
+
+    def _resume_options(self, card: Pass, steps) -> list[bool]:  # noqa: ANN001
+        """Per enabled stage: can it run again alone? Yes when every stage from it on only sends the video somewhere
+        and the stage before it kept its video (the render's file stays in the card's result folder)."""
+        active = [s for s in steps if s.enabled]
+        if card.status not in self._RESUMABLE:
+            return [False] * len(active)
+        exports = [self._library.known(s.key) and getattr(self._library.registry.get(s.key), "export", False) for s in active]
+        options = []
+        for index in range(len(active)):
+            before = card.stages[index - 1] if 0 < index <= len(card.stages) else None
+            kept = (before.video if before is not None else None) or card.output  # an older card kept no per-stage video; exports pass the video through, so its result is the same file
+            keeps = before is not None and before.status == "done" and kept is not None and os.path.isfile(kept.path)
+            options.append(index > 0 and all(exports[index:]) and keeps and [row.key for row in card.stages[:index]] == [s.key for s in active[:index]])
+        return options
+
+    def rerun_from(self, pass_id: int, stage_index: int) -> Pass:
+        """Run a card again from one stage, such as Post-iz, without making the video again."""
+        with self._lock:
+            card = self._need_pass(pass_id)
+            self._need_newest(card)
+            if card.status not in self._RESUMABLE:
+                raise StateError(f"A {card.status} card cannot run from a stage")
+            if not (0 <= stage_index < len(self._resume_options(card, card.steps_used))) or not self._resume_options(card, card.steps_used)[stage_index]:
+                raise StateError("This stage cannot run on its own: the video before it was not kept. Run the whole card again")
+            earlier = self._exports.for_card(pass_id)
+            if earlier is not None and earlier.status in ("uploaded", "queued", "failed", "checked"):
+                self._exports.delete(earlier.id)  # pressing play is a deliberate "post it again", for example after the post was removed in Postiz
+            updated = self._passes.update(pass_id, only_if_status=card.status, status="queued", resume_at=stage_index, stage_index=stage_index, stage_key="",
+                                          blocked_reason=None, blocked_choices=[], blocked_items=[], error=None, stages=[row.model_dump(mode="json") for row in card.stages[:stage_index]])
+            if updated is None:
+                raise StateError("The card changed while you acted on it. Try again")
+            return updated
+
+    def _export_stages_waiting(self, card: Pass) -> int | None:
+        """Where a held card resumes: the first enabled stage it has not run, when only export stages are left."""
+        active = [s for s in card.steps_used if s.enabled]
+        reached = len(card.stages)
+        if reached >= len(active) or not all(self._library.known(s.key) and getattr(self._library.registry.get(s.key), "export", False) for s in active[reached:]):
+            return None
+        return reached
+
     def approve(self, pass_id: int) -> StageHandoff:
         with self._lock:
             current = self._need_pass(pass_id)
             self._need_newest(current)
             if current.status != "review" or current.output is None:
                 raise StateError("Only a pass that is ready to review can be approved")
-            if self._passes.update(pass_id, only_if_status="review", status="approved") is None:
-                raise StateError("The pass changed while you were approving it")
+            waiting = self._export_stages_waiting(current)
+            if waiting is None:
+                if self._passes.update(pass_id, only_if_status="review", status="approved") is None:
+                    raise StateError("The pass changed while you were approving it")
+            else:  # the card stopped before its export stages: approving runs them, and the card is approved when they finish
+                if self._passes.update(pass_id, only_if_status="review", status="queued", resume_at=waiting, stage_index=waiting, stage_key="", error=None) is None:
+                    raise StateError("The pass changed while you were approving it")
         folder = os.path.dirname(current.output.path)
         clip = HandoffClip(name=os.path.basename(current.output.path), size_bytes=current.output.size_bytes)
         return StageHandoff(run_id=pass_id, stage="production", folders=[HandoffFolder(path=folder, clips=[clip])])
@@ -665,6 +763,7 @@ class ProductionService:
                     stage_count=len(titles), pass_number=latest.number,
                     queue_position=waiting.index(latest.id) if latest.id in waiting else None,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
+                    can_resume_from=self._resume_options(latest, steps),
                 ))
         return cards
 

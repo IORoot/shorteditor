@@ -363,7 +363,7 @@ def test_stage_context_has_labels_card_and_postiz(db, tmp_path):
         key, title, settings_model, transitions, position = "probe", "Probe", FakeStage("x", "x", {}).settings_model, {"none": "video"}, "any"
 
         def run(self, data, settings, ctx):
-            seen.update(labels=dict(ctx.labels), card_id=ctx.card_id, client=ctx.postiz(), exports=ctx.exports)
+            seen.update(labels=dict(ctx.labels), card_id=ctx.card_id, client=ctx.postiz(), exports=ctx.exports, source_path=ctx.source_path)
             return VideoData(path=str(tmp_path / "x.mp4"), duration=1.0, size_bytes=1)
 
     registry = StageRegistry()
@@ -376,3 +376,4 @@ def test_stage_context_has_labels_card_and_postiz(db, tmp_path):
     batch = env.batches.get(card.batch_id)
     assert seen["labels"] == {"name": "Saturday class", "id": str(batch.id), "date": "2026-11-17"}
     assert seen["card_id"] == card.id and seen["client"] is sentinel_client and seen["exports"] is sentinel_exports
+    assert seen["source_path"] == "."  # this card has no folder of its own, so it is the batch's input folder

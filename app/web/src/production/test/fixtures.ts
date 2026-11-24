@@ -26,6 +26,7 @@ export function makeCard(overrides: Partial<BatchCard> = {}): BatchCard {
     blockedItems: [],
     error: null,
     output: null,
+    canResumeFrom: [],
     ...overrides,
   };
 }

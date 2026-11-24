@@ -54,6 +54,25 @@ def test_base_url_forms():
         assert base_url(raw) == "https://postiz.example/api"
 
 
+def test_local_address_may_be_plain_http_on_a_private_network():
+    for raw in ["192.168.1.20:5000", "http://192.168.1.20:5000", "http://192.168.1.20:5000/api", "100.101.102.103:5000", "omarchy:5000", "omarchy.tail1234.ts.net:5000", "localhost:5000", "http://10.0.0.5:5000/"]:
+        assert base_url(raw, local=True).startswith("http://") and base_url(raw, local=True).endswith(":5000/api")
+    assert base_url("https://postiz.example", local=True) == "https://postiz.example/api"
+
+
+def test_client_accepts_a_saved_local_address():
+    postiz, opener = client([])
+    local = PostizClient("http://hermes:4007/api", KEY, opener)
+    local.channels()
+    assert opener.requests[0].full_url == "http://hermes:4007/api/public/v1/integrations"
+
+
+def test_plain_http_is_refused_for_public_hosts_even_as_local():
+    for raw in ["http://postiz.example", "http://8.8.8.8:5000"]:
+        with pytest.raises(PostizError):
+            base_url(raw, local=True)
+
+
 def test_requests_carry_agreed_headers():
     postiz, opener = client([])
     postiz.channels()

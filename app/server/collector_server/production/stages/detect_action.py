@@ -8,15 +8,15 @@ import re
 import time
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from collector_server.shared.camel_model import CamelModel
 
 from ..pieces import Piece, PiecesData
 from ..stage_api import StageContext, StageError
-from . import detect_cache
+from . import cut_versions as versions
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_FRAMES = 120  # shortcut: frames per piece are capped at this many, so long pieces get a lower frame rate; raise if clips need finer detail
@@ -55,7 +55,22 @@ class DetectSettings(CamelModel):
     padding_after: float = Field(0.25, ge=0, le=10, title="Padding after (seconds)", description="Extra time kept after each action.")
     merge_gap: float = Field(1.0, ge=0, le=30, title="Join actions closer than (seconds)", description="Actions this close together become one part.")
     min_action: float = Field(0.5, ge=0, le=30, title="Drop actions shorter than (seconds)", description="Very short parts are left out.")
-    reuse_results: bool = Field(True, title="Reuse saved results", description="Do not ask the model again about a clip it has already seen with these settings.")
+    cut_points: Literal["use_stored", "always_send"] = Field(
+        "use_stored", title="Cut points",
+        description="Use the stored cut points of a clip when it has some, or send every clip to the model again and store the answer as a new version."
+    )
+    use_stored_once: bool = Field(False, json_schema_extra={"hidden": True})  # set from the card for one run: choosing a version must not call the model, whatever Cut points says
+    resend: list[str] = Field([], max_length=500, json_schema_extra={"hidden": True})  # set from the card: clips to send again once, or "*" for all of them
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_reuse_setting(cls, values: Any) -> Any:
+        """A pipeline saved before versions had a Reuse saved results checkbox."""
+        if isinstance(values, dict) and "reuseResults" in values or isinstance(values, dict) and "reuse_results" in values:
+            values = dict(values)
+            reuse = values.pop("reuseResults", values.pop("reuse_results", True))
+            values.setdefault("cutPoints", "use_stored" if reuse else "always_send")
+        return values
 
     @field_validator("variables")
     @classmethod
@@ -88,48 +103,77 @@ class DetectAction:
             raise StageError("Add your OpenRouter key in Settings to use Detect action")
         check_variables(settings)
         found: list[Piece] = []
+        report: list[dict] = []
         for number, piece in enumerate(data.items):
             name = os.path.basename(piece.clip)
-            raw = self._saved_or_asked(piece, number, settings, ctx, key)
+            raw, used = self._saved_or_asked(piece, number, settings, ctx, key)
             parts = tidy_parts(raw, piece.length, settings.padding_before, settings.padding_after, settings.merge_gap, settings.min_action)
+            if used:
+                report.append(describe_versions(piece, used, settings, ctx))
             for start, end in parts:
                 found.append(piece.model_copy(update={"start": piece.start + start, "end": piece.start + end}))
             ctx.log(f"{name}: {len(parts)} action parts")
         if not found:
             raise StageError("The AI found no action in these clips")
         ctx.log(f"Found {len(found)} action parts")
+        ctx.stage_report["clips"] = report
         return PiecesData(items=found)
 
     @staticmethod
-    def _saved_or_asked(piece: Piece, number: int, settings: DetectSettings, ctx: StageContext, key: str) -> list[tuple[float, float]]:
-        """The model's raw parts for this piece, from the saved results when they exist for the same settings."""
-        cache_key = None
-        if ctx.cache_root and settings.reuse_results:
-            stat = os.stat(piece.clip)
-            # every prompt and variable decides the answer, so all of them are part of the key
-            asked = json.dumps([settings.prompt, settings.retry_prompt, settings.output_limit_retry_prompt, settings.invalid_timestamp_prompt, settings.variables], sort_keys=True)
-            cache_key = detect_cache.cache_key(ctx.ai_model, asked, settings.frames_per_second, piece.clip, stat.st_size, stat.st_mtime, piece.start, piece.end or piece.clip_duration)
-            saved = detect_cache.load(ctx.cache_root, cache_key)
-            if saved is not None:
-                ctx.log(f"Reused the saved result for {os.path.basename(piece.clip)}")
-                return saved
+    def _saved_or_asked(piece: Piece, number: int, settings: DetectSettings, ctx: StageContext, key: str) -> tuple[list[tuple[float, float]], dict]:
+        """The model's raw parts for this piece: the version this card uses, or a new version made by asking the model.
+        Also what to show about the versions, or an empty dict when nothing is stored."""
+        root = ctx.cache_root
+        name = os.path.basename(piece.clip)
+        clip = clip_key(piece) if root else None  # a clip that cannot be read has no key: it is sent and nothing is stored
+        again = "*" in settings.resend or (clip is not None and clip in settings.resend)
+        if root and clip and (settings.cut_points == "use_stored" or settings.use_stored_once) and not again:
+            stored = versions.list_versions(root, clip)
+            if stored:
+                chosen = versions.selected(root, clip, ctx.card_id) or stored[-1]["number"]
+                versions.select(root, clip, ctx.card_id, chosen)
+                ctx.log(f"Used stored cut points for {name}: version {chosen}")
+                return next(v for v in versions.list_versions(root, clip) if v["number"] == chosen)["ranges"], {"status": "stored", "version": chosen}
         frames_dir = os.path.join(ctx.work_dir, f"frames-{number}")
         os.makedirs(frames_dir, exist_ok=True)
         fps = min(settings.frames_per_second, MAX_FRAMES / piece.length)
         frames = extract_frames(ctx, piece, frames_dir, fps)
-        name = os.path.basename(piece.clip)
         ctx.log(f"Sending {len(frames)} frames of {name} to {ctx.ai_model}")
         values = clip_values(settings, name, piece.length)
         first = render(settings.prompt, values)
         try:
             raw = ask_until_usable(ctx, settings, values, first_content(first, frames, piece.length), piece.length, key)
         except ClipRefused:
-            # not saved, so the next run asks again
+            # not stored, so the next run asks again
             ctx.log(f"Skipped {name}: OpenRouter refused its frames (content safety screening)")
-            return []
-        if cache_key is not None:
-            detect_cache.save(ctx.cache_root, cache_key, raw)
-        return raw
+            return [], {}
+        if root and clip:
+            made = versions.add(root, clip, ctx.ai_model, settings.prompt, raw)
+            versions.select(root, clip, ctx.card_id, made)
+            ctx.log(f"Stored the new cut points of {name} as version {made}")
+            return [(float(a), float(b)) for a, b in raw], {"status": "new", "version": made}
+        return raw, {}
+
+
+def describe_versions(piece: Piece, used: dict, settings: DetectSettings, ctx: StageContext) -> dict:
+    """What the card view shows for a clip piece: the version in use and every version, with the cuts each would make now."""
+    stored = versions.list_versions(ctx.cache_root, clip_key(piece))
+    rows = []
+    for version in stored:
+        cuts = tidy_parts([(a, b) for a, b in version["ranges"]], piece.length, settings.padding_before, settings.padding_after, settings.merge_gap, settings.min_action)
+        rows.append({"number": version["number"], "createdAt": version["created_at"], "model": version["model"], "prompt": version["prompt"],
+                     "cuts": [[a, b] for a, b in cuts], "cutCount": len(cuts), "keptSeconds": round(sum(b - a for a, b in cuts), 3)})
+    return {"clipKey": clip_key(piece), "name": os.path.basename(piece.clip), "start": piece.start, "end": piece.end if piece.end is not None else piece.clip_duration,
+            "status": used["status"], "version": used["version"], "versions": rows}
+
+
+def clip_key(piece: Piece) -> str | None:
+    """The name of a clip piece in the version store, or None for a clip that cannot be read."""
+    try:
+        stat = os.stat(piece.clip)
+    except OSError:
+        return None
+    return versions.key_for(piece.clip, stat.st_size, stat.st_mtime, piece.start, piece.end or piece.clip_duration)
 
 
 def check_variables(settings: DetectSettings) -> None:

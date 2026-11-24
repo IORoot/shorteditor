@@ -11,6 +11,7 @@ from .app_settings import AppSettings
 
 POSTIZ_URL = "postiz_url"
 POSTIZ_KEY = "postiz_key"
+POSTIZ_LOCAL_URL = "postiz_local_url"  # LAN or Tailscale address; skips the Cloudflare tunnel and its upload limit
 _MAX_KEY_LENGTH = 300
 _MAX_URL_LENGTH = 300
 _NOT_SET_UP = "Postiz is not set up. Add the address and key in Settings"
@@ -18,12 +19,14 @@ _NOT_SET_UP = "Postiz is not set up. Add the address and key in Settings"
 
 class PostizView(CamelModel):
     url: str | None
+    local_url: str | None
     key_set: bool
     key_hint: str | None  # the last four characters only; the key itself is never sent back
 
 
 class PostizUpdate(CamelModel):
     url: str | None = None  # None leaves the address alone; an empty string removes it
+    local_url: str | None = None  # None leaves it alone; an empty string removes it
     key: str | None = None  # None leaves the key alone; an empty string removes it
 
 
@@ -49,16 +52,21 @@ class ConnectionTest(CamelModel):
     folders: int
 
 
+def active_url(settings: AppSettings) -> str | None:
+    """The local address when one is saved, otherwise the public one."""
+    return settings.get(POSTIZ_LOCAL_URL) or settings.get(POSTIZ_URL)
+
+
 def _view(settings: AppSettings) -> PostizView:
     key = settings.get(POSTIZ_KEY)
-    return PostizView(url=settings.get(POSTIZ_URL), key_set=bool(key), key_hint=f"...{key[-4:]}" if key else None)
+    return PostizView(url=settings.get(POSTIZ_URL), local_url=settings.get(POSTIZ_LOCAL_URL), key_set=bool(key), key_hint=f"...{key[-4:]}" if key else None)
 
 
 def build_postiz_router(settings: AppSettings, make_client: Callable[[str, str], PostizClient] = PostizClient) -> APIRouter:
     router = APIRouter(prefix="/api/settings/postiz", tags=["settings"])
 
     def client() -> PostizClient:
-        url, key = settings.get(POSTIZ_URL), settings.get(POSTIZ_KEY)
+        url, key = active_url(settings), settings.get(POSTIZ_KEY)
         if not url or not key:
             raise HTTPException(status_code=409, detail=_NOT_SET_UP)
         return make_client(url, key)
@@ -81,6 +89,14 @@ def build_postiz_router(settings: AppSettings, make_client: Callable[[str, str],
                 raise HTTPException(status_code=400, detail="That address is too long")
             try:
                 settings.put(POSTIZ_URL, base_url(text) if text else None)
+            except PostizError as error:
+                raise HTTPException(status_code=400, detail=str(error)) from None
+        if update.local_url is not None:
+            text = update.local_url.strip()
+            if len(text) > _MAX_URL_LENGTH:
+                raise HTTPException(status_code=400, detail="That address is too long")
+            try:
+                settings.put(POSTIZ_LOCAL_URL, base_url(text, local=True) if text else None)
             except PostizError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from None
         if update.key is not None:

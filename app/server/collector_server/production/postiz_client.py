@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import urllib.error
 import urllib.request
+import urllib.parse
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -61,15 +63,29 @@ class Enqueued:
     group: str
 
 
-def base_url(raw: str) -> str:
-    """The API address: https, no trailing slash, no /public/v1, ending /api."""
+_TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _is_private_host(host: str) -> bool:
+    """A LAN or Tailscale host, where plain http cannot be read from the internet."""
+    host = host.lower().strip("[]")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".ts.net"))  # a short name such as omarchy, or a MagicDNS name
+    return ip.is_private or ip.is_loopback or ip in _TAILSCALE
+
+
+def base_url(raw: str, local: bool = False) -> str:
+    """The API address: no trailing slash, no /public/v1, ending /api. https unless it is a local address on a private network."""
     text = (raw or "").strip()
     if not text:
         raise PostizError("Enter the Postiz address")
     if "://" not in text:
-        text = "https://" + text
+        text = ("http://" if local and _is_private_host(urllib.parse.urlsplit("//" + text).hostname or "") else "https://") + text
     if not text.startswith("https://"):
-        raise PostizError("The Postiz address must use https")
+        if not (local and text.startswith("http://") and _is_private_host(urllib.parse.urlsplit(text).hostname or "")):
+            raise PostizError("The Postiz address must use https" if not local else "Plain http is only allowed for addresses on your LAN or Tailscale")
     text = text.rstrip("/")
     if text.endswith("/public/v1"):
         text = text[: -len("/public/v1")].rstrip("/")
@@ -80,7 +96,7 @@ def base_url(raw: str) -> str:
 
 class PostizClient:
     def __init__(self, url: str, key: str, opener: Callable = urllib.request.urlopen) -> None:
-        self._base = base_url(url)
+        self._base = base_url(url, local=True)  # the address was checked when saved; plain http passes only for private hosts
         self._key = key
         self._opener = opener
 

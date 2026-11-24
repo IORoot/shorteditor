@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { makeCard } from '../../test/fixtures';
 import type { Pass } from '../../lib/types';
 import { PassFlow } from './PassFlow';
@@ -74,5 +74,31 @@ describe('PassFlow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide details' }));
     expect(screen.queryByRole('region', { name: 'Render details' })).toBeNull();
+  });
+
+  it('shows a play button only on stages that can run on their own', () => {
+    const onPlayFrom = vi.fn();
+    const card = makeCard({ status: 'failed', pipeline: ['Render', 'Post-iz'], canResumeFrom: [false, true] });
+    const failed = pass({ status: 'failed', stages: [
+      { key: 'render_output', title: 'Render', status: 'done', startedAt: '2026-11-19T10:00:00Z', finishedAt: '2026-11-19T10:00:02Z' },
+      { key: 'postiz_export', title: 'Post-iz', status: 'failed', startedAt: '2026-11-19T10:00:02Z', finishedAt: '2026-11-19T10:00:03Z' },
+    ] });
+    render(<PassFlow card={card} pass={failed} now={Date.parse('2026-11-19T10:02:00Z')} onPlayFrom={onPlayFrom} />);
+    expect(screen.queryByRole('button', { name: 'Run again from Render' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run again from Post-iz' }));
+    expect(onPlayFrom).toHaveBeenCalledWith(1);
+  });
+
+  it('shows the card pipeline name, which opens that pipeline when it can be opened', () => {
+    const open = vi.fn();
+    render(<PassFlow card={makeCard({ pipelineId: 4, pipelineName: 'Saturday' })} pass={pass()} now={Date.parse('2026-11-19T10:00:10Z')} onOpenPipeline={open} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Saturday' }));
+    expect(open).toHaveBeenCalledWith(4);
+  });
+
+  it('shows Own steps, not a link, when the card has no pipeline', () => {
+    render(<PassFlow card={makeCard({ pipelineId: null, pipelineName: null })} pass={pass()} now={Date.parse('2026-11-19T10:00:10Z')} onOpenPipeline={vi.fn()} />);
+    expect(screen.getByText('Own steps')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Own steps' })).toBeNull();
   });
 });
