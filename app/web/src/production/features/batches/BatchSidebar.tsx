@@ -3,7 +3,6 @@ import type { ReactNode, Ref } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import type { Tone } from '../../../shared/lib/types';
 import { lastSegment } from '../../lib/board';
-import { FILTERS, inFilter, type BatchFilter } from '../../lib/batchList';
 import type { BatchListItem } from '../../lib/types';
 
 const TONE: Record<BatchListItem['status'], Tone> = {
@@ -34,8 +33,6 @@ export interface BatchSidebarProps {
   items: BatchListItem[];
   /** The batch shown in the main area. */
   selectedId: number | null;
-  filter: BatchFilter;
-  onFilter: (filter: BatchFilter) => void;
   /** Called with the batch clicked: it is shown, or while choosing it is added to or taken off the choice. */
   onSelect: (item: BatchListItem) => void;
   onNew: () => void;
@@ -50,8 +47,7 @@ export interface BatchSidebarProps {
 }
 
 /** Every batch as a slim row: its name, status and card counts. The batch's own actions are in the main area. */
-export function BatchSidebar({ items, selectedId, filter, onFilter, onSelect, onNew, newRef, chosen, onToggleChoosing, notices, footer }: BatchSidebarProps) {
-  const shown = items.filter((item) => inFilter(item, filter));
+export function BatchSidebar({ items, selectedId, onSelect, onNew, newRef, chosen, onToggleChoosing, notices, footer }: BatchSidebarProps) {
   const choosing = chosen !== undefined;
   return (
     <div className="flex flex-col gap-1.5 pt-2">
@@ -67,23 +63,7 @@ export function BatchSidebar({ items, selectedId, filter, onFilter, onSelect, on
         </div>
       </div>
       {notices}
-      {items.length > 0 ? (
-        <div role="group" aria-label="Filter batches" className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5">
-          {FILTERS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-pressed={filter === tab.id}
-              onClick={() => onFilter(tab.id)}
-              className={`rounded-full px-2.5 py-1 text-caption font-semibold ${filter === tab.id ? 'bg-primary text-primary-content' : 'bg-fill-2 text-text-2 hover:bg-fill-3'}`}
-            >
-              {tab.label} {items.filter((item) => inFilter(item, tab.id)).length}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {items.length > 0 && shown.length === 0 ? <p className="px-3 py-4 text-small text-text-3">No batches match this filter.</p> : null}
-      {shown.map((item) => {
+      {items.map((item) => {
         const picked = chosen?.has(item.id) ?? false;
         const current = !choosing && item.id === selectedId;
         return (

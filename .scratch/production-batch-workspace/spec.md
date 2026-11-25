@@ -20,7 +20,7 @@ One two-pane Production page, laid out like the Collection page.
 1. As an editor, I want every batch in a sidebar, so that I can move between batches without leaving the page.
 2. As an editor, I want the right pane to show the selected batch's board, so that I see its cards and what they are doing.
 3. As an editor, I want each sidebar row to show the batch name, a status chip and its card counts, so that I can scan batches quickly.
-4. As an editor, I want filter chips at the top of the sidebar, so that I can narrow the list by status as I can today.
+4. (Dropped: no filter chips; the sidebar stays uncluttered.)
 5. As an editor, I want a New batch button at the top of the sidebar, so that I can still create batches.
 6. As an editor, I want the selected batch in the URL, so that refresh, links and the browser Back button return to the same batch.
 7. As an editor, I want the first batch selected when the URL names none, so that the page is never empty while batches exist.
@@ -41,7 +41,7 @@ One two-pane Production page, laid out like the Collection page.
 - **Right pane stays Kanban.** The four columns (Queued, Running, Review, Approved) are kept. It is not a list view.
 - **Selection in the URL hash.** `#/production/batch/<id>`. Selecting in the sidebar updates the hash. The first-batch default applies only when no batch id is in the URL. An id that no longer exists falls back to the first batch.
 - **New `BatchSidebar`.** Built on the `AppShell` sidebar slot with the Collection sidebar's styling. No shared component is extracted from `CollectorList`.
-- **Sidebar rows.** Slim: name, status chip, card counts. Row icons (pause, resume and so on) move to the right-hand header. Filters, New batch and multi-select stay in the sidebar.
+- **Sidebar rows.** Slim: name, status chip, card counts. Row icons (pause, resume and so on) move to the right-hand header. New batch and multi-select stay in the sidebar. The status filter chips are dropped.
 - **Choose mode.** Checkboxes on rows; a row click toggles the checkbox; the right pane keeps the last-selected batch; a bulk-action bar acts on the checked batches.
 - **After delete.** Select the next batch down, else the previous one, else show the empty state.
 - **Data.** Both pollers stay as they are: the batch list feeds the sidebar, and `api.cards()` filtered by `batchId` feeds the board. No per-batch cards endpoint. Revisit only if card counts make it slow.

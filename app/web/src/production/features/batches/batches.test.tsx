@@ -12,7 +12,7 @@ const row = (over: Partial<BatchListItem>): BatchListItem => ({
 });
 
 const sidebar = (items: BatchListItem[], extra: Partial<React.ComponentProps<typeof BatchSidebar>> = {}) => (
-  <BatchSidebar items={items} selectedId={1} filter="all" onFilter={() => undefined} onSelect={() => undefined} onNew={() => undefined} onToggleChoosing={() => undefined} {...extra} />
+  <BatchSidebar items={items} selectedId={1} onSelect={() => undefined} onNew={() => undefined} onToggleChoosing={() => undefined} {...extra} />
 );
 
 describe('BatchSidebar', () => {
@@ -26,13 +26,6 @@ describe('BatchSidebar', () => {
     expect(screen.queryByRole('button', { name: /^(Pause|Stop|Delete|Edit)/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Camera, Running' }));
     expect(onSelect).toHaveBeenCalledWith(items[1]);
-  });
-
-  it('hides batches that are not under the chosen filter', () => {
-    const items = [row({ id: 1, name: 'Coach' }), row({ id: 2, name: 'Camera', status: 'running' })];
-    render(sidebar(items, { filter: 'running' }));
-    expect(screen.queryByRole('button', { name: /Coach, Review/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Running 1' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('shows checkboxes and no current batch while choosing', () => {

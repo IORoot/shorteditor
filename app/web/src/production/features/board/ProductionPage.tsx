@@ -7,7 +7,7 @@ import { fsApi } from '../../../shared/lib/fsApi';
 import type { BrowseResult } from '../../../shared/lib/types';
 import { useBatchList } from '../../hooks/useBatchList';
 import type { ProductionApi } from '../../lib/api';
-import { nextSelection, type BatchFilter } from '../../lib/batchList';
+import { nextSelection } from '../../lib/batchList';
 import { toBulkRequest } from '../../lib/presets';
 import type { ActionName, ActionResult, BatchListItem, Defaults, PipelineChoice } from '../../lib/types';
 import { ChosenBar, Outcome } from '../actions/ActionBar';
@@ -48,7 +48,6 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
   const [choosing, setChoosing] = useState(false);
   const [chosen, setChosen] = useState<number[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [filter, setFilter] = useState<BatchFilter>('all');
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const chosenSet = useMemo(() => new Set(chosen.filter((id) => items.some((item) => item.id === id))), [chosen, items]);
 
@@ -159,8 +158,6 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
           <BatchSidebar
             items={items}
             selectedId={selectedId}
-            filter={filter}
-            onFilter={setFilter}
             onSelect={pick}
             onNew={openNew}
             newRef={newButton}
