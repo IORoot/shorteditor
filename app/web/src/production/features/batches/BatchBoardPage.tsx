@@ -1,5 +1,5 @@
-import { ArrowLeft, CheckSquare, Pencil, Play } from 'lucide-react';
-import { useState } from 'react';
+import { CheckSquare, Pencil, Play } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import { useAction } from '../../../shared/hooks/useAction';
 import { useLoad } from '../../../shared/hooks/useLoad';
@@ -10,7 +10,6 @@ import { ACTION_LABEL, batchCan } from '../../lib/actions';
 import { subtitle } from '../../lib/board';
 import type { ActionName, ActionResult, BatchUpdate, Defaults, PipelineChoice } from '../../lib/types';
 import { Board } from '../board/Board';
-import { Breadcrumbs } from '../shared/Breadcrumbs';
 import { fsApi } from '../../../shared/lib/fsApi';
 import type { BrowseResult } from '../../../shared/lib/types';
 import { EditBatchDialog } from './EditBatchDialog';
@@ -19,7 +18,10 @@ import { ActionButtons, ChosenBar, ConfirmDialog, Outcome } from '../actions/Act
 export interface BatchBoardPageProps {
   api: Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>;
   batchId: number;
-  onBack: () => void;
+  /** Called once the batch has been deleted, so the page can show another one. */
+  onDeleted: () => void;
+  /** Called after anything that changes the batch or its cards, so the batch list beside the board can refresh. */
+  onChanged?: () => void;
   browse?: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -31,7 +33,7 @@ const NO_PIPELINES: PipelineChoice[] = [];
 const BATCH_ACTIONS: ActionName[] = ['pause', 'resume', 'stop'];
 
 /** One batch's board: its cards in Queued, Running, Review and Approved, with the batch's own actions and card selection. */
-export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.browse(path) }: BatchBoardPageProps) {
+export function BatchBoardPage({ api, batchId, onDeleted, onChanged, browse = (path) => fsApi.browse(path) }: BatchBoardPageProps) {
   const board = useBoard(api);
   const detail = useLoad(() => api.batchDetail(batchId), [batchId]);
   const run = useAction();
@@ -44,6 +46,19 @@ export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.
   const [chosen, setChosen] = useState<number[]>([]);
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const [confirm, setConfirm] = useState<'batch' | 'cards' | null>(null);
+
+  // Moving to another batch leaves nothing of the last one open: no dialog, no chosen cards, no old message.
+  useEffect(() => {
+    setEditing(false);
+    setChoosing(false);
+    setChosen([]);
+    setResults(null);
+    setConfirm(null);
+    run.clear();
+    save.clear();
+    act.clear();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batchId]);
 
   const batch = detail.state.status === 'ready' ? detail.state.data.batch : null;
   const cards = (board.state.status === 'ready' ? board.state.data : []).filter((card) => card.batchId === batchId);
@@ -60,12 +75,14 @@ export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.
       setEditing(false);
       detail.reload();
       board.reload();
+      onChanged?.();
     }
   };
   const runAgain = async () => {
     if (await run.run(() => api.runAgain(batchId))) {
       board.reload();
       detail.reload();
+      onChanged?.();
     }
   };
   const toggleChoosing = () => {
@@ -98,6 +115,7 @@ export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.
     if (sent) {
       board.reload();
       detail.reload();
+      onChanged?.();
     }
   };
   const actOnCards = async (action: ActionName) => {
@@ -109,14 +127,17 @@ export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.
     setResults(null);
     const ids = [...chosenSet];
     const sent = await act.run(async () => setResults((await api.cardActions(ids, action)).results));
-    if (sent) board.reload();
+    if (sent) {
+      board.reload();
+      onChanged?.();
+    }
   };
   const deleteBatch = async () => {
     const sent = await act.run(async () => {
       const reply = await api.batchActions([batchId], 'delete');
       if (!reply.results[0]?.ok) throw new Error(reply.results[0]?.message ?? 'Could not delete the batch');
     });
-    if (sent) onBack();
+    if (sent) onDeleted();
   };
   const deleteCards = async () => {
     const ids = [...chosenSet];
@@ -125,24 +146,23 @@ export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.
       setConfirm(null);
       setChosen([]);
       board.reload();
+      onChanged?.();
     }
   };
 
   if (detail.state.status === 'error') {
     return (
-      <main aria-label="Batch" className="flex flex-col items-start gap-4 px-2">
-        <Button icon={<ArrowLeft size={15} aria-hidden="true" />} onClick={onBack}>All batches</Button>
+      <section aria-label="Batch" className="flex flex-col items-start gap-4 px-2">
         <p role="alert" className="text-small text-bad">{detail.state.message}</p>
-      </main>
+      </section>
     );
   }
 
   const batchActions = BATCH_ACTIONS.filter((action) => batchCan(statuses, action));
   return (
-    <main aria-label="Batch" className="flex flex-1 flex-col gap-5 px-2">
+    <section aria-label="Batch" className="flex flex-1 flex-col gap-5 px-2">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <Breadcrumbs crumbs={[{ label: 'Production', onOpen: onBack }, { label: batch?.name ?? 'Batch' }]} />
           <h1 className="text-h1 font-bold tracking-[-0.6px]">{batch?.name ?? 'Batch'}</h1>
           <p className="text-small text-text-2">{board.state.status === 'ready' ? subtitle(cards) : ' '}</p>
         </div>
@@ -204,6 +224,6 @@ export function BatchBoardPage({ api, batchId, onBack, browse = (path) => fsApi.
           onClose={() => { act.clear(); setConfirm(null); }}
         />
       ) : null}
-    </main>
+    </section>
   );
 }

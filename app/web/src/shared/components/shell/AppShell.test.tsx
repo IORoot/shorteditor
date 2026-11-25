@@ -26,4 +26,11 @@ describe('AppShell', () => {
     expect(main.className).toContain('row-start-2');
     expect(schedule.className).toContain('row-start-2');
   });
+
+  it('has two columns and no schedule section when there is no panel', () => {
+    render(<AppShell sidebar={<p>side</p>} sidebarLabel="Batches" main={<p>main</p>} />);
+    expect(screen.getByRole('complementary', { name: 'Batches' })).toHaveTextContent('side');
+    expect(screen.getByRole('main')).toHaveTextContent('main');
+    expect(screen.queryByRole('region', { name: 'Schedule' })).toBeNull();
+  });
 });

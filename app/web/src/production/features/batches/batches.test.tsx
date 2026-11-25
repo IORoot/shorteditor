@@ -4,27 +4,58 @@ import type { ProductionApi } from '../../lib/api';
 import type { BatchListItem } from '../../lib/types';
 import { makeCard } from '../../test/fixtures';
 import { BatchBoardPage } from './BatchBoardPage';
-import { BatchList } from './BatchList';
+import { BatchSidebar } from './BatchSidebar';
 
 const row = (over: Partial<BatchListItem>): BatchListItem => ({
   id: 1, name: 'Coach', inputFolder: '/in/coach', pipelineName: 'Join clips', runNumber: 2, runAt: null,
   folderCount: 2, approvedCount: 0, failedCount: 0, status: 'review', ...over,
 });
 
-describe('BatchList', () => {
-  it('filters the batches and opens the one clicked', { tags: ['full'] }, () => {
-    const onOpen = vi.fn();
-    const items = [row({ id: 1, name: 'Coach' }), row({ id: 2, name: 'Camera', status: 'running' })];
-    render(<BatchList items={items} filter="all" onFilter={() => undefined} onOpen={onOpen} />);
-    fireEvent.click(screen.getByRole('button', { name: /Camera, Running/ }));
-    expect(onOpen).toHaveBeenCalledWith(items[1]);
+const sidebar = (items: BatchListItem[], extra: Partial<React.ComponentProps<typeof BatchSidebar>> = {}) => (
+  <BatchSidebar items={items} selectedId={1} filter="all" onFilter={() => undefined} onSelect={() => undefined} onNew={() => undefined} onToggleChoosing={() => undefined} {...extra} />
+);
+
+describe('BatchSidebar', () => {
+  it('shows each batch as a slim row and selects the one clicked', () => {
+    const onSelect = vi.fn();
+    const items = [row({ id: 1, name: 'Coach', folderCount: 3, approvedCount: 1 }), row({ id: 2, name: 'Camera', status: 'running', failedCount: 1 })];
+    render(sidebar(items, { onSelect }));
+    expect(screen.getByRole('button', { name: 'Coach, Review' })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: 'Coach, Review' })).toHaveTextContent('3 cards · 1 approved');
+    expect(screen.getByRole('button', { name: 'Camera, Running' })).toHaveTextContent('1 failed');
+    expect(screen.queryByRole('button', { name: /^(Pause|Stop|Delete|Edit)/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Camera, Running' }));
+    expect(onSelect).toHaveBeenCalledWith(items[1]);
   });
 
-  it('hides batches that are not under the chosen tab', { tags: ['full'] }, () => {
+  it('hides batches that are not under the chosen filter', () => {
     const items = [row({ id: 1, name: 'Coach' }), row({ id: 2, name: 'Camera', status: 'running' })];
-    render(<BatchList items={items} filter="running" onFilter={() => undefined} onOpen={() => undefined} />);
+    render(sidebar(items, { filter: 'running' }));
     expect(screen.queryByRole('button', { name: /Coach, Review/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Running 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows checkboxes and no current batch while choosing', () => {
+    render(sidebar([row({ id: 1, name: 'Coach' }), row({ id: 2, name: 'Camera' })], { chosen: new Set([2]), footer: <p>bar</p> }));
+    expect(screen.getByRole('button', { name: 'Camera, Review' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Coach, Review' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Coach, Review' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByText('bar')).toBeInTheDocument();
+  });
+
+  it('shows how a watching batch is doing under its name', () => {
+    render(sidebar([row({ watching: true, watchLine: 'Watching · waiting for 2026-11-14_b to settle' })]));
+    expect(screen.getByText('Watching · waiting for 2026-11-14_b to settle')).toBeInTheDocument();
+  });
+
+  it('offers Select and New batch', () => {
+    const onNew = vi.fn();
+    const onToggleChoosing = vi.fn();
+    render(sidebar([], { onNew, onToggleChoosing }));
+    fireEvent.click(screen.getByRole('button', { name: 'New batch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    expect(onNew).toHaveBeenCalled();
+    expect(onToggleChoosing).toHaveBeenCalled();
   });
 });
 
@@ -51,7 +82,7 @@ describe('BatchBoardPage', () => {
       makeCard({ name: 'Coach Saturdays', status: 'review', batchId: 1, passId: 11, folder: '/in/a' }),
       makeCard({ name: 'Camera A', status: 'queued', batchId: 2, passId: 21 }),
     ]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>} batchId={1} onBack={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>} batchId={1} onDeleted={() => undefined} />);
     const review = await screen.findByRole('region', { name: 'Review' });
     expect(within(review).getByRole('button', { name: /Coach Saturdays/ })).toBeInTheDocument();
     expect(screen.queryByText('Camera A')).toBeNull();
@@ -59,14 +90,14 @@ describe('BatchBoardPage', () => {
 
   it('runs the batch again from its own page', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'approved', batchId: 1, passId: 11 })]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>} batchId={1} onBack={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
     await waitFor(() => expect(api.runAgain).toHaveBeenCalledWith(1));
   });
 
   it('opens a card on the review page by its card id', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'review', batchId: 1, passId: 11 })]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>} batchId={1} onBack={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     await waitFor(() => expect(window.location.hash).toBe('#/production/cards/11'));
   });

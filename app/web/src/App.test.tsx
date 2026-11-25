@@ -42,7 +42,7 @@ describe('App sections', () => {
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
-    expect(await screen.findByRole('heading', { name: 'Production', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Batches' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
     expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
@@ -56,7 +56,7 @@ describe('App sections', () => {
     const tab = screen.getByRole('button', { name: 'Production' });
     tab.focus();
     fireEvent.click(tab);
-    await screen.findByRole('heading', { name: 'Production', level: 1 });
+    await screen.findByRole('complementary', { name: 'Batches' });
     expect(screen.getByRole('button', { name: 'Production' })).toBe(tab);
     expect(document.activeElement).toBe(tab);
   });
@@ -67,7 +67,7 @@ describe('App sections', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Class Tuesdays/ }));
     expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 1 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
-    await screen.findByRole('heading', { name: 'Production', level: 1 });
+    await screen.findByRole('complementary', { name: 'Batches' });
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
     expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 1 })).toBeInTheDocument();
   });
@@ -85,7 +85,7 @@ describe('App sections', () => {
     const name = await screen.findByLabelText('Name');
     fireEvent.change(name, { target: { value: 'Typed but not saved' } });
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
-    await screen.findByRole('heading', { name: 'Production', level: 1 });
+    await screen.findByRole('complementary', { name: 'Batches' });
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
     expect(await screen.findByLabelText('Name')).toHaveValue('Typed but not saved');
   });
@@ -105,7 +105,7 @@ describe('App sections', () => {
       render(<App />);
       await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 });
       fireEvent.click(screen.getByRole('button', { name: 'Production' }));
-      await screen.findByRole('heading', { name: 'Production', level: 1 });
+      await screen.findByRole('complementary', { name: 'Batches' });
       const seen = calls.runs;
       await vi.advanceTimersByTimeAsync(10000);
       expect(calls.runs).toBe(seen);

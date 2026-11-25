@@ -1,14 +1,13 @@
 import { useState } from 'react';
 import { AppHeader } from './shared/components/shell/AppHeader';
 import { CollectionPage } from './collection/CollectionPage';
-import { BoardPage } from './production/features/board/BoardPage';
+import { ProductionPage } from './production/features/board/ProductionPage';
 import { productionApi } from './production/lib/api';
 import { PipelinePage } from './pipeline/PipelinePage';
 import { pipelineApi } from './pipeline/lib/api';
 import { SettingsPage } from './settings/SettingsPage';
 import { ReviewRoute } from './production/features/review/ReviewRoute';
 import { batchHash, batchIdFromHash, cardIdFromHash, goTo, useHash } from './shared/lib/route';
-import { BatchBoardPage } from './production/features/batches/BatchBoardPage';
 import { settingsApi } from './settings/lib/api';
 
 const TABS = [
@@ -54,9 +53,13 @@ export default function App() {
       {section === 'production' && cardId !== null ? (
         <ReviewRoute api={productionApi} cardId={cardId} onBack={(batch) => goTo(batch === null ? '' : batchHash(batch))} onOpenPipeline={(id) => { goTo(''); show('pipeline', id); }} />
       ) : null}
-      {section === 'production' && cardId === null && batchId !== null ? <BatchBoardPage api={productionApi} batchId={batchId} onBack={() => goTo('')} /> : null}
-      {section === 'production' && cardId === null && batchId === null ? (
-        <BoardPage api={productionApi} onManagePipelines={() => show('pipeline')} onOpenBatch={(id) => goTo(batchHash(id))} />
+      {section === 'production' && cardId === null ? (
+        <ProductionPage
+          api={productionApi}
+          batchId={batchId}
+          onSelect={(id) => goTo(id === null ? '' : batchHash(id))}
+          onManagePipelines={() => show('pipeline')}
+        />
       ) : null}
     </div>
   );

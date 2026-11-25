@@ -18,18 +18,15 @@ export function inFilter(item: BatchListItem, filter: BatchFilter): boolean {
   return item.status === filter;
 }
 
-/** The line under the page title: how many batches, and how many of their cards are waiting or running. */
-export function listSubtitle(items: BatchListItem[]): string {
-  if (items.length === 0) return 'No batches yet';
-  const count = (test: (item: BatchListItem) => boolean) => items.filter(test).length;
-  const parts = [`${items.length} ${items.length === 1 ? 'batch' : 'batches'}`];
-  const queued = count((item) => item.status === 'queued');
-  const running = count((item) => item.status === 'running');
-  const toReview = count((item) => item.status === 'review' || item.status === 'failed');
-  const failed = count((item) => item.failedCount > 0);
-  if (queued) parts.push(`${queued} queued`);
-  if (running) parts.push(`${running} running`);
-  if (toReview) parts.push(`${toReview} to review`);
-  if (failed) parts.push(`${failed} failed`);
-  return parts.join(' · ');
+/**
+ * The batch to show after some batches are deleted. A selection that survives stays; one that was deleted
+ * moves to the next batch down the list, or the one above when it was last, or null when nothing is left.
+ */
+export function nextSelection(items: { id: number }[], removed: number[], selectedId: number | null): number | null {
+  const gone = new Set(removed);
+  if (items.every((item) => gone.has(item.id))) return null;
+  if (selectedId === null || !gone.has(selectedId)) return selectedId;
+  const at = items.findIndex((item) => item.id === selectedId);
+  const below = items.slice(at + 1).find((item) => !gone.has(item.id));
+  return (below ?? items.slice(0, at).reverse().find((item) => !gone.has(item.id)))?.id ?? null;
 }

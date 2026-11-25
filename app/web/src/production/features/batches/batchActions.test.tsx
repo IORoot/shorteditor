@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ProductionApi } from '../../lib/api';
 import { makeCard } from '../../test/fixtures';
 import { BatchBoardPage } from './BatchBoardPage';
-import { BatchList } from './BatchList';
 
 function apiWith(cards: ReturnType<typeof makeCard>[]) {
   return {
@@ -26,7 +25,7 @@ describe('BatchBoardPage actions', () => {
       makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11, folder: '/in/class-1' }),
       makeCard({ name: 'Coach', status: 'approved', batchId: 1, passId: 12, folder: '/in/class-2' }),
     ]);
-    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onBack={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Select cards' }));
     fireEvent.click(screen.getByRole('button', { name: /Coach, Queued/ }));
     fireEvent.click(screen.getByRole('button', { name: /Coach, Approved/ }));
@@ -39,7 +38,7 @@ describe('BatchBoardPage actions', () => {
 
   it('asks before deleting chosen cards', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach', status: 'review', batchId: 1, passId: 11, folder: '/in/class-1' })]);
-    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onBack={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Select cards' }));
     fireEvent.click(screen.getByRole('button', { name: /Coach, Ready/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete 1' }));
@@ -51,54 +50,20 @@ describe('BatchBoardPage actions', () => {
 
   it('pauses the whole batch from its own header', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11 })]);
-    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onBack={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Pause' }));
     await waitFor(() => expect(api.batchActions).toHaveBeenCalledWith([1], 'pause'));
   });
 
-  it('deletes the batch only after the confirmation, then goes back', { tags: ['full'] }, async () => {
-    const onBack = vi.fn();
+  it('deletes the batch only after the confirmation, then tells the page', { tags: ['full'] }, async () => {
+    const onDeleted = vi.fn();
     const api = apiWith([makeCard({ name: 'Coach', status: 'review', batchId: 1, passId: 11 })]);
     api.batchActions.mockResolvedValue({ results: [{ id: 1, ok: true, message: 'Deleted' }] });
-    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onBack={onBack} />);
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={onDeleted} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     expect(api.batchActions).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete batch' }));
-    await waitFor(() => expect(onBack).toHaveBeenCalled());
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
     expect(api.batchActions).toHaveBeenCalledWith([1], 'delete');
-  });
-});
-
-describe('BatchList row icons', () => {
-  const item = (over: Partial<import('../../lib/types').BatchListItem>): import('../../lib/types').BatchListItem => ({
-    id: 3, name: 'Coach', inputFolder: '/in/coach', pipelineName: 'Join clips', runNumber: 1, runAt: null,
-    folderCount: 2, approvedCount: 0, failedCount: 0, status: 'queued', ...over,
-  });
-
-  it('shows pause, stop and delete for a waiting batch, and resume with run again once it has stopped', { tags: ['full'] }, () => {
-    const { rerender } = render(<BatchList items={[item({ status: 'queued' })]} filter="all" onFilter={() => undefined} onOpen={() => undefined} onAct={() => undefined} />);
-    expect(screen.getByRole('button', { name: 'Pause Coach' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Stop Coach' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Delete Coach' })).toBeEnabled();
-    rerender(<BatchList items={[item({ status: 'stopped' })]} filter="all" onFilter={() => undefined} onOpen={() => undefined} onAct={() => undefined} />);
-    expect(screen.getByRole('button', { name: 'Resume Coach' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Run again Coach' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Stop Coach' })).toBeNull();
-  });
-
-  it('acts on that one batch without opening it, and cannot delete a running one', { tags: ['full'] }, () => {
-    const onAct = vi.fn();
-    const onOpen = vi.fn();
-    const running = item({ status: 'running' });
-    render(<BatchList items={[running]} filter="all" onFilter={() => undefined} onOpen={onOpen} onAct={onAct} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Pause Coach' }));
-    expect(onAct).toHaveBeenCalledWith(running, 'pause');
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Delete Coach' })).toBeDisabled();
-  });
-
-  it('shows no icons when the list is not given actions', { tags: ['full'] }, () => {
-    render(<BatchList items={[item({})]} filter="all" onFilter={() => undefined} onOpen={() => undefined} />);
-    expect(screen.queryByRole('button', { name: 'Delete Coach' })).toBeNull();
   });
 });

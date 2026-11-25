@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProductionApi } from '../../lib/api';
 import type { BatchCard } from '../../lib/types';
 import { listRowsFor, makeCard } from '../../test/fixtures';
-import { BoardPage } from './BoardPage';
+import { ProductionPage } from './ProductionPage';
 
 const output = { path: '/out/a/pass-1/output.mp4', duration: 58, sizeBytes: 5_000_000 };
+
+const onSelect = vi.fn();
+let selected: number | null = null;
 
 function setup(cards: BatchCard[]) {
   const api = {
@@ -17,33 +20,40 @@ function setup(cards: BatchCard[]) {
     defaults: vi.fn().mockResolvedValue({ outputRoot: '/out', workers: [] }),
     pipelines: vi.fn().mockResolvedValue([]),
     outputUrl: (id: number) => `/api/production/passes/${id}/output`,
-    batchDetail: vi.fn().mockResolvedValue({ batch: {}, passes: [] }),
+    batchDetail: vi.fn(async (id: number) => ({ batch: { id, name: `Detail ${id}` }, passes: [] })),
     passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     deleteBatches: vi.fn().mockResolvedValue({ deleted: 2 }),
+    batchActions: vi.fn().mockResolvedValue({ results: [] }),
+    cardActions: vi.fn().mockResolvedValue({ results: [] }),
+    previewFolders: vi.fn(),
+    createBatches: vi.fn(),
+    updateBatch: vi.fn(),
   };
-  render(<BoardPage api={api as unknown as ProductionApi} />);
+  render(<ProductionPage api={api as unknown as ProductionApi} batchId={selected} onSelect={onSelect} />);
   return api;
 }
 
 afterEach(() => {
-  window.location.hash = '';
+  onSelect.mockClear();
+  selected = null;
 });
 
-describe('BoardPage choosing batches to delete', () => {
+describe('ProductionPage choosing batches', () => {
   const cards = () => [
     makeCard({ name: 'A', status: 'review', output, batchId: 1, passId: 11 }),
     makeCard({ name: 'B', status: 'failed', error: 'Boom', batchId: 2, passId: 12 }),
     makeCard({ name: 'C', status: 'running', stageTitle: 'Scan folder', stagePosition: 1, batchId: 3, passId: 13 }),
   ];
 
-  it('chooses batches on click instead of opening them, running ones too', { tags: ['full'] }, async () => {
+  it('chooses batches on click instead of showing them, and the main area stays on the same batch', async () => {
     setup(cards());
     fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
     fireEvent.click(screen.getByRole('button', { name: 'A, Review' }));
     expect(screen.getByRole('button', { name: 'A, Review' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('toolbar', { name: 'Chosen batches' })).toHaveTextContent('1 chosen');
     expect(screen.getByRole('button', { name: 'C, Running' })).toBeEnabled();
-    expect(window.location.hash).toBe('');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(await screen.findByRole('heading', { name: 'Detail 1', level: 1 })).toBeInTheDocument();
   });
 
   it('deletes the chosen batches after a confirmation and leaves choosing mode', { tags: ['full'] }, async () => {
@@ -58,6 +68,7 @@ describe('BoardPage choosing batches to delete', () => {
     await waitFor(() => expect(api.deleteBatches).toHaveBeenCalledWith([1, 2]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete batches' })).toBeNull());
     expect(screen.getByRole('button', { name: 'Select' })).toBeInTheDocument();
+    expect(onSelect).toHaveBeenCalledWith(3);
   });
 
   it('keeps the dialog open and shows the reason when the server refuses', { tags: ['full'] }, async () => {
