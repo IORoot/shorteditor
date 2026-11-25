@@ -1,5 +1,5 @@
 /** The folder a batch's videos go in, under its output folder. Tags are filled in from the batch. */
-export const DEFAULT_FOLDER_TEMPLATE = '{{name}}-{{id}}';
+export const DEFAULT_FOLDER_TEMPLATE = '{{date}}-{{name}}-{{id}}';
 
 export const FOLDER_TAGS = ['name', 'id', 'date'] as const;
 const MAX_TEMPLATE = 100;

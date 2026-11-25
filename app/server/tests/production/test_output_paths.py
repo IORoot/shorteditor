@@ -145,7 +145,15 @@ def test_bad_templates_are_refused(template):
         check_folder_template(template)
 
 
-def test_the_default_template_gives_the_old_folder_names():
-    assert folder_name(batch_with(DEFAULT_FOLDER_TEMPLATE, name="../../evil", id=7)) == "evil-7"
-    assert folder_name(batch_with(DEFAULT_FOLDER_TEMPLATE, name="", id=7)) == "batch-7"
-    assert folder_name(batch_with(DEFAULT_FOLDER_TEMPLATE, name="x" * 90, id=7)) == "x" * 40 + "-7"
+def test_the_old_template_still_gives_the_old_folder_names():
+    # batches made before the default gained a date keep this template in their row
+    old = "{{name}}-{{id}}"
+    assert folder_name(batch_with(old, name="../../evil", id=7)) == "evil-7"
+    assert folder_name(batch_with(old, name="", id=7)) == "batch-7"
+    assert folder_name(batch_with(old, name="x" * 90, id=7)) == "x" * 40 + "-7"
+
+
+def test_the_default_template_puts_the_date_first():
+    assert DEFAULT_FOLDER_TEMPLATE == "{{date}}-{{name}}-{{id}}"
+    assert folder_name(batch_with(DEFAULT_FOLDER_TEMPLATE)) == "2026-11-20-Coach-Saturdays-7"
+    assert folder_name(batch_with(DEFAULT_FOLDER_TEMPLATE, name="", id=7)) == "2026-11-20-batch-7"

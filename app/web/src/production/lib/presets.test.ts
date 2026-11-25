@@ -32,7 +32,7 @@ describe('defaultManyForm', () => {
   it('starts on the date preset with no pipeline and the usual run settings', { tags: ['full'] }, () => {
     expect(defaultManyForm()).toEqual({
       parentFolder: '', presetId: 'date', pattern: PATTERN_PRESETS[0].pattern, nameTemplate: '{name}', batchName: '', ignoreSubfolders: false,
-      outputRoot: '', folderTemplate: '{{name}}-{{id}}', runOn: 'any', pipelineId: null, autoRun: false,
+      outputRoot: '', folderTemplate: '{{date}}-{{name}}-{{id}}', runOn: 'any', pipelineId: null, autoRun: false,
       watching: false, watchExisting: false, intervalMinutes: '5', settleMinutes: '10', maxPerCheck: '20',
     });
   });

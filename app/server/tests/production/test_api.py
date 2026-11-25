@@ -188,7 +188,7 @@ def test_deleting_an_unknown_batch_is_a_404_and_an_empty_selection_is_refused(ap
 
 def test_the_folder_template_is_stored_and_defaults_when_left_out(api):
     default = api.create().json()
-    assert default["folderTemplate"] == "{{name}}-{{id}}"
+    assert default["folderTemplate"] == "{{date}}-{{name}}-{{id}}"
     own = api.create(name="Second", folderTemplate="{{date}}-{{id}}").json()
     assert own["folderTemplate"] == "{{date}}-{{id}}"
 
