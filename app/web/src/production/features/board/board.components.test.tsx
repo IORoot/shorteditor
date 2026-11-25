@@ -120,7 +120,7 @@ describe('Board', () => {
     render(<Board cards={cards} selectedBatchId={null} onOpen={() => undefined} />);
     const review = screen.getByRole('region', { name: 'Review' });
     expect(within(review).getByRole('button', { name: /Failed one/ }).className).toContain('bg-bad-soft');
-    expect(within(review).getByRole('button', { name: /Ready one/ }).className).toContain('bg-surface');
+    expect(within(review).getByRole('button', { name: /Ready one/ }).className).toContain('bg-base-200');
   });
 
   it('keeps approved batches out of the other columns and in the Approved column', { tags: ['full'] }, () => {

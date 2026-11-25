@@ -61,7 +61,7 @@ export function BatchCard({ card, selected, onOpen, picking }: BatchCardProps) {
       aria-pressed={picking ? picking.checked : undefined}
       data-batch-id={card.batchId}
       onClick={() => onOpen(card)}
-      className={`relative flex w-full min-w-0 flex-col overflow-hidden rounded-2xl text-left shadow-[0_2px_12px_#0000000f] disabled:opacity-50 ${card.status === 'failed' ? 'bg-bad-soft' : 'bg-surface'} ${ring}`}
+      className={`relative flex w-full min-w-0 flex-col overflow-hidden rounded-2xl text-left disabled:opacity-50 ${card.status === 'failed' ? 'bg-bad-soft' : 'bg-base-200'} ${ring}`}
     >
       {picking ? (
         <span aria-hidden="true" className={`absolute right-3 top-3 z-10 grid size-6 place-items-center rounded-full border-2 border-surface ${picking.checked ? 'bg-primary text-on-accent' : 'bg-surface text-transparent'}`}>

@@ -201,7 +201,11 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, browse = (p
       {board.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading the batch…</p> : null}
       {board.state.status === 'error' ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{board.state.message}</p> : null}
       {board.state.status === 'ready' && cards.length === 0 ? <p className="text-body text-text-3">This batch has no cards.</p> : null}
-      {cards.length > 0 ? <Board cards={cards} selectedBatchId={null} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} /> : null}
+      {cards.length > 0 ? (
+        <div className="rounded-[20px] bg-surface px-6 py-[22px]">
+          <Board cards={cards} selectedBatchId={null} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />
+        </div>
+      ) : null}
       {confirm === 'batch' ? (
         <ConfirmDialog
           title={`Delete “${batch?.name ?? 'this batch'}”?`}
