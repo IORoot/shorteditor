@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, CornerLeftUp, Folder, X } from 'lucide-react';
 import { useLoad } from '../hooks/useLoad';
 import type { BrowseResult } from '../lib/types';
@@ -29,11 +30,12 @@ export function FolderPicker({ startPath, browse, onChoose, onClose }: FolderPic
   }, []);
   const current = listing.state.status === 'ready' ? listing.state.data : null;
 
-  return (
+  // Rendered on the page itself: inside another dialog, that dialog's transform would make it the box this one is fixed to, and clip it.
+  return createPortal(
     <dialog open aria-label="Choose a folder" className="modal modal-open">
       <div className="modal-box flex max-h-[80vh] w-[520px] max-w-full flex-col gap-4 rounded-[20px] bg-surface p-6">
-        <h2 className="text-h3 font-semibold">Choose a folder</h2>
-        <p className="truncate font-mono text-small text-text-2">{current?.path ?? path ?? '…'}</p>
+        <h2 className="shrink-0 text-h3 font-semibold">Choose a folder</h2>
+        <p className="shrink-0 truncate font-mono text-small text-text-2">{current?.path ?? path ?? '…'}</p>
         <div className="min-h-40 flex-1 overflow-y-auto">
           {listing.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
           {listing.state.status === 'error' ? (
@@ -63,13 +65,14 @@ export function FolderPicker({ startPath, browse, onChoose, onClose }: FolderPic
             </ul>
           ) : null}
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="flex shrink-0 justify-end gap-2">
           <Button icon={<X size={15} aria-hidden="true" />} onClick={onClose}>Cancel</Button>
           <Button variant="primary" icon={<Check size={15} aria-hidden="true" />} disabled={!current} onClick={() => current && onChoose(current.path)}>
             Choose this folder
           </Button>
         </div>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
