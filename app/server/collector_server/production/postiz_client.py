@@ -3,12 +3,13 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 import urllib.parse
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 CLIENT_NAME = "ldnpk-video-editor/1.0"  # the name the user's Cloudflare rule lets through
 _READ_SECONDS = 30
@@ -18,9 +19,28 @@ _UPLOAD_SECONDS = 180
 class PostizError(Exception):
     """Postiz refused, or could not be reached before anything was sent. Nothing was created."""
 
+    status: int | None = None  # the HTTP status, when Postiz answered with one
+    detail: str = ""  # the start of Postiz's answer, with the key removed
+
 
 class PostizUnclear(PostizError):
     """No readable answer after the request was sent. Postiz may have acted, so never try again unchecked."""
+
+
+class PostizRefusal(PostizError):
+    """Postiz refused the request and said why (for example a published post cannot be replaced)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"Postiz refused: {reason}")
+        self.reason = reason
+
+
+class PostizPostsGone(PostizError):
+    """Postiz has no posts for this group any more."""
+
+
+class PostizNeedsUpdate(PostizError):
+    """This Postiz does not have the route the app needs, so it is older than the app expects."""
 
 
 @dataclass(frozen=True)
@@ -58,9 +78,36 @@ class ChannelPost:
 
 
 @dataclass(frozen=True)
+class EnqueuedPost:
+    id: str
+    integration: str  # the channel's ID
+
+
+@dataclass(frozen=True)
 class Enqueued:
     id: str
     group: str
+    posts: list[EnqueuedPost] = field(default_factory=list)  # empty when an older server did not send them
+
+
+@dataclass(frozen=True)
+class GroupPost:
+    id: str
+    state: str
+    publish_date: str
+    channel: Channel
+    image: list[Media]
+
+
+def _message(detail: str) -> str:
+    """The message in Postiz's JSON error answer, or the answer itself when it is not JSON."""
+    try:
+        message = json.loads(detail).get("message")
+    except (AttributeError, ValueError):
+        return detail.strip()
+    if isinstance(message, list):
+        message = "; ".join(str(m) for m in message)
+    return str(message) if message else detail.strip()
 
 
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
@@ -144,7 +191,47 @@ class PostizClient:
         result = self._request("POST", "/pipelines/enqueue", json.dumps(payload).encode())
         if not isinstance(result, dict) or not result.get("id"):
             raise PostizUnclear("Postiz did not return a queue ID, so the post may or may not exist")
-        return Enqueued(id=str(result["id"]), group=str(result.get("group", "")))
+        posts = []
+        for row in result.get("posts") or []:
+            if isinstance(row, dict) and row.get("id"):
+                integration = row.get("integration")
+                posts.append(EnqueuedPost(id=str(row["id"]), integration=str(integration.get("id", "") if isinstance(integration, dict) else integration or "")))
+        return Enqueued(id=str(result["id"]), group=str(result.get("group", "")), posts=posts)
+
+    def group_posts(self, group: str) -> list[GroupPost]:
+        try:
+            result = self._request("GET", f"/public/v1/posts/group/{urllib.parse.quote(group, safe='')}")
+        except PostizError as error:
+            if error.status == 404:
+                if re.match(r"Cannot (GET|PUT|POST|PATCH|DELETE) ", _message(error.detail)):  # Nest's answer for a route it does not have
+                    raise PostizNeedsUpdate("This Postiz does not have the group route yet, so it needs updating") from None
+                raise PostizPostsGone("Postiz no longer has the posts for this group") from None
+            raise
+        if not isinstance(result, dict) or not isinstance(result.get("posts"), list):
+            raise PostizError("Postiz sent an unexpected list of posts for the group")
+        posts = []
+        for row in result["posts"]:
+            if row.get("parentPostId"):  # a comment on a post, not a main post
+                continue
+            integration = row.get("integration") or {}
+            posts.append(GroupPost(
+                id=str(row["id"]), state=str(row.get("state") or ""), publish_date=str(row.get("publishDate") or ""),
+                channel=Channel(id=str(integration.get("id", "")), name=integration.get("name", ""), identifier=integration.get("providerIdentifier", "")),
+                image=[Media(id=str(i.get("id", "")), path=i.get("path", "")) for i in row.get("image") or []],
+            ))
+        return posts
+
+    def replace_media(self, post_id: str, media: Media) -> str:
+        body = json.dumps({"attachments": [{"id": media.id, "path": media.path}]}).encode()
+        try:
+            result = self._request("PUT", f"/public/v1/posts/{urllib.parse.quote(post_id, safe='')}/attachments", body)
+        except PostizError as error:
+            if error.status == 400:
+                raise PostizRefusal(_message(error.detail)) from None
+            raise
+        if not isinstance(result, dict) or not result.get("postId"):
+            raise PostizUnclear("Postiz did not return the post ID after the replace, so the post may or may not have changed")
+        return str(result["postId"])
 
     def _clean(self, text: str) -> str:
         return text.replace(self._key, "[KEY]") if self._key else text
@@ -166,7 +253,10 @@ class PostizClient:
             message = self._clean(f"Postiz said {error.code} for {path}: {detail}".strip())
             if not reading and (error.code >= 500 or error.code == 408):  # a gateway can answer after Postiz has already acted
                 raise PostizUnclear(message + "; the request may have been processed") from None
-            raise PostizError(message) from None
+            refusal = PostizError(message)
+            refusal.status = error.code
+            refusal.detail = self._clean(detail)
+            raise refusal from None
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             reason = f"Postiz could not be reached for {path} ({type(error).__name__})"
             raise (PostizError(reason) if reading else PostizUnclear(reason + "; the request may have been processed")) from None

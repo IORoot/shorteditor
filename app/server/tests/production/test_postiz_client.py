@@ -5,7 +5,7 @@ import urllib.error
 import pytest
 
 from collector_server.production.postiz_client import (
-    ChannelPost, Media, PostizClient, PostizError, PostizUnclear, base_url,
+    Channel, ChannelPost, EnqueuedPost, GroupPost, Media, PostizClient, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear, base_url,
 )
 
 KEY = "SECRETKEY"
@@ -205,3 +205,84 @@ def test_pipelines_are_listed_with_their_channels():
     assert (pipeline.id, pipeline.name) == ("p1", "Coach Diaries")
     assert [(c.id, c.identifier) for c in pipeline.channels] == [("c1", "youtube")]
     assert opener.requests[0].full_url == "https://postiz.example/api/public/v1/pipelines"
+
+
+def test_enqueue_returns_the_post_id_for_each_channel():
+    postiz, _ = client({"id": "q1", "group": "g1", "posts": [{"id": "p1", "integration": {"id": "c1"}}, {"id": "p2", "integration": {"id": "c2"}}]})
+    result = postiz.enqueue("p1", "draft", "Hi", Media("m1", "p"), [])
+    assert result.posts == [EnqueuedPost(id="p1", integration="c1"), EnqueuedPost(id="p2", integration="c2")]
+
+
+def test_enqueue_without_posts_still_works_on_an_older_server():
+    postiz, _ = client({"id": "q1", "group": "g1"})
+    result = postiz.enqueue("p1", "draft", "Hi", Media("m1", "p"), [])
+    assert (result.id, result.group, result.posts) == ("q1", "g1", [])
+
+
+def test_group_posts_returns_main_posts_only_with_state_date_channel_and_image():
+    main = {
+        "id": "p1", "state": "QUEUE", "publishDate": "2026-12-01T10:00:00.000Z",
+        "integration": {"id": "c1", "providerIdentifier": "instagram", "name": "London Parkour"},
+        "image": [{"id": "m1", "path": "https://x/m1.mp4"}],
+    }
+    comment = dict(main, id="p2", parentPostId="p1")
+    postiz, opener = client({"posts": [main, comment]})
+    (post,) = postiz.group_posts("g1")
+    assert post == GroupPost(
+        id="p1", state="QUEUE", publish_date="2026-12-01T10:00:00.000Z",
+        channel=Channel(id="c1", name="London Parkour", identifier="instagram"), image=[Media("m1", "https://x/m1.mp4")],
+    )
+    assert opener.requests[0].full_url == "https://postiz.example/api/public/v1/posts/group/g1"
+
+
+def test_group_404_for_unknown_group_means_posts_gone():
+    postiz, _ = client(http_error_with(404, b'{"message":"Posts not found","statusCode":404}'))
+    with pytest.raises(PostizPostsGone):
+        postiz.group_posts("g1")
+
+
+def test_group_404_for_a_missing_route_means_postiz_needs_updating():
+    body = b'{"message":"Cannot GET /public/v1/posts/group/g1","error":"Not Found","statusCode":404}'
+    postiz, _ = client(http_error_with(404, body))
+    with pytest.raises(PostizNeedsUpdate) as caught:
+        postiz.group_posts("g1")
+    assert not isinstance(caught.value, PostizPostsGone)
+
+
+def test_replace_sends_one_media_item_and_returns_the_post_id():
+    postiz, opener = client({"postId": "p1", "publishDate": "2026-12-01T10:00:00.000Z"})
+    assert postiz.replace_media("p1", Media("m2", "https://x/m2.mp4")) == "p1"
+    request = opener.requests[0]
+    assert request.get_method() == "PUT"
+    assert request.full_url == "https://postiz.example/api/public/v1/posts/p1/attachments"
+    assert body_of(request) == {"attachments": [{"id": "m2", "path": "https://x/m2.mp4"}]}
+
+
+def test_replace_400_is_a_refusal_naming_the_reason():
+    postiz, _ = client(http_error_with(400, b'{"message":"Post is already published"}'))
+    with pytest.raises(PostizRefusal) as caught:
+        postiz.replace_media("p1", Media("m2", "p"))
+    assert caught.value.reason == "Post is already published"
+    assert "Post is already published" in str(caught.value)
+
+
+def test_replace_without_a_post_id_in_the_answer_is_unclear():
+    postiz, _ = client({})
+    with pytest.raises(PostizUnclear):
+        postiz.replace_media("p1", Media("m2", "p"))
+
+
+def test_replace_with_an_unreadable_answer_is_unclear():
+    postiz, _ = client(b"<html>gateway</html>")
+    with pytest.raises(PostizUnclear):
+        postiz.replace_media("p1", Media("m2", "p"))
+
+
+def test_replace_server_error_is_unclear():
+    postiz, _ = client(http_error(502))
+    with pytest.raises(PostizUnclear):
+        postiz.replace_media("p1", Media("m2", "p"))
+
+
+def http_error_with(code, body):
+    return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
