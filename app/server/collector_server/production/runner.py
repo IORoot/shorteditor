@@ -24,6 +24,7 @@ from .worker import Worker
 _FFMPEG_BATCH = 50
 _FFMPEG_LINES_KEPT = 3000
 OWNER_MARKER = ".short-editor-pass"  # written into a pass's result folder: which pass made it
+STAGE_FILES = ".stage-files"  # hidden folder in the result folder: videos a later stage reads, kept for the latest run only
 
 
 def _read_owner(folder: str) -> str | None:
@@ -198,6 +199,17 @@ class PassRunner:
             ctx.log("Could not read the details of this stage")
             return None
 
+    @staticmethod
+    def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:
+        """A video left in the work folder is moved to the hidden stage-files folder, because the work folder is removed at the end of the run."""
+        if os.path.dirname(os.path.abspath(video.path)) != os.path.abspath(work_dir):
+            return video  # already kept, or the stage's input passed through
+        folder = os.path.join(output_dir, STAGE_FILES)
+        os.makedirs(folder, exist_ok=True)
+        target = os.path.join(folder, f"stage-{index + 1:02d}-{os.path.basename(video.path)}")
+        os.replace(video.path, target)
+        return video.model_copy(update={"path": target})
+
     def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0) -> VideoData:
         errors = validate_pipeline(self._registry, steps)
         if errors:
@@ -244,7 +256,10 @@ class PassRunner:
                 stages[-1].update(status="failed", finished_at=self._now())
                 self._passes.update(current.id, stages=stages)
                 raise
-            stages[-1].update(status="done", finished_at=self._now(), details=self._details(step.key, before, data, settings, ctx),
+            details = self._details(step.key, before, data, settings, ctx)
+            if isinstance(data, VideoData):
+                data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index)
+            stages[-1].update(status="done", finished_at=self._now(), details=details, output=data.model_dump(mode="json") if data is not None else None,
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None)
             self._passes.update(current.id, stages=stages)
             ctx.log(f"{stage.title} done")

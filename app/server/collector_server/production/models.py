@@ -6,7 +6,7 @@ from pydantic import Field
 
 from collector_server.shared.camel_model import CamelModel
 
-from .pieces import VideoData
+from .pieces import PiecesData, VideoData
 from collector_server.shared.pipeline import StageStep
 
 DEFAULT_FOLDER_TEMPLATE = "{{date}}-{{name}}-{{id}}"  # the batch's folder under its output folder, unless its template says otherwise
@@ -53,6 +53,7 @@ class StageRun(CamelModel):
     finished_at: str | None = None
     details: dict | None = None  # what the stage produced: the clips it found or made, or the video it wrote
     video: VideoData | None = None  # the video this stage left, kept so a later stage can run again without the earlier ones
+    output: PiecesData | VideoData | None = None  # what this stage left, whatever it is: clip pieces, a video, or nothing
 
 
 class Pass(CamelModel):
