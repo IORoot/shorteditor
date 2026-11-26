@@ -6,6 +6,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from pydantic import ValidationError
+
 from collector_server.shared.handoff import HandoffClip, HandoffFolder, StageHandoff
 
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
@@ -18,7 +20,7 @@ from .pattern import check_template, compile_pattern, render_name
 from .export_repository import ExportRepository
 from .stage_api import POST_IT, TRY_AGAIN
 from .repositories import BatchRepository, LogRepository, PassRepository, RunRepository
-from .stage_api import StageStep
+from .stage_api import Stage, StageStep
 from . import stills
 from .stages import cut_versions
 from .thumbnail import first_clip, make_thumbnail
@@ -42,6 +44,21 @@ _PAST = {"pause": "paused", "resume": "resumed", "stop": "stopped", "rerun": "ru
 # the card's fields back to a fresh queued card; its folder, choices and output folder stay
 _FRESH = {"stage_index": 0, "stage_key": "", "stages": [], "blocked_reason": None, "blocked_choices": [], "blocked_items": [],
           "error": None, "output": None, "started_at": None, "finished_at": None}
+
+
+def _visible_fields(stage) -> list[str]:  # noqa: ANN001 - a stage from the registry
+    """The settings the stage's editor shows: every field except the hidden ones."""
+    return [name for name, field in stage.settings_model.model_fields.items() if not (field.json_schema_extra or {}).get("hidden")]
+
+
+def _checked_settings(stage, values: dict) -> dict:  # noqa: ANN001
+    """The stage's settings from raw values, checked by its model. A bad value is refused with its field named."""
+    try:
+        return stage.settings_model(**values).model_dump()
+    except ValidationError as error:
+        first = error.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        raise InvalidInputError(f"{stage.title} setting {where}: {first['msg']}") from error
 
 
 def _inherited(overrides: dict[str, dict]) -> dict[str, dict]:
@@ -161,6 +178,67 @@ class ProductionService:
         else:
             overrides.pop("apply_trims", None)
         updated = self._passes.update(current.id, overrides=overrides)
+        if updated is None:
+            raise StateError("The card changed while you were saving. Try again")
+        return updated
+
+    def stage_settings(self, pass_id: int, stage_key: str) -> dict:
+        """One stage of a card: for each visible setting, the pipeline's value, the card's own value and the merged value a run uses."""
+        card = self._need_pass(pass_id)
+        step, stage = self._settings_stage(self._need_batch(card.batch_id), stage_key)
+        own = card.overrides.get(stage_key, {})
+        pipeline = stage.settings_model(**step.settings).model_dump()
+        merged = stage.settings_model(**{**step.settings, **own}).model_dump()
+        fields = {name: {"pipeline": pipeline[name], "card": own.get(name), "merged": merged[name]} for name in _visible_fields(stage)}
+        return {"stage": stage_key, "title": stage.title, "fields": fields}
+
+    def save_stage_settings(self, pass_id: int, stage_key: str, changes: dict) -> Pass:
+        """Keeps a partial change to one stage's settings on this card. The changed values are checked against the stage's settings model."""
+        with self._lock:
+            current = self._need_pass(pass_id)
+            self._need_newest(current)
+            self._refuse_while_waiting(current)
+            step, stage = self._settings_stage(self._need_batch(current.batch_id), stage_key)
+            unknown = [name for name in changes if name not in _visible_fields(stage)]
+            if unknown:
+                raise InvalidInputError(f"{stage.title} has no setting called {', '.join(unknown)}")
+            own = dict(current.overrides.get(stage_key, {}))
+            checked = _checked_settings(stage, {**step.settings, **own, **changes})
+            own.update({name: checked[name] for name in changes})
+            return self._write_stage(current, stage_key, own)
+
+    def reset_stage_settings(self, pass_id: int, stage_key: str, field: str | None = None) -> Pass:
+        """Drops one setting of a stage from this card, or every setting of the stage when no field is named. The pipeline's values come back."""
+        with self._lock:
+            current = self._need_pass(pass_id)
+            self._need_newest(current)
+            self._refuse_while_waiting(current)
+            _, stage = self._settings_stage(self._need_batch(current.batch_id), stage_key)
+            if field is not None and field not in _visible_fields(stage):
+                raise InvalidInputError(f"{stage.title} has no setting called {field}")
+            own = {} if field is None else {name: value for name, value in current.overrides.get(stage_key, {}).items() if name != field}
+            return self._write_stage(current, stage_key, own)
+
+    @staticmethod
+    def _refuse_while_waiting(current: Pass) -> None:
+        if current.status in ("queued", "running"):
+            raise StateError("Wait for the card to stop before you change its settings")
+
+    def _settings_stage(self, batch: Batch, stage_key: str) -> tuple[StageStep, Stage]:
+        """The batch's pipeline step for a stage, with the stage's registry entry. NotFoundError when the pipeline has no such stage."""
+        ref = self._pipelines.get_pipeline(batch.pipeline_id) if batch.pipeline_id is not None else None
+        step = next((s for s in (ref.steps if ref else batch.steps) if s.key == stage_key), None)
+        if step is None or not self._library.known(stage_key):
+            raise NotFoundError(f"{stage_key} is not a stage of this batch's pipeline")
+        return step, self._library.registry.get(stage_key)
+
+    def _write_stage(self, current: Pass, stage_key: str, own: dict) -> Pass:
+        overrides = {key: dict(value) for key, value in current.overrides.items()}
+        if own:
+            overrides[stage_key] = own
+        else:
+            overrides.pop(stage_key, None)
+        updated = self._passes.update(current.id, only_if_status=current.status, overrides=overrides)
         if updated is None:
             raise StateError("The card changed while you were saving. Try again")
         return updated
