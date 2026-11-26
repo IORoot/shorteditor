@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import traceback
 from collections.abc import Callable
 
@@ -17,6 +18,7 @@ from collector_server.shared.pipeline import PipelineSource
 from .postiz_client import PostizClient
 from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext, StageError, StageStep
 from .stage_details import describe
+from .start_points import fingerprint, output_problem, recorded_choices
 from .stages import cut_versions
 from .validation import build_settings, validate_pipeline
 from .worker import Worker
@@ -92,7 +94,8 @@ class PassRunner:
             if batch is None:
                 raise StageError("The batch no longer exists")
             root = batch.output_root
-            steps = with_trims_step(self._steps_for(batch))
+            # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
+            steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             output_dir, work_dir = output_paths(batch, pass_id, claimed.number)
             self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", keep_output=bool(resume))
@@ -200,6 +203,17 @@ class PassRunner:
             return None
 
     @staticmethod
+    def _drop_stage_files(output_dir: str, from_index: int) -> None:
+        """A run from a stage replaces the in-between files of that stage and the ones after it; the files before it are kept."""
+        folder = os.path.join(output_dir, STAGE_FILES)
+        if not os.path.isdir(folder):
+            return
+        for name in os.listdir(folder):
+            found = re.match(r"stage-(\d+)-", name)
+            if found and int(found.group(1)) - 1 >= from_index:
+                os.remove(os.path.join(folder, name))
+
+    @staticmethod
     def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:
         """A video left in the work folder is moved to the hidden stage-files folder, because the work folder is removed at the end of the run."""
         if os.path.dirname(os.path.abspath(video.path)) != os.path.abspath(work_dir):
@@ -227,12 +241,12 @@ class PassRunner:
             kept = current.stages[:resume]
             if len(kept) < resume or [row.key for row in kept] != [step.key for step, _, _ in plan[:resume]]:
                 raise StageError("The pipeline changed since the earlier stages ran. Run the whole card again")
-            if any(not getattr(stage, "export", False) for _, stage, _ in plan[resume:]):
-                raise StageError("Only export stages can run again on their own")
-            data = kept[-1].video or current.output  # a card made before stages kept their video: exports pass it through unchanged
-            if data is None or not os.path.isfile(data.path):
-                raise StageError("The video from the earlier stages is gone. Run the whole card again")
+            problem = output_problem(kept[-1])
+            if problem:
+                raise StageError(problem)
+            data = kept[-1].output if kept[-1].output is not None else kept[-1].video
             stages = [row.model_dump(mode="json") for row in kept]
+            self._drop_stage_files(ctx.output_dir, resume)
             ctx.log(f"Running again from {plan[resume][1].title}")
         for index, (step, stage, settings) in enumerate(plan):  # the index counts enabled stages only
             if index < resume:
@@ -260,7 +274,8 @@ class PassRunner:
             if isinstance(data, VideoData):
                 data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index)
             stages[-1].update(status="done", finished_at=self._now(), details=details, output=data.model_dump(mode="json") if data is not None else None,
-                              video=data.model_dump(mode="json") if isinstance(data, VideoData) else None)
+                              video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
+                              fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))
             self._passes.update(current.id, stages=stages)
             ctx.log(f"{stage.title} done")
         if not isinstance(data, VideoData):

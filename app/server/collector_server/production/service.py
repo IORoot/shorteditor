@@ -23,6 +23,7 @@ from .repositories import BatchRepository, LogRepository, PassRepository, RunRep
 from .stage_api import Stage, StageStep
 from . import stills
 from .stages import cut_versions
+from .start_points import start_points
 from .thumbnail import first_clip, make_thumbnail
 
 _WITH_STAGE = {"running", "blocked", "failed"}
@@ -562,7 +563,6 @@ class ProductionService:
                 self._exports.mark_checked(pass_id)
             return updated
 
-    _RESUMABLE = ("failed", "review", "approved")
     _CUTS_CHANGEABLE = ("failed", "review", "approved", "stopped", "blocked")
 
     def _detect_step(self, card: Pass) -> str:
@@ -607,30 +607,18 @@ class ProductionService:
             self._need_newest(card)
             return self._run_again_with_cuts(card, self._detect_step(card), confirm, resend=[clip_key] if clip_key else ["*"], use_stored_once=True)
 
-    def _resume_options(self, card: Pass, steps) -> list[bool]:  # noqa: ANN001
-        """Per enabled stage: can it run again alone? Yes when every stage from it on only sends the video somewhere
-        and the stage before it kept its video (the render's file stays in the card's result folder)."""
-        active = [s for s in steps if s.enabled]
-        if card.status not in self._RESUMABLE:
-            return [False] * len(active)
-        exports = [self._library.known(s.key) and getattr(self._library.registry.get(s.key), "export", False) for s in active]
-        options = []
-        for index in range(len(active)):
-            before = card.stages[index - 1] if 0 < index <= len(card.stages) else None
-            kept = (before.video if before is not None else None) or card.output  # an older card kept no per-stage video; exports pass the video through, so its result is the same file
-            keeps = before is not None and before.status == "done" and kept is not None and os.path.isfile(kept.path)
-            options.append(index > 0 and all(exports[index:]) and keeps and [row.key for row in card.stages[:index]] == [s.key for s in active[:index]])
-        return options
-
     def rerun_from(self, pass_id: int, stage_index: int) -> Pass:
-        """Run a card again from one stage, such as Post-iz, without making the video again."""
+        """Run a card again from one stage. The stages before it keep their saved output and are not run again."""
         with self._lock:
             card = self._need_pass(pass_id)
             self._need_newest(card)
-            if card.status not in self._RESUMABLE:
-                raise StateError(f"A {card.status} card cannot run from a stage")
-            if not (0 <= stage_index < len(self._resume_options(card, card.steps_used))) or not self._resume_options(card, card.steps_used)[stage_index]:
-                raise StateError("This stage cannot run on its own: the video before it was not kept. Run the whole card again")
+            batch = self._need_batch(card.batch_id)
+            steps = card.steps_used or self._steps_now(batch)
+            if not 0 <= stage_index < len([s for s in steps if s.enabled]):
+                raise InvalidInputError("Pick a stage of this card to run from")
+            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+            if not points.allowed[stage_index]:
+                raise StateError(points.reasons[stage_index])
             earlier = self._exports.for_card(pass_id)
             if earlier is not None and earlier.status in ("uploaded", "queued", "failed", "checked"):
                 self._exports.delete(earlier.id)  # pressing play is a deliberate "post it again", for example after the post was removed in Postiz
@@ -845,6 +833,7 @@ class ProductionService:
             for latest in self._passes.for_run(run.id):
                 steps = latest.steps_used or (ref.steps if ref else batch.steps)
                 active = [s for s in steps if s.enabled]
+                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, cut_versions.store_root(batch.output_root))
                 titles = [self._library.registry.get(s.key).title if self._library.known(s.key) else s.key for s in active]
                 at_stage = latest.status in _WITH_STAGE and bool(latest.stage_key)
                 cards.append(BatchCard(
@@ -855,7 +844,7 @@ class ProductionService:
                     stage_count=len(titles), pass_number=latest.number,
                     queue_position=waiting.index(latest.id) if latest.id in waiting else None,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
-                    can_resume_from=self._resume_options(latest, steps),
+                    can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed,
                 ))
         return cards
 

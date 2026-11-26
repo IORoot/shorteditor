@@ -54,6 +54,7 @@ class StageRun(CamelModel):
     details: dict | None = None  # what the stage produced: the clips it found or made, or the video it wrote
     video: VideoData | None = None  # the video this stage left, kept so a later stage can run again without the earlier ones
     output: PiecesData | VideoData | None = None  # what this stage left, whatever it is: clip pieces, a video, or nothing
+    fingerprint: str | None = None  # what the stage ran with (merged settings and cut-point choices), for telling when it has changed
 
 
 class Pass(CamelModel):
@@ -190,7 +191,9 @@ class BatchCard(CamelModel):
     blocked_items: list[str] = []
     error: str | None
     output: VideoData | None
-    can_resume_from: list[bool] = []  # per stage of `pipeline`: whether it can run again alone, using the video kept from the stage before
+    can_resume_from: list[bool] = []  # per stage of `pipeline`: whether a run can start there, using the output kept from the stage before
+    start_reasons: list[str | None] = []  # per stage: why a run can't start there, or None
+    changed: list[bool] = []  # per stage: its settings or cut-point choice changed since its last run
 
 
 class BatchDetail(CamelModel):

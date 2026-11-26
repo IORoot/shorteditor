@@ -1,16 +1,20 @@
 import os
+from types import SimpleNamespace
 
 import pytest
 
 from collector_server.production.catalog import StageLibrary
-from collector_server.production.pieces import VideoData
+from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.registry import StageRegistry
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.runner import PassRunner
 from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageError, StageStep
+from collector_server.production.stages import cut_versions
 from collector_server.production.worker import LocalWorker
+from collector_server.shared.camel_model import CamelModel
+from collector_server.shared.errors import InvalidInputError
 from tests.production.helpers import FakePipelines, FakeStage
 
 NOW = "2026-11-22T10:00:00+00:00"
@@ -29,6 +33,43 @@ class Make(FakeStage):
         return VideoData(path=path, duration=1, size_bytes=5)
 
 
+class Detect(FakeStage):
+    """Makes clip pieces and records the cut-point version this card uses, the way Detect action does."""
+
+    def __init__(self):
+        super().__init__("detect_action", "Detect action", {"video": "pieces"})
+        self.runs = 0
+
+    def run(self, data, settings, ctx):
+        self.runs += 1
+        number = cut_versions.add(ctx.cache_root, "clip-a", "model", "prompt", [(0.0, 1.0)])
+        cut_versions.select(ctx.cache_root, "clip-a", ctx.card_id, number)
+        ctx.stage_report["clips"] = [{"clipKey": "clip-a", "version": number}]
+        clip = os.path.join(ctx.input_folder, "clip-a.mp4")  # a source clip, so its piece stays readable
+        open(clip, "ab").close()
+        return PiecesData(items=[Piece(clip=clip, clip_duration=2.0)])
+
+
+class JoinSettings(CamelModel):
+    strength: int = 1
+
+
+class Join(FakeStage):
+    settings_model = JoinSettings
+
+    def __init__(self):
+        super().__init__("join", "Join", {"pieces": "video"})
+        self.runs, self.strengths = 0, []
+
+    def run(self, data, settings, ctx):
+        self.runs += 1
+        self.strengths.append(settings.strength)
+        path = os.path.join(ctx.work_dir, "joined.mp4")
+        with open(path, "wb") as video:
+            video.write(b"joined")
+        return VideoData(path=path, duration=1, size_bytes=6)
+
+
 class Post(FakeStage):
     export = True
 
@@ -43,34 +84,47 @@ class Post(FakeStage):
         return data
 
 
-@pytest.fixture
-def env(db, tmp_path):
+def _environment(db, tmp_path, stages, keys):
     ensure_schema(db)
-    make, post = Make(), Post()
     registry = StageRegistry()
-    registry.register(make)
-    registry.register(post)
+    for stage in stages:
+        registry.register(stage)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW)
     service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
     inbox = tmp_path / "in"
     inbox.mkdir()
-    batch = batches.create("B", str(inbox), None, [StageStep(key="make"), StageStep(key="post")], "any", str(tmp_path / "out"), NOW)
+    batch = batches.create("B", str(inbox), None, [StageStep(key=k) for k in keys], "any", str(tmp_path / "out"), NOW)
     card = passes.create(batch.id, NOW)
-
-    class Env:
-        pass
-
-    e = Env()
-    e.make, e.post, e.passes, e.logs, e.service, e.card, e.runner = make, post, passes, logs, service, card, runner
+    e = SimpleNamespace(passes=passes, logs=logs, service=service, card=card, runner=runner, out=str(tmp_path / "out"))
     e.run = lambda: (runner.run(card.id, LocalWorker()), passes.get(card.id))[1]
     return e
+
+
+@pytest.fixture
+def env(db, tmp_path):
+    make, post = Make(), Post()
+    e = _environment(db, tmp_path, [make, post], ["make", "post"])
+    e.make, e.post = make, post
+    return e
+
+
+@pytest.fixture
+def chain(db, tmp_path):
+    make, detect, join, post = Make(), Detect(), Join(), Post()
+    e = _environment(db, tmp_path, [make, detect, join, post], ["make", "detect_action", "join", "post"])
+    e.make, e.detect, e.join, e.post = make, detect, join, post
+    return e
+
+
+def reasons(env):
+    return env.service.cards()[0].start_reasons
 
 
 def test_a_failed_post_stage_runs_again_without_making_the_video_again(env):
     failed = env.run()
     assert failed.status == "failed" and env.make.runs == 1
-    assert env.service.cards()[0].can_resume_from == [False, True]
+    assert env.service.cards()[0].can_resume_from == [True, True]
     env.post.fail = False
     queued = env.service.rerun_from(env.card.id, 1)
     assert queued.status == "queued" and queued.resume_at == 1
@@ -82,14 +136,14 @@ def test_a_failed_post_stage_runs_again_without_making_the_video_again(env):
     assert "Running again from Post" in log and log.count("Make started") == 1
 
 
-def test_the_first_stage_and_a_card_without_its_video_cannot_run_alone(env):
+def test_a_card_whose_saved_output_is_gone_cannot_start_the_stage_after_it(env):
     env.run()
-    with pytest.raises(StateError, match="cannot run on its own"):
-        env.service.rerun_from(env.card.id, 0)
-    os.remove(env.passes.get(env.card.id).stages[0].video.path)
-    assert env.service.cards()[0].can_resume_from == [False, False]
-    with pytest.raises(StateError):
+    os.remove(env.passes.get(env.card.id).stages[0].output.path)
+    assert env.service.cards()[0].can_resume_from == [True, False]
+    assert "saved output" in reasons(env)[1]
+    with pytest.raises(StateError, match="saved output"):
         env.service.rerun_from(env.card.id, 1)
+    env.service.rerun_from(env.card.id, 0)  # the first stage is always a start point
 
 
 def test_a_card_that_is_not_finished_cannot_run_from_a_stage(env):
@@ -104,7 +158,7 @@ def test_a_card_from_before_stages_kept_their_video_uses_its_result(env):
     for row in stages:
         row["video"] = None
     env.passes.update(env.card.id, stages=stages)
-    assert env.service.cards()[0].can_resume_from == [False, True]
+    assert env.service.cards()[0].can_resume_from == [True, True]
     env.service.rerun_from(env.card.id, 1)
     assert env.run().status == "approved" and env.make.runs == 1
 
@@ -149,3 +203,109 @@ def test_a_pipeline_without_an_export_stage_still_ends_in_review(db, tmp_path):
     card = passes.create(batch.id, NOW)
     PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW).run(card.id, LocalWorker())
     assert passes.get(card.id).status == "review"
+
+
+# ---- start points: any stage, with the reasons and the changes that refuse them
+
+
+def test_any_stage_can_start_a_run_and_the_first_stage_is_always_allowed(chain):
+    chain.run()
+    cards = chain.service.cards()[0]
+    assert cards.can_resume_from == [True, True, True, True]
+    assert cards.start_reasons == [None, None, None, None]
+    assert cards.changed == [False, False, False, False]
+
+
+def test_a_run_from_a_middle_stage_skips_the_stages_before_it_and_uses_their_output(chain):
+    chain.post.fail = True
+    chain.run()
+    before = chain.passes.get(chain.card.id).stages[1].details
+    chain.post.fail = False
+    chain.service.rerun_from(chain.card.id, 2)
+    done = chain.run()
+    assert done.status == "approved"
+    assert chain.make.runs == 1 and chain.detect.runs == 1 and chain.join.runs == 2
+    assert chain.post.seen[-1] == done.stages[2].output.path
+    assert [s.status for s in done.stages] == ["done", "done", "done", "done"]
+    assert done.stages[1].details == before  # the stages before the start point keep their last-run details
+
+
+def test_a_changed_stage_refuses_a_later_start_point_with_the_reason_shown(chain):
+    chain.run()
+    chain.service.save_stage_settings(chain.card.id, "join", {"strength": 2})
+    cards = chain.service.cards()[0]
+    assert cards.changed == [False, False, True, False]
+    assert cards.can_resume_from == [True, True, True, False]
+    assert "Join changed since the last run" in cards.start_reasons[3]
+    with pytest.raises(StateError, match="Join changed since the last run"):
+        chain.service.rerun_from(chain.card.id, 3)
+    chain.service.rerun_from(chain.card.id, 2)  # the changed stage itself runs with its new settings
+    chain.run()
+    assert chain.join.strengths == [1, 2]
+
+
+def test_saving_trims_or_choosing_a_cut_point_version_marks_its_stage_changed(chain):
+    chain.run()
+    root = cut_versions.store_root(chain.out)
+    number = cut_versions.add(root, "clip-a", "model", "prompt", [(0.0, 2.0)])
+    cut_versions.select(root, "clip-a", chain.card.id, number)
+    cards = chain.service.cards()[0]
+    assert cards.changed == [False, True, False, False]
+    assert "Detect action changed since the last run" in cards.start_reasons[2]
+    with pytest.raises(StateError, match="Detect action changed"):
+        chain.service.rerun_from(chain.card.id, 3)
+
+
+def test_one_run_fields_are_left_out_of_the_fingerprint(chain):
+    chain.run()
+    chain.passes.update(chain.card.id, overrides={"join": {"strength": 1, "resend": ["*"], "use_stored_once": True}})
+    cards = chain.service.cards()[0]
+    assert cards.changed == [False, False, False, False]
+    assert cards.start_reasons[3] is None
+
+
+def test_a_partial_run_uses_the_card_settings_merged_into_its_own_copy_of_the_stages(chain):
+    chain.post.fail = True
+    chain.run()
+    chain.service.save_stage_settings(chain.card.id, "join", {"strength": 5})
+    chain.post.fail = False
+    chain.service.rerun_from(chain.card.id, 2)
+    assert chain.run().status == "approved"
+    assert chain.join.strengths[-1] == 5
+
+
+def test_start_points_come_from_the_latest_run_only(chain):
+    chain.run()
+    chain.service.save_stage_settings(chain.card.id, "join", {"strength": 2})
+    assert chain.service.cards()[0].can_resume_from[3] is False
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.post.fail = False
+    assert chain.run().status == "approved"
+    cards = chain.service.cards()[0]
+    assert cards.can_resume_from == [True, True, True, True] and cards.changed == [False, False, False, False]
+
+
+def test_a_run_from_a_stage_removes_the_stage_files_from_that_stage_on(chain):
+    chain.post.fail = True
+    chain.run()
+    join_file = chain.passes.get(chain.card.id).stages[2].output.path
+    stage_files = os.path.dirname(join_file)
+    stray = os.path.join(stage_files, "stage-04-old.mp4")
+    open(stray, "wb").close()
+    chain.post.fail = False
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.run()
+    assert not os.path.exists(stray) and os.path.isfile(join_file)
+
+
+def test_saving_trims_marks_apply_my_trims_changed_with_the_real_stage(db, tmp_path):
+    from collector_server.production.stages.apply_trims import ApplyTrims
+
+    trims_chain = _environment(db, tmp_path, [Make(), Detect(), ApplyTrims(), Join(), Post()],
+                               ["make", "detect_action", "apply_trims", "join", "post"])
+    trims_chain.run()
+    assert trims_chain.service.cards()[0].changed == [False, False, False, False, False]
+    trims_chain.passes.update(trims_chain.card.id, overrides={"apply_trims": {"trims": {"clip-a.mp4": [{"start": 0, "end": 1}]}}})
+    cards = trims_chain.service.cards()[0]
+    assert cards.changed == [False, False, True, False, False]
+    assert "Apply my trims changed since the last run" in cards.start_reasons[3]
