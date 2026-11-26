@@ -1,11 +1,12 @@
 import io
 import json
 import urllib.error
+import urllib.parse
 
 import pytest
 
 from collector_server.production.postiz_client import (
-    Channel, ChannelPost, EnqueuedPost, GroupPost, Media, PostizClient, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear, base_url,
+    Channel, ChannelPost, EnqueuedPost, GroupPost, ListedPost, Media, PostizClient, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear, base_url,
 )
 
 KEY = "SECRETKEY"
@@ -286,3 +287,17 @@ def test_replace_server_error_is_unclear():
 
 def http_error_with(code, body):
     return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
+
+
+def test_posts_between_lists_posts_with_content_state_group_channel_and_date():
+    postiz, opener = client({"posts": [{"id": "p1", "content": "Saturday class", "state": "QUEUE", "group": "g1", "integration": {"id": "c1"}, "publishDate": "2030-01-01T10:00:00Z"}]})
+    (post,) = postiz.posts_between("2026-11-21T10:00:00+00:00", "2027-11-21T10:00:00+00:00")
+    assert post == ListedPost("p1", "Saturday class", "QUEUE", "g1", "c1", "2030-01-01T10:00:00Z")
+    url = urllib.parse.urlsplit(opener.requests[0].full_url)
+    assert (url.path, urllib.parse.parse_qs(url.query)) == ("/api/public/v1/posts", {"startDate": ["2026-11-21T10:00:00+00:00"], "endDate": ["2027-11-21T10:00:00+00:00"]})
+
+
+def test_posts_between_with_an_unreadable_answer_is_an_error_not_an_empty_list():
+    postiz, _ = client({"message": "no posts key"})
+    with pytest.raises(PostizError):
+        postiz.posts_between("2026-11-21T10:00:00+00:00", "2027-11-21T10:00:00+00:00")

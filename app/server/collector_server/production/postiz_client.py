@@ -99,6 +99,16 @@ class GroupPost:
     image: list[Media]
 
 
+@dataclass(frozen=True)
+class ListedPost:
+    id: str
+    content: str
+    state: str
+    group: str
+    integration: str  # the channel's ID
+    publish_date: str
+
+
 def _message(detail: str) -> str:
     """The message in Postiz's JSON error answer, or the answer itself when it is not JSON."""
     try:
@@ -220,6 +230,17 @@ class PostizClient:
                 image=[Media(id=str(i.get("id", "")), path=i.get("path", "")) for i in row.get("image") or []],
             ))
         return posts
+
+    def posts_between(self, start: str, end: str) -> list[ListedPost]:
+        """Every post whose publish date is between the two ISO times, in any state and on any channel."""
+        result = self._request("GET", "/public/v1/posts?" + urllib.parse.urlencode({"startDate": start, "endDate": end}))
+        if not isinstance(result, dict) or not isinstance(result.get("posts"), list):
+            raise PostizError("Postiz sent an unexpected list of posts")
+        return [
+            ListedPost(id=str(row["id"]), content=str(row.get("content") or ""), state=str(row.get("state") or ""), group=str(row.get("group") or ""),
+                       integration=str((row.get("integration") or {}).get("id", "")), publish_date=str(row.get("publishDate") or ""))
+            for row in result["posts"]
+        ]
 
     def replace_media(self, post_id: str, media: Media) -> str:
         body = json.dumps({"attachments": [{"id": media.id, "path": media.path}]}).encode()

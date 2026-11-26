@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -192,7 +192,7 @@ class PostizExport:
 
     def _replace(self, data: VideoData, settings: PostizSettings, ctx: StageContext, postiz, exports, earlier, sha: str) -> VideoData:  # noqa: ANN001
         """Swap the video on the queued posts of the newest record. Caption, channels, pipeline, mode and post type are not read."""
-        group = earlier.group_id or earlier.queue_id  # a record from before groups were saved has only its queue ID
+        group = earlier.group_id or _find_group(earlier, settings, postiz, exports)  # a record from before groups were saved is searched for once
         try:
             found = postiz.group_posts(group)
         except PostizNeedsUpdate:
@@ -258,6 +258,23 @@ class PostizExport:
 
 def _name(post: GroupPost) -> str:
     return post.channel.name or post.channel.identifier
+
+
+def _find_group(earlier, settings: PostizSettings, postiz, exports) -> str:  # noqa: ANN001
+    """The group of a record sent before groups were saved: the one group holding a queued or draft post with this caption on the pipeline's channels."""
+    start = earlier.created_at
+    end = (datetime.fromisoformat(start) + timedelta(days=365)).isoformat(timespec="seconds")
+    channels = {post.integration for post in earlier.post_ids} or {channel.id for channel in settings.channels}
+    try:
+        listed = postiz.posts_between(start, end)
+    except PostizError as error:  # a read that failed changes nothing, so the record stays as it was
+        raise StageError(str(error)) from None
+    groups = {post.group for post in listed if post.group and post.content == earlier.caption and post.integration in channels and post.state in ("QUEUE", "DRAFT")}
+    if len(groups) != 1:
+        raise BlockedError("The post was sent before groups were saved, so it cannot be found to replace. It needs replacing in Postiz by hand, or choosing Skip. Nothing was sent", [])
+    group = groups.pop()
+    exports.update(earlier.id, group_id=group)  # saved, so the next run does not search again
+    return group
 
 
 STAGE = PostizExport()

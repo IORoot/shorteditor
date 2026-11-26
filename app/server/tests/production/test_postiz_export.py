@@ -5,7 +5,7 @@ import pytest
 
 from collector_server.production.export_repository import ExportRepository
 from collector_server.production.pieces import VideoData
-from collector_server.production.postiz_client import Channel, Enqueued, EnqueuedPost, GroupPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear
+from collector_server.production.postiz_client import Channel, Enqueued, EnqueuedPost, GroupPost, ListedPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear
 from collector_server.production.repositories import BatchRepository, PassRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import BlockedError, StageError
@@ -28,6 +28,14 @@ class FakeClient:
         self.upload_error = self.enqueue_error = self.move_error = self.group_error = None
         self.posts = [INSTAGRAM_POST, YOUTUBE_POST]  # what the group lookup finds
         self.replace_errors = {}  # post ID -> the error that replacing it raises
+        self.listed = []  # what the search of posts in a date window finds
+        self.list_error = None
+
+    def posts_between(self, start, end):
+        self.calls.append(("posts_between", start, end))
+        if self.list_error:
+            raise self.list_error
+        return list(self.listed)
 
     def upload(self, path):
         self.calls.append(("upload", path))
@@ -460,14 +468,11 @@ def test_an_upload_only_record_stays_upload_only_when_the_mode_is_now_upload_and
 
 
 def test_a_record_from_before_this_feature_is_replaced_through_the_group_lookup(env):
-    env.run()
-    record = env.exports.for_card(env.card.id)
-    env.exports.update(record.id, post_ids=[], group_id="")  # only the queue ID, as before post IDs were saved
-    env.client.calls.clear()
-    env.video_path.write_bytes(b"a new video")
+    sent_before_groups_were_saved(env)
+    env.client.listed = [found("a1", "g1"), found("a2", "g1", "c2")]
     env.run()
     assert ("replace_media", "p1", "m1") in env.client.calls and ("replace_media", "p2", "m1") in env.client.calls
-    assert env.client.calls[0] == ("group_posts", "q1")
+    assert env.client.calls[:3] == [("posts_between", NOW, ONE_YEAR_LATER), ("group_posts", "g1"), ("upload", str(env.video_path))]
 
 
 def test_gone_posts_block_the_card_with_the_reason_and_send_nothing(env):
@@ -490,3 +495,89 @@ def test_a_too_old_postiz_blocks_the_card_with_postiz_needs_updating_and_try_aga
         env.run()
     assert "Postiz needs updating" in blocked.value.reason and blocked.value.choices == [TRY_AGAIN]
     assert env.client.names == ["group_posts"]
+
+
+ONE_YEAR_LATER = "2027-11-21T10:00:00+00:00"
+
+
+def found(post_id, group, channel="c1", state="QUEUE", content="Saturday class"):
+    """A post the search of the date window finds, with its group and channel."""
+    return ListedPost(post_id, content, state, group, channel, FUTURE)
+
+
+def sent_before_groups_were_saved(env):
+    """A queued card whose record has only its queue ID: no group, and no post IDs."""
+    env.run()
+    record = env.exports.for_card(env.card.id)
+    env.exports.update(record.id, post_ids=[], group_id="")
+    env.client.calls.clear()
+    env.log.clear()
+    env.video_path.write_bytes(b"a new video")
+
+
+def test_a_record_with_no_group_finds_its_group_by_search_and_saves_it(env):
+    sent_before_groups_were_saved(env)
+    first = env.exports.for_card(env.card.id)
+    env.client.listed = [found("a1", "g9"), found("a2", "g9", "c2")]
+    env.run()
+    assert env.client.calls[:2] == [("posts_between", NOW, ONE_YEAR_LATER), ("group_posts", "g9")]
+    assert [call[0] for call in env.client.calls if call[0] == "replace_media"] == ["replace_media", "replace_media"]
+    saved = next(record for record in env.exports.list_all() if record.id == first.id)
+    assert saved.group_id == "g9"
+
+
+def test_two_groups_matching_block_the_card_and_send_nothing(env):
+    sent_before_groups_were_saved(env)
+    env.client.listed = [found("a1", "g9"), found("a2", "g8", "c2")]
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert "sent before groups were saved" in blocked.value.reason and "by hand" in blocked.value.reason and "Skip" in blocked.value.reason
+    assert env.client.names == ["posts_between"]
+    assert not env.exports.for_card(env.card.id).group_id
+
+
+def test_no_group_matching_blocks_the_card_and_sends_nothing(env):
+    sent_before_groups_were_saved(env)
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert "by hand" in blocked.value.reason
+    assert env.client.names == ["posts_between"]
+
+
+def test_a_matching_caption_on_a_channel_outside_the_pipeline_is_ignored(env):
+    sent_before_groups_were_saved(env)
+    env.client.listed = [found("a1", "g9", "c9"), found("a2", "g8")]
+    env.run()
+    assert ("group_posts", "g8") in env.client.calls and ("group_posts", "g9") not in env.client.calls
+
+
+def test_a_published_post_is_ignored(env):
+    sent_before_groups_were_saved(env)
+    env.client.listed = [found("a1", "g9", state="PUBLISHED"), found("a2", "g8", "c2")]
+    env.run()
+    assert ("group_posts", "g8") in env.client.calls and ("group_posts", "g9") not in env.client.calls
+
+
+def test_a_caption_that_differs_is_not_a_match(env):
+    sent_before_groups_were_saved(env)
+    env.client.listed = [found("a1", "g9", content="Saturday class!")]
+    with pytest.raises(BlockedError):
+        env.run()
+    assert env.client.names == ["posts_between"]
+
+
+def test_a_failed_search_changes_nothing_and_is_a_stage_error(env):
+    sent_before_groups_were_saved(env)
+    env.client.list_error = PostizError("Postiz said 500 for /public/v1/posts")
+    with pytest.raises(StageError, match="500"):
+        env.run()
+    assert env.client.names == ["posts_between"]
+    assert not env.exports.for_card(env.card.id).group_id
+
+
+def test_a_record_that_already_has_a_group_does_not_search(env):
+    env.run()
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.run()
+    assert "posts_between" not in env.client.names and env.client.calls[0] == ("group_posts", "g1")
