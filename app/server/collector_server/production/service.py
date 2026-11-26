@@ -18,12 +18,13 @@ from .folder_scan import Candidate, scan_parent
 from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
 from .export_repository import ExportRepository
-from .stage_api import POST_IT, TRY_AGAIN
+from .stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN
 from .repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from .stage_api import Stage, StageStep
 from . import stills
 from .stages import cut_versions
 from .start_points import start_points
+from .validation import build_settings
 from .thumbnail import first_clip, make_thumbnail
 
 _WITH_STAGE = {"running", "blocked", "failed"}
@@ -69,7 +70,7 @@ def _inherited(overrides: dict[str, dict]) -> dict[str, dict]:
         if "picks" in setting:
             continue
         setting = {name: value for name, value in setting.items() if name not in ("resend", "use_stored_once")}  # a send again or a chosen version was for one run
-        if "caption_override" in setting or setting.get("choice") in (POST_IT, TRY_AGAIN):
+        if "caption_override" in setting or setting.get("choice") in (POST_IT, TRY_AGAIN, POST_AS_NEW, SKIP):
             setting = {name: value for name, value in setting.items() if name not in ("choice", "caption_override")}
         if setting:
             kept[stage] = setting
@@ -607,7 +608,26 @@ class ProductionService:
             self._need_newest(card)
             return self._run_again_with_cuts(card, self._detect_step(card), confirm, resend=[clip_key] if clip_key else ["*"], use_stored_once=True)
 
-    def rerun_from(self, pass_id: int, stage_index: int) -> Pass:
+    def _replace_needs_confirm(self, card: Pass, steps: list[StageStep], start: int) -> str | None:
+        """The message when a run from this stage reaches Post-iz with a queued record, which replaces the video on those posts. None when it does not.
+        A run that stops in Review before Post-iz does not reach it: its approval asks instead."""
+        record = self._exports.for_card(card.id)
+        if record is None or record.status != "queued":
+            return None
+        active = [step for step in steps if step.enabled]
+        post = next((i for i, step in enumerate(active) if step.key == "postiz_export"), None)
+        if post is None or post < start:
+            return None
+        if post > start:
+            stage = self._library.registry.get("postiz_export")
+            settings = build_settings(stage, {**active[post].settings, **card.overrides.get("postiz_export", {})})
+            if getattr(stage, "holds_for_approval", lambda _: False)(settings):
+                return None
+        count = len(record.post_ids)
+        channels = f"{count} channel{'' if count == 1 else 's'}" if count else "the card's channels"
+        return f"This run replaces the video on {channels} queued in Postiz. Only the video changes"
+
+    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False) -> Pass:
         """Run a card again from one stage. The stages before it keep their saved output and are not run again."""
         with self._lock:
             card = self._need_pass(pass_id)
@@ -619,9 +639,14 @@ class ProductionService:
             points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
+            needs = self._replace_needs_confirm(card, steps, stage_index)
+            if needs and not confirm:
+                raise StateError(needs)
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
+            overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in card.overrides.items()}
             updated = self._passes.update(pass_id, only_if_status=card.status, status="queued", resume_at=stage_index, stage_index=stage_index, stage_key="",
-                                          blocked_reason=None, blocked_choices=[], blocked_items=[], error=None, stages=[row.model_dump(mode="json") for row in card.stages[:stage_index]])
+                                          blocked_reason=None, blocked_choices=[], blocked_items=[], error=None, overrides=overrides,
+                                          stages=[row.model_dump(mode="json") for row in card.stages[:stage_index]])
             if updated is None:
                 raise StateError("The card changed while you acted on it. Try again")
             return updated
@@ -634,13 +659,17 @@ class ProductionService:
             return None
         return reached
 
-    def approve(self, pass_id: int) -> StageHandoff:
+    def approve(self, pass_id: int, confirm: bool = False) -> StageHandoff:
         with self._lock:
             current = self._need_pass(pass_id)
             self._need_newest(current)
             if current.status != "review" or current.output is None:
                 raise StateError("Only a pass that is ready to review can be approved")
             waiting = self._export_stages_waiting(current)
+            if waiting is not None:
+                needs = self._replace_needs_confirm(current, current.steps_used or self._steps_now(self._need_batch(current.batch_id)), waiting)
+                if needs and not confirm:
+                    raise StateError(needs)
             if waiting is None:
                 if self._passes.update(pass_id, only_if_status="review", status="approved") is None:
                     raise StateError("The pass changed while you were approving it")

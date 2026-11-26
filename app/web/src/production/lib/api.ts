@@ -27,8 +27,9 @@ export class ProductionApi extends HttpClient {
     return this.send<Batch>(`${BASE}/batches`, 'POST', body);
   }
 
-  approve(passId: number): Promise<StageHandoff> {
-    return this.send<StageHandoff>(`${BASE}/passes/${passId}/approve`, 'POST', {});
+  /** Approves a card in Review. confirm is needed when approving would replace the video on queued Postiz posts. */
+  approve(passId: number, confirm = false): Promise<StageHandoff> {
+    return this.send<StageHandoff>(`${BASE}/passes/${passId}/approve`, 'POST', { confirm });
   }
 
   /** The newest Postiz export record of a card, or null when it has none yet. */
@@ -37,8 +38,9 @@ export class ProductionApi extends HttpClient {
   }
 
   /** Runs a card again from one stage (counting enabled stages from 0), without making the video again. */
-  rerunFrom(passId: number, stageIndex: number): Promise<Pass> {
-    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex });
+  /** confirm is needed when the run would replace the video on queued Postiz posts. */
+  rerunFrom(passId: number, stageIndex: number, confirm = false): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex, confirm });
   }
 
   /** Uses a stored version of a clip's cut points in this card and runs the card again. confirm is needed once the card is in Review or Approved. */

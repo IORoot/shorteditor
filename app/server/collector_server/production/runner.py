@@ -253,7 +253,7 @@ class PassRunner:
                 continue
             if self._passes.get(current.id) is None or self._passes.get(current.id).status != "running":
                 raise _Cancelled()  # paused, stopped or deleted: no more stages
-            if not resume and isinstance(data, VideoData) and getattr(stage, "holds_for_approval", lambda _: False)(settings):
+            if (not resume or index > resume) and isinstance(data, VideoData) and getattr(stage, "holds_for_approval", lambda _: False)(settings):  # a run from a stage holds at a later stage, not at the one it starts from
                 raise _Held(data, stage.title)
             stages.append({"key": step.key, "title": stage.title, "status": "running", "started_at": self._now(), "finished_at": None})
             self._passes.update(current.id, stage_index=index, stage_key=step.key, stages=stages)

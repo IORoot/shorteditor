@@ -105,6 +105,11 @@ class BatchesDeleted(CamelModel):
 
 class RerunFrom(CamelModel):
     stage_index: Annotated[int, Field(ge=1, le=1000)]
+    confirm: bool = False  # needed when the run would replace the video on queued Postiz posts
+
+
+class Approval(CamelModel):
+    confirm: bool = False  # needed when approving would replace the video on queued Postiz posts
 
 
 class CutVersionChoice(CamelModel):

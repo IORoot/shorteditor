@@ -12,7 +12,7 @@ from collector_server.shared.camel_model import CamelModel
 from ..pattern import compile_pattern
 from ..pieces import VideoData
 from ..postiz_client import ChannelPost, GroupPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizUnclear
-from ..stage_api import POST_IT, TRY_AGAIN, BlockedError, StageContext, StageError
+from ..stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN, BlockedError, StageContext, StageError
 _TAG = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 _BUILT_IN = ("name", "id", "date")  # the run's own tags; a folder regex cannot reuse these names
 # Matches the default collection folders, made from {date:YYYY-MM-DD}_{weekday}-class, such as 2026-11-20_Fri-class
@@ -119,6 +119,10 @@ def _states(post_ids: list[str], done: set[str]) -> list[dict]:
     return [{"id": post_id, "replaced": post_id in done} for post_id in post_ids]
 
 
+class _Gone(Exception):
+    """The earlier record's posts cannot be found in Postiz."""
+
+
 def _is_replace(record) -> bool:  # noqa: ANN001
     """Whether a record was on the replace path: it names a group or posts, or is a replace."""
     return record.kind == "replace" or bool(record.group_id or record.post_ids)
@@ -190,21 +194,33 @@ class PostizExport:
             raise StageError(str(error)) from None
         return data
 
+    def _gone(self, data: VideoData, settings: PostizSettings, ctx: StageContext, postiz, exports, earlier, sha: str, reason: str) -> VideoData:  # noqa: ANN001
+        """The earlier posts are gone. The user decides: post as new, or skip, which approves the card and sends nothing."""
+        if settings.choice == POST_AS_NEW:
+            ctx.log("The earlier posts are gone, so the video is posted as new")
+            return self._post(data, settings, ctx, postiz, exports, sha, earlier)
+        if settings.choice == SKIP:
+            ctx.log("Skipped: nothing was sent to Postiz")
+            return data
+        raise BlockedError(reason, [POST_AS_NEW, SKIP])
+
     def _replace(self, data: VideoData, settings: PostizSettings, ctx: StageContext, postiz, exports, earlier, sha: str) -> VideoData:  # noqa: ANN001
         """Swap the video on the queued posts of the newest record. Caption, channels, pipeline, mode and post type are not read."""
-        group = earlier.group_id or _find_group(earlier, settings, postiz, exports)  # a record from before groups were saved is searched for once
         try:
+            group = earlier.group_id or _find_group(earlier, settings, postiz, exports)  # a record from before groups were saved is searched for once
             found = postiz.group_posts(group)
+        except _Gone as gone:
+            return self._gone(data, settings, ctx, postiz, exports, earlier, sha, str(gone))
         except PostizNeedsUpdate:
             raise BlockedError("Postiz needs updating before the video can be replaced in it. Update Postiz, then try again", [TRY_AGAIN]) from None
         except PostizPostsGone as error:
-            raise BlockedError(f"{error}, so the video cannot be replaced", []) from None
+            return self._gone(data, settings, ctx, postiz, exports, earlier, sha, f"{error}, so the video cannot be replaced")
         except PostizError as error:  # a read that failed changes nothing, so the record stays as it was
             raise StageError(str(error)) from None
         by_id = {post.id: post for post in found}
         wanted = [post.id for post in earlier.post_ids] or [post.id for post in found]
         if not wanted or any(post_id not in by_id for post_id in wanted):
-            raise BlockedError("Postiz no longer has these posts, so the video cannot be replaced", [])
+            return self._gone(data, settings, ctx, postiz, exports, earlier, sha, "Postiz no longer has these posts, so the video cannot be replaced")
         done = {state.id for state in earlier.post_states if state.replaced} if earlier.sha256 == sha else set()  # a partial replace of this same video carries on
         remaining: list[GroupPost] = [by_id[post_id] for post_id in wanted if post_id not in done]
         now = datetime.now(timezone.utc)
@@ -271,7 +287,7 @@ def _find_group(earlier, settings: PostizSettings, postiz, exports) -> str:  # n
         raise StageError(str(error)) from None
     groups = {post.group for post in listed if post.group and post.content == earlier.caption and post.integration in channels and post.state in ("QUEUE", "DRAFT")}
     if len(groups) != 1:
-        raise BlockedError("The post was sent before groups were saved, so it cannot be found to replace. It needs replacing in Postiz by hand, or choosing Skip. Nothing was sent", [])
+        raise _Gone("The post was sent before groups were saved, so it cannot be found to replace. It needs replacing in Postiz by hand, or choose Post as new or Skip. Nothing was sent")
     group = groups.pop()
     exports.update(earlier.id, group_id=group)  # saved, so the next run does not search again
     return group

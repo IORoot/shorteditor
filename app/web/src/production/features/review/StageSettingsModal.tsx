@@ -15,6 +15,8 @@ export interface StageSettingsModalProps {
   /** Called after a save or a reset, so the page reads the card again. */
   onChanged: () => void;
   onClose: () => void;
+  /** Runs the card from this stage. Greyed out with its reason when the stage cannot be a start point. */
+  runFrom?: { allowed: boolean; reason: string | null; onRun: () => void };
 }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -27,7 +29,7 @@ function fieldErrorOf(message: string, fields: Field[]): { field: Field; text: s
 }
 
 /** One stage's settings for one card, on top of the pipeline's. Save keeps the changes and runs nothing. */
-export function StageSettingsModal({ api, passId, stageKey, stageTitle, onChanged, onClose }: StageSettingsModalProps) {
+export function StageSettingsModal({ api, passId, stageKey, stageTitle, onChanged, onClose, runFrom }: StageSettingsModalProps) {
   const view = useLoad<StageSettingsView>(() => api.stageSettings(passId, stageKey), [passId, stageKey]);
   const [edits, setEdits] = useState<Record<string, unknown>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -116,6 +118,7 @@ export function StageSettingsModal({ api, passId, stageKey, stageTitle, onChange
           <p className="text-caption text-text-3">These settings are for this card only. The pipeline keeps its own.</p>
         </header>
         {data?.pipelineChanged ? <p className="rounded-xl bg-fill-2 px-4 py-3 text-small text-text-2">Pipeline changed since this card ran</p> : null}
+        {stageKey === 'postiz_export' ? <p className="text-small text-text-2">A replace sends only the video.</p> : null}
         {view.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading the settings…</p> : null}
         {view.state.status === 'error' ? <p role="alert" className="text-small text-bad">{view.state.message}</p> : null}
         {data && fields.length === 0 ? <p className="text-small text-text-3">This stage has no settings.</p> : null}
@@ -128,10 +131,12 @@ export function StageSettingsModal({ api, passId, stageKey, stageTitle, onChange
           </div>
         ) : null}
         {error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
+        {runFrom && !runFrom.allowed && runFrom.reason ? <p className="text-small text-text-3">{runFrom.reason}</p> : null}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-fill-2 pt-4">
           <Button disabled={busy || changedCount === 0} onClick={() => void change(null, () => api.resetStageSettings(passId, stageKey))}>Reset all to pipeline</Button>
           <div className="flex gap-2.5">
             <Button onClick={onClose}>Cancel</Button>
+            {runFrom ? <Button disabled={busy || !runFrom.allowed} onClick={runFrom.onRun}>Run from here</Button> : null}
             <Button variant="primary" disabled={busy || !data} onClick={() => void save()}>Save</Button>
           </div>
         </div>

@@ -309,3 +309,74 @@ def test_saving_trims_marks_apply_my_trims_changed_with_the_real_stage(db, tmp_p
     cards = trims_chain.service.cards()[0]
     assert cards.changed == [False, False, True, False, False]
     assert "Apply my trims changed since the last run" in cards.start_reasons[3]
+
+
+# ---- confirm before a run that would replace the video on queued Postiz posts
+
+
+@pytest.fixture
+def replaceable(db, tmp_path):
+    """A card whose Post-iz stage is the real export stage, approved, with a queued record of two channels."""
+    from collector_server.production.export_repository import ExportRepository
+
+    make, post = Make(), Post()
+    post.key, post.fail = "postiz_export", False
+    e = _environment(db, tmp_path, [make, post], ["make", "postiz_export"])
+    e.make, e.post = make, post
+    assert e.run().status == "approved"
+    e.exports = ExportRepository(e.passes.db, lambda: NOW)
+    e.exports.update(e.exports.start(e.card.id, "abc", "caption"), status="queued", queue_id="q1",
+                     post_ids=[{"id": "p1", "integration": "c1"}, {"id": "p2", "integration": "c2"}])
+    return e
+
+
+def test_a_run_that_would_replace_a_queued_post_is_refused_without_confirm_and_names_the_channels(replaceable):
+    with pytest.raises(StateError, match="2 channels"):
+        replaceable.service.rerun_from(replaceable.card.id, 1)
+    assert replaceable.passes.get(replaceable.card.id).status == "approved"
+    assert replaceable.service.rerun_from(replaceable.card.id, 1, confirm=True).status == "queued"
+
+
+def test_a_run_that_stops_in_review_before_post_iz_needs_no_confirm(replaceable):
+    replaceable.post.holds_for_approval = staticmethod(lambda settings: True)
+    assert replaceable.service.rerun_from(replaceable.card.id, 0).status == "queued"
+
+
+def test_manual_approval_holds_the_replace_until_approved_and_approving_needs_confirm(replaceable):
+    replaceable.post.holds_for_approval = staticmethod(lambda settings: True)
+    replaceable.service.rerun_from(replaceable.card.id, 0)
+    seen = len(replaceable.post.seen)
+    held = replaceable.run()
+    assert held.status == "review" and len(replaceable.post.seen) == seen
+    with pytest.raises(StateError, match="2 channels"):
+        replaceable.service.approve(replaceable.card.id)
+    replaceable.service.approve(replaceable.card.id, confirm=True)
+    assert replaceable.run().status == "approved" and len(replaceable.post.seen) == seen + 1
+
+
+def test_a_run_from_before_a_manual_post_iz_stops_in_review_and_does_not_replace(db, tmp_path):
+    from collector_server.production.export_repository import ExportRepository
+
+    make, detect, join, post = Make(), Detect(), Join(), Post()
+    post.key, post.fail = "postiz_export", False
+    post.holds_for_approval = staticmethod(lambda settings: True)
+    e = _environment(db, tmp_path, [make, detect, join, post], ["make", "detect_action", "join", "postiz_export"])
+    assert e.run().status == "review"
+    e.service.approve(e.card.id)
+    assert e.run().status == "approved"
+    exports = ExportRepository(e.passes.db, lambda: NOW)
+    exports.update(exports.start(e.card.id, "abc", "caption"), status="queued", queue_id="q1")
+    e.service.rerun_from(e.card.id, 2)  # Join runs again; Post-iz stops in Review before the replace, so no confirm is needed to start
+    seen, joins = len(post.seen), join.runs
+    assert e.run().status == "review"
+    assert len(post.seen) == seen and join.runs == joins + 1 and detect.runs == 1
+    with pytest.raises(StateError, match="channel"):
+        e.service.approve(e.card.id)
+
+
+def test_a_stale_post_iz_choice_is_cleared_when_the_card_is_run_from_a_stage(replaceable):
+    from collector_server.production.stage_api import POST_AS_NEW
+
+    replaceable.passes.update(replaceable.card.id, overrides={"postiz_export": {"choice": POST_AS_NEW}})
+    replaceable.service.rerun_from(replaceable.card.id, 1, confirm=True)
+    assert "choice" not in replaceable.passes.get(replaceable.card.id).overrides.get("postiz_export", {})

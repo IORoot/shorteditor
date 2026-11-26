@@ -53,6 +53,8 @@ export interface BatchCard {
   output: VideoData | null;
   /** Per stage of `pipeline`: whether it can run again on its own, using the video kept from the stage before. */
   canResumeFrom: boolean[];
+  /** Per stage: why a run cannot start there, or null when it can. */
+  startReasons: (string | null)[];
 }
 
 export interface WorkerInfo {

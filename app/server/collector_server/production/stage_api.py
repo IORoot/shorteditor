@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 POST_IT = "Post it"  # the choice that approves a post in manual mode
 TRY_AGAIN = "I checked Postiz: try again"  # the choice after Postiz gave no readable answer
+POST_AS_NEW = "Post as new"  # the choice when the earlier Postiz posts are gone: queue a new item
+SKIP = "Skip"  # the choice when the earlier Postiz posts are gone: approve the card, send nothing
 
 
 class BlockedError(Exception):

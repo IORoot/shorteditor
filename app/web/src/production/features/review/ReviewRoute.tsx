@@ -5,12 +5,13 @@ import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
 import { clipRows } from '../../lib/clips';
-import type { ActionName, PipelineChoice } from '../../lib/types';
+import type { ActionName, BatchCard, PipelineChoice } from '../../lib/types';
 import { ClipEditor } from './ClipEditor';
 import { ClipLibrary } from './ClipLibrary';
 import { PassConsole } from './PassConsole';
 import { PassFlow } from './PassFlow';
 import { RenderTimeline } from './RenderTimeline';
+import { ReplaceConfirm } from './ReplaceConfirm';
 import { ReviewPage } from './ReviewPage';
 import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
@@ -26,6 +27,15 @@ export interface ReviewRouteProps {
 }
 
 const NO_PIPELINES: PipelineChoice[] = [];
+// the server's refusal of a run or an approval that would replace the video on queued Postiz posts names this
+const REPLACES = 'replaces the video on';
+
+/** Whether a stage of the card can be a start point, and why not, for the modal's Run from here. */
+function startFor(card: BatchCard, key: string, onRun: () => void) {
+  const index = card.pipelineKeys.indexOf(key);
+  if (index < 0) return undefined;
+  return { allowed: card.canResumeFrom[index] ?? false, reason: card.startReasons[index] ?? null, onRun };
+}
 
 /** The review page of one card: finds it on the board, keeps it fresh and runs its actions. */
 export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRouteProps) {
@@ -40,6 +50,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const live = usePassLive(api, card);
   // the stage whose settings modal is open on this card
   const [settingsFor, setSettingsFor] = useState<{ key: string; title: string } | null>(null);
+  // a run or an approval the server refused until the user confirms the replace in Postiz
+  const [replace, setReplace] = useState<{ message: string; retry: (confirm: boolean) => Promise<unknown> } | null>(null);
   // the clip open in the sidebar's editor, by file name
   const [openClip, setOpenClip] = useState<string | null>(null);
   // where the editor's video should start; `key` changes on every click so the same segment can be asked for twice
@@ -61,6 +73,37 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
 
   const act = async (fn: () => Promise<unknown>) => {
     if (await action.run(fn)) board.reload();
+  };
+
+  // Runs the action. When it would replace the video in Postiz, the server refuses it and the replace is asked for first.
+  const maybeReplace = async (first: () => Promise<unknown>, retry: (confirm: boolean) => Promise<unknown>) => {
+    let refused = null as string | null;
+    const ran = await action.run(async () => {
+      try {
+        await first();
+      } catch (failure) {
+        if (failure instanceof Error && failure.message.includes(REPLACES)) {
+          refused = failure.message;
+          return;
+        }
+        throw failure;
+      }
+    });
+    if (refused) setReplace({ message: refused, retry });
+    else if (ran) board.reload();
+  };
+
+  const confirmReplace = async () => {
+    const pending = replace;
+    if (!pending) return;
+    const ran = await action.run(() => pending.retry(true));
+    setReplace(null);
+    if (ran) board.reload();
+  };
+
+  const runFrom = async (index: number) => {
+    if (!card) return;
+    await maybeReplace(() => api.rerunFrom(card.passId, index), (confirm) => api.rerunFrom(card.passId, index, confirm));
   };
 
   if (!card) {
@@ -94,7 +137,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       error={action.error}
       pipelines={pipelines.state.status === 'ready' ? pipelines.state.data : NO_PIPELINES}
       exportRecord={exported.state.status === 'ready' ? exported.state.data : null}
-      onApprove={() => act(() => api.approve(card.passId))}
+      onApprove={() => maybeReplace(() => api.approve(card.passId), (confirm) => api.approve(card.passId, confirm))}
       onRunAgain={async (pipelineId) => {
         // a new run replaces this card, so the batch's board is the place to go next
         if (await action.run(() => api.runAgain(card.batchId, pipelineId))) onBack(card.batchId);
@@ -109,8 +152,19 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       clipCount={clipCount}
       flow={(
         <>
-          <PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={(index) => act(() => api.rerunFrom(card.passId, index))} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} onOpenStage={(key, title) => setSettingsFor({ key, title })} />
-          {settingsFor ? <StageSettingsModal api={api} passId={card.passId} stageKey={settingsFor.key} stageTitle={settingsFor.title} onChanged={live.reload} onClose={() => setSettingsFor(null)} /> : null}
+          <PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={runFrom} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} onOpenStage={(key, title) => setSettingsFor({ key, title })} />
+          {settingsFor ? (
+            <StageSettingsModal
+              api={api}
+              passId={card.passId}
+              stageKey={settingsFor.key}
+              stageTitle={settingsFor.title}
+              onChanged={live.reload}
+              onClose={() => setSettingsFor(null)}
+              runFrom={startFor(card, settingsFor.key, () => { setSettingsFor(null); void runFrom(card.pipelineKeys.indexOf(settingsFor.key)); })}
+            />
+          ) : null}
+          {replace ? <ReplaceConfirm message={replace.message} busy={action.busy} onConfirm={() => void confirmReplace()} onCancel={() => setReplace(null)} /> : null}
         </>
       )}
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}

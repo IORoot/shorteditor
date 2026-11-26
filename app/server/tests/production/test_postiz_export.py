@@ -8,7 +8,7 @@ from collector_server.production.pieces import VideoData
 from collector_server.production.postiz_client import Channel, Enqueued, EnqueuedPost, GroupPost, ListedPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear
 from collector_server.production.repositories import BatchRepository, PassRepository
 from collector_server.production.schema import ensure_schema
-from collector_server.production.stage_api import BlockedError, StageError
+from collector_server.production.stage_api import POST_AS_NEW, SKIP, BlockedError, StageError
 from collector_server.production.stages.postiz_export import POST_IT, STAGE, TRY_AGAIN, caption_labels, channel_defaults, render_caption
 from tests.production.helpers import make_ctx
 
@@ -581,3 +581,56 @@ def test_a_record_that_already_has_a_group_does_not_search(env):
     env.video_path.write_bytes(b"a new video")
     env.run()
     assert "posts_between" not in env.client.names and env.client.calls[0] == ("group_posts", "g1")
+
+
+def gone(env):
+    """The card's queued posts are gone from Postiz, and the video has changed."""
+    env.run()
+    env.client.calls.clear()
+    env.log.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.client.group_error = PostizPostsGone("Postiz no longer has the posts for this group")
+
+
+def test_gone_posts_offer_post_as_new_and_skip(env):
+    gone(env)
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert blocked.value.choices == [POST_AS_NEW, SKIP]
+    assert env.client.names == ["group_posts"]
+
+
+def test_post_as_new_queues_a_new_item_with_the_current_settings_and_records_it(env):
+    gone(env)
+    first = env.exports.for_card(env.card.id)
+    env.run(choice=POST_AS_NEW, caption="Fresh", postType="draft")
+    assert env.client.names == ["group_posts", "upload", "move", "enqueue"]
+    _, pipeline, post_type, caption, media, _ = env.client.calls[-1]
+    assert (pipeline, post_type, caption, media.id) == ("p1", "draft", "Fresh", "m1")
+    record = env.exports.for_card(env.card.id)
+    assert record.id != first.id
+    assert (record.kind, record.status, record.queue_id, record.sha256) == ("post", "queued", "q1", env.sha())
+
+
+def test_skip_approves_the_card_and_sends_nothing(env):
+    gone(env)
+    assert env.run(choice=SKIP) is env.video
+    assert env.client.names == ["group_posts"]
+    assert env.exports.for_card(env.card.id).status == "queued"
+    assert any("Skipped" in line for line in env.log)
+
+
+def test_a_stale_skip_choice_is_ignored_while_the_posts_are_still_there(env):
+    env.run()
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.run(choice=SKIP)
+    assert env.client.names == ["group_posts", "upload", "move", "replace_media", "replace_media"]
+
+
+def test_a_legacy_record_the_search_cannot_find_offers_post_as_new_and_skip(env):
+    sent_before_groups_were_saved(env)
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert blocked.value.choices == [POST_AS_NEW, SKIP]
+    assert env.client.names == ["posts_between"]

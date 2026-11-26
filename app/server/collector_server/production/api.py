@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import CutResend, CutVersionChoice, RerunFrom, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from .models import Approval, CutResend, CutVersionChoice, RerunFrom, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
 
 from .service import ProductionService
@@ -142,11 +142,11 @@ def build_router(service: ProductionService) -> APIRouter:
 
     @router.post("/passes/{pass_id}/rerun-from", response_model=Pass)
     def rerun_from(pass_id: Id, request: RerunFrom) -> Pass:
-        return guarded(lambda: service.rerun_from(pass_id, request.stage_index))
+        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm))
 
     @router.post("/passes/{pass_id}/approve", response_model=StageHandoff)
-    def approve(pass_id: Id) -> StageHandoff:
-        return guarded(lambda: service.approve(pass_id))
+    def approve(pass_id: Id, request: Approval | None = None) -> StageHandoff:
+        return guarded(lambda: service.approve(pass_id, request.confirm if request else False))
 
     @router.get("/passes/{pass_id}/logs", response_model=LogLines)
     def logs(pass_id: Id, kind: LogKind) -> LogLines:

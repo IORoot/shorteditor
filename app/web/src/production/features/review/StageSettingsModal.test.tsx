@@ -52,6 +52,7 @@ function setup({ view = settingsView(), pass = passWith([stage('limit_length', '
     passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     outputUrl: (id: number) => `/api/production/passes/${id}/output`,
     rerunFrom: vi.fn().mockResolvedValue(pass),
+    approve: vi.fn().mockResolvedValue({}),
     stageSettings: vi.fn().mockResolvedValue(view),
     saveStageSettings: vi.fn().mockResolvedValue(pass),
     resetStageSettings: vi.fn().mockResolvedValue(pass),
@@ -129,3 +130,53 @@ describe('Stage settings modal on the Pass flow', () => {
     expect(within(dialog).getByLabelText('File types')).toHaveValue('mp4, mov');
   });
 });
+
+describe('Run from here and the replace confirm', () => {
+  const postCard = (over: Partial<BatchCard> = {}) => makeCard({ status: 'review', output, batchId: 1, passId: 11, pipeline: ['Post-iz'], pipelineKeys: ['postiz_export'], pipelineName: 'Join clips', canResumeFrom: [true], ...over }) as BatchCard;
+  const postPass = () => passWith([stage('postiz_export', 'Post-iz')], { stageKey: 'postiz_export' });
+  const postView = () => settingsView({ stage: 'postiz_export', title: 'Post-iz', settingsSchema: { type: 'object', properties: {} }, fields: {} });
+  const replaceRefusal = () => new ApiError(409, 'This run replaces the video on 2 channels queued in Postiz. Only the video changes');
+
+  it('says on Post-iz that a replace sends only the video', async () => {
+    setup({ view: postView(), pass: postPass(), card: postCard() });
+    const dialog = await openStage('Post-iz');
+    expect(within(dialog).getByText('A replace sends only the video.')).toBeInTheDocument();
+  });
+
+  it('runs the card from this stage with Run from here', async () => {
+    const card = makeCard({ status: 'review', output, batchId: 1, passId: 11, name: 'Coach', folder: '/clips/Coach', pipeline: ['Limit length'], pipelineKeys: ['limit_length'], pipelineName: 'Join clips', canResumeFrom: [true] }) as BatchCard;
+    const api = setup({ card });
+    const dialog = await openStage('Limit length');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run from here' }));
+    await waitFor(() => expect(api.rerunFrom).toHaveBeenCalledWith(11, 0));
+  });
+
+  it('greys Run from here out with the reason when this stage cannot start a run', async () => {
+    setup({ card: postCard({ canResumeFrom: [false], startReasons: ['Apply my trims changed since the last run'] } as Partial<BatchCard>), view: postView(), pass: postPass() });
+    const dialog = await openStage('Post-iz');
+    expect(within(dialog).getByRole('button', { name: 'Run from here' })).toBeDisabled();
+    expect(within(dialog).getByText('Apply my trims changed since the last run')).toBeInTheDocument();
+  });
+
+  it('asks before a run that would replace, names the channels, and runs it only when confirmed', async () => {
+    const api = setup({ view: postView(), pass: postPass(), card: postCard() });
+    api.rerunFrom.mockRejectedValueOnce(replaceRefusal());
+    const dialog = await openStage('Post-iz');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run from here' }));
+    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' });
+    expect(within(ask).getByText(/replaces the video on 2 channels/)).toBeInTheDocument();
+    expect(api.rerunFrom).toHaveBeenLastCalledWith(11, 0);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
+    await waitFor(() => expect(api.rerunFrom).toHaveBeenLastCalledWith(11, 0, true));
+  });
+
+  it('asks before approving a card that would replace, and approves with confirm when agreed', async () => {
+    const api = setup({ view: postView(), pass: postPass(), card: postCard() });
+    api.approve.mockRejectedValueOnce(replaceRefusal());
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
+    await waitFor(() => expect(api.approve).toHaveBeenLastCalledWith(11, true));
+  });
+});
+
