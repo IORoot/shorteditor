@@ -17,12 +17,14 @@ export interface ClipEditorProps {
   /** Called after a save or reset, so the card's data is read again. */
   onSaved: () => void;
   onClose: () => void;
+  /** Move the video to this time, in seconds, when `key` changes. */
+  seek?: { at: number; key: number } | null;
 }
 
 const basisParts = (row: ClipRow, basis: Basis): Range[] => (basis === 'ai' ? row.parts : basis === 'mine' ? row.trims : [{ start: 0, end: row.length }]);
 
 /** The editor for one clip: its video, its timeline, its parts, and saving or resetting its trims. */
-export function ClipEditor({ api, passId, row, running, onSaved, onClose }: ClipEditorProps) {
+export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }: ClipEditorProps) {
   const [basis, setBasis] = useState<Basis>(row.trims.length > 0 ? 'mine' : 'ai');
   const [draft, setDraft] = useState<Range[]>(() => basisParts(row, basis));
   const [selected, setSelected] = useState<number | null>(null);
@@ -47,6 +49,18 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose }: Clip
     setSelected(null);
     setError(null);
   };
+
+  // a segment was clicked: start the video at that segment (once the video knows its length)
+  useEffect(() => {
+    const el = video.current;
+    if (!seek || !el) return;
+    const go = () => {
+      el.currentTime = seek.at;
+    };
+    if (el.readyState >= 1) go();
+    else el.addEventListener('loadedmetadata', go, { once: true });
+    return () => el.removeEventListener('loadedmetadata', go);
+  }, [seek?.key, row.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const playhead = () => video.current?.currentTime ?? 0;
 

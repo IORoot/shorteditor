@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipRows, filterClips } from './clips';
+import { clipRows } from './clips';
 import type { StageRun } from './types';
 
 const stages: StageRun[] = [
@@ -28,15 +28,5 @@ describe('clipRows', () => {
   it('reads the user trims of each clip from the pass', () => {
     const [a] = clipRows(stages, { apply_trims: { trims: { 'a.mp4': [{ start: 1, end: 3 }] } } } as never);
     expect(a.trims).toEqual([{ start: 1, end: 3 }]);
-  });
-});
-
-describe('filterClips', () => {
-  const rows = clipRows(stages, { apply_trims: { trims: { 'b.mp4': [{ start: 0, end: 1 }] } } } as never);
-  it('keeps the clips each filter names', () => {
-    expect(filterClips(rows, 'all')).toHaveLength(2);
-    expect(filterClips(rows, 'action').map((r) => r.name)).toEqual(['a.mp4']);
-    expect(filterClips(rows, 'none').map((r) => r.name)).toEqual(['b.mp4']);
-    expect(filterClips(rows, 'edited').map((r) => r.name)).toEqual(['b.mp4']);
   });
 });

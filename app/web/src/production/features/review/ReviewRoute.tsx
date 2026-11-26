@@ -37,6 +37,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const live = usePassLive(api, card);
   // the clip open in the sidebar's editor, by file name
   const [openClip, setOpenClip] = useState<string | null>(null);
+  // where the editor's video should start; `key` changes on every click so the same segment can be asked for twice
+  const [seek, setSeek] = useState<{ at: number; key: number } | null>(null);
+  const openAt = (name: string, at?: number) => {
+    setOpenClip(name);
+    setSeek(at === undefined ? null : { at, key: Date.now() });
+  };
   const stages = live.pass?.stages ?? [];
   const scanned = stages.find((stage) => stage.key === 'scan_folder')?.details;
   const clipCount = scanned?.kind === 'clips' ? scanned.clips.length : undefined;
@@ -96,10 +102,10 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       ]}
       clipCount={clipCount}
       flow={<PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={(index) => act(() => api.rerunFrom(card.passId, index))} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} />}
-      timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={setOpenClip} />}
-      clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={setOpenClip} />}
+      timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
+      clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />}
       editor={editing ? (
-        <ClipEditor api={api} passId={card.passId} row={editing} running={card.status === 'running'} onSaved={live.reload} onClose={() => setOpenClip(null)} />
+        <ClipEditor api={api} passId={card.passId} row={editing} seek={seek} running={card.status === 'running'} onSaved={live.reload} onClose={() => setOpenClip(null)} />
       ) : undefined}
       console={<PassConsole api={api} card={card} now={live.now} />}
     />

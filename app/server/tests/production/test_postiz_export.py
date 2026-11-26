@@ -20,7 +20,7 @@ YOUTUBE = {"id": "c2", "identifier": "youtube", "name": "Channel", "settings": {
 class FakeClient:
     def __init__(self):
         self.calls = []
-        self.upload_error = self.enqueue_error = None
+        self.upload_error = self.enqueue_error = self.move_error = None
 
     def upload(self, path):
         self.calls.append(("upload", path))
@@ -30,6 +30,8 @@ class FakeClient:
 
     def move(self, media_id, folder_id):
         self.calls.append(("move", media_id, folder_id))
+        if self.move_error:
+            raise self.move_error
 
     def enqueue(self, pipeline_id, post_type, caption, media, channels):
         self.calls.append(("enqueue", pipeline_id, post_type, caption, media, [(c.id, c.identifier, dict(c.settings)) for c in channels]))
@@ -119,6 +121,14 @@ def test_upload_only_never_enqueues(env):
     env.run(mode="upload_only")
     assert env.client.names == ["upload", "move"]
     assert env.exports.for_card(env.card.id).status == "uploaded"
+
+
+def test_a_failed_move_does_not_stop_the_post(env):
+    env.client.move_error = PostizUnclear("Postiz said 500 for /media/move")
+    env.run()
+    assert env.client.names == ["upload", "move", "enqueue"]
+    assert env.exports.for_card(env.card.id).status == "queued"
+    assert any("could not move" in line.lower() for line in env.log)
 
 
 def test_no_folder_skips_the_move(env):

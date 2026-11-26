@@ -29,13 +29,14 @@ describe('ClipLibrary', () => {
     expect(screen.getByRole('button', { name: /b\.mp4/ })).toHaveTextContent('No action');
   });
 
-  it('keeps only the clips a filter names', () => {
-    setup();
-    fireEvent.click(screen.getByRole('button', { name: 'No action' }));
-    expect(screen.queryByRole('button', { name: /a\.mp4/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /b\.mp4/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Edited by me' }));
-    expect(screen.getByText('No clips match this filter.')).toBeInTheDocument();
+  it('switches to one tile per segment, each opening its clip', () => {
+    const { onSelect } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Segments' }));
+    expect(screen.queryByRole('button', { name: /b\.mp4/ })).toBeNull();
+    const segment = screen.getByRole('button', { name: /Segment 1/ });
+    expect(within(segment).getByText('0:02')).toBeInTheDocument();
+    fireEvent.click(segment);
+    expect(onSelect).toHaveBeenCalledWith('a.mp4', 2);
   });
 
   it('opens a clip when it is clicked, and marks the one open', () => {

@@ -2,8 +2,6 @@ import { timelineSource } from './timelineSource';
 import type { Range } from './trims';
 import type { Pass, StageRun } from './types';
 
-export type ClipFilter = 'all' | 'action' | 'none' | 'edited';
-
 /** One clip of the card as the clip library and the editor show it. */
 export interface ClipRow {
   name: string;
@@ -37,18 +35,4 @@ export function clipRows(stages: StageRun[], overrides: Pass['overrides']): Clip
       found: parts.length > 0 ? 'found' : detected ? 'none' : 'waiting',
     };
   });
-}
-
-/** The rows a filter keeps. */
-export function filterClips(rows: ClipRow[], filter: ClipFilter): ClipRow[] {
-  switch (filter) {
-    case 'action':
-      return rows.filter((row) => row.found === 'found');
-    case 'none':
-      return rows.filter((row) => row.found === 'none');
-    case 'edited':
-      return rows.filter((row) => row.trims.length > 0);
-    default:
-      return rows;
-  }
 }

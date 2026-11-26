@@ -139,8 +139,11 @@ class PostizExport:
             exports.update(record, status="uploaded", media_id=media.id, folder=settings.folder_id, post_type=settings.post_type)
             ctx.log(f"Uploaded as media {media.id}")
             if settings.folder_id:
-                postiz.move(media.id, settings.folder_id)
-                ctx.log("Moved it into the media folder")
+                try:
+                    postiz.move(media.id, settings.folder_id)
+                    ctx.log("Moved it into the media folder")
+                except PostizError as error:  # the video is already in Postiz; a folder is only tidiness, so the post goes ahead
+                    ctx.log(f"Could not move it into the media folder, so it stays in the library root: {error}")
             if settings.mode == "upload_and_queue" and settings.pipeline_id and settings.channels:
                 queued = postiz.enqueue(settings.pipeline_id, settings.post_type, caption, media, _posts(settings, caption))
                 exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id)

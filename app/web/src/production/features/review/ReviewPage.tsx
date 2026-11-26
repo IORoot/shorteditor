@@ -45,13 +45,12 @@ function CardActions({ card, busy, onAct }: { card: BatchCard; busy: boolean; on
   const [confirming, setConfirming] = useState(false);
   const actions: ActionName[] = (['pause', 'resume', 'stop', 'rerun', 'clear_output'] as ActionName[]).filter((action) => cardCan(card.status, action));
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
+    <div className="flex shrink-0 items-center gap-2.5">
       {actions.map((action) => (
         <Button key={action} disabled={busy} onClick={() => onAct(action)}>
           {action === 'rerun' ? 'Run this card again' : action === 'resume' && card.status === 'held' ? 'Start' : ACTION_LABEL[action]}
         </Button>
       ))}
-      {actions.includes('clear_output') ? <p className="basis-full text-caption text-text-3">Clear output deletes this card’s kept video folder. The card stays, so it can run again.</p> : null}
       {cardCan(card.status, 'delete') ? <Button variant="danger" disabled={busy} onClick={() => setConfirming(true)}>{ACTION_LABEL.delete}</Button> : null}
       {confirming ? (
         <ConfirmDialog
@@ -88,9 +87,7 @@ function progress(card: BatchCard): string {
 
 export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, console: logs, onCardAction }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
-  const subtitle = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`]
-    .filter(Boolean)
-    .join('  ·  ');
+  const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
     <main aria-label="Review" className="flex min-w-0 flex-1 flex-col gap-3.5 px-2 pt-2">
       {crumbs ? (
@@ -105,11 +102,19 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3.5">
           <Thumbnail passId={card.passId} />
-          <div className="flex min-w-0 flex-col gap-1">
-            <h1 title={card.folder} className="break-words text-h1 font-bold leading-tight tracking-[-0.6px]">{lastSegment(card.folder)}</h1>
-            <p className="break-words text-small text-text-2">{subtitle}</p>
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <h1 title={card.folder} className="break-words text-h1 font-bold leading-tight tracking-[-0.6px]">{lastSegment(card.folder)}</h1>
+              <StatusChip tone={toneOf(card)}>{chipLabel(card)}</StatusChip>
+            </div>
+            <ul aria-label="Card details" className="flex min-w-0 flex-wrap gap-1.5">
+              {facts.map((fact, index) => (
+                <li key={index} className={`max-w-full break-words rounded-full px-2.5 py-0.5 text-caption font-medium ${index === 0 ? 'bg-accent-soft text-primary' : 'bg-fill-2 text-text-2'}`}>
+                  {fact}
+                </li>
+              ))}
+            </ul>
           </div>
-          <StatusChip tone={toneOf(card)}>{chipLabel(card)}</StatusChip>
         </div>
         {onCardAction ? <CardActions card={card} busy={busy} onAct={onCardAction} /> : null}
       </header>
