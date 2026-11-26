@@ -224,6 +224,11 @@ class PassRunner:
         os.replace(video.path, target)
         return video.model_copy(update={"path": target})
 
+    def _clear_postiz_choice(self, pass_id: int) -> None:
+        latest = self._passes.get(pass_id)
+        overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in latest.overrides.items()}
+        self._passes.update(pass_id, overrides={stage: setting for stage, setting in overrides.items() if setting})
+
     def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0) -> VideoData:
         errors = validate_pipeline(self._registry, steps)
         if errors:
@@ -277,6 +282,8 @@ class PassRunner:
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
                               fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))
             self._passes.update(current.id, stages=stages)
+            if step.key == "postiz_export":
+                self._clear_postiz_choice(current.id)  # the post or skip choice was for this run only
             ctx.log(f"{stage.title} done")
         if not isinstance(data, VideoData):
             raise StageError("The pipeline did not make a video")

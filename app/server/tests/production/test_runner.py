@@ -8,7 +8,8 @@ from collector_server.production.registry import StageRegistry
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.runner import PassRunner
 from collector_server.production.schema import ensure_schema
-from collector_server.production.stage_api import StageError, StageStep
+from collector_server.production.stage_api import POST_AS_NEW, SKIP, StageError, StageStep
+from collector_server.shared.camel_model import CamelModel
 from collector_server.production.worker import LocalWorker
 from tests.production.helpers import FakePipelines, FakeStage, make_clip, requires_ffmpeg
 
@@ -377,3 +378,77 @@ def test_stage_context_has_labels_card_and_postiz(db, tmp_path):
     assert seen["labels"] == {"name": "Saturday class", "id": str(batch.id), "date": "2026-11-17"}
     assert seen["card_id"] == card.id and seen["client"] is sentinel_client and seen["exports"] is sentinel_exports
     assert seen["source_path"] == "."  # this card has no folder of its own, so it is the batch's input folder
+
+
+class Source(FakeStage):
+    """Makes a real video file, so the stage after it has something to take."""
+
+    def __init__(self):
+        super().__init__("source", "Source", {"none": "video"}, "first")
+
+    def run(self, data, settings, ctx):
+        return make_video(ctx, "source.mp4")
+
+
+def make_video(ctx, name):
+    os.makedirs(ctx.work_dir, exist_ok=True)
+    path = os.path.join(ctx.work_dir, name)
+    with open(path, "wb") as f:
+        f.write(b"video")
+    return VideoData(path=path, duration=1, size_bytes=5)
+
+
+class ExportStub(FakeStage):
+    """Stands in for Post-iz: reads the one-run choice and the caption the way the real stage does, and can hold for approval."""
+
+    class settings_model(CamelModel):
+        choice: str | None = None
+        caption_override: str | None = None
+
+    def __init__(self):
+        super().__init__("postiz_export", "Post-iz", {"video": "video"}, "any")
+        self.hold = False
+
+    def holds_for_approval(self, settings):
+        return self.hold
+
+    def run(self, data, settings, ctx):
+        return make_video(ctx, "export.mp4")
+
+
+def test_a_post_as_new_choice_is_cleared_once_post_iz_finishes(db, tmp_path):
+    env = env_with(db, tmp_path, Source(), ExportStub())
+    queued = env.queue(keys=["source", "postiz_export"], overrides={"postiz_export": {"choice": POST_AS_NEW}})
+    done = env.run(queued)
+    assert done.error is None
+    assert done.overrides == {}
+
+
+def test_a_skip_choice_is_cleared_once_post_iz_finishes(db, tmp_path):
+    env = env_with(db, tmp_path, Source(), ExportStub())
+    queued = env.queue(keys=["source", "postiz_export"], overrides={"postiz_export": {"choice": SKIP}})
+    done = env.run(queued)
+    assert done.error is None
+    assert done.overrides == {}
+
+
+def test_a_caption_override_stays_on_the_card_after_the_choice_is_cleared(db, tmp_path):
+    env = env_with(db, tmp_path, Source(), ExportStub())
+    queued = env.queue(keys=["source", "postiz_export"], overrides={"postiz_export": {"choice": SKIP, "caption_override": "Kept"}})
+    done = env.run(queued)
+    assert done.error is None
+    assert done.overrides == {"postiz_export": {"caption_override": "Kept"}}
+
+
+def test_a_held_card_approved_after_a_choice_clears_the_choice_when_post_iz_finishes(db, tmp_path):
+    export = ExportStub()
+    env = env_with(db, tmp_path, Source(), export)
+    queued = env.queue(keys=["source", "postiz_export"], overrides={"postiz_export": {"choice": SKIP}})
+    export.hold = True
+    held = env.run(queued)
+    assert held.status == "review" and held.overrides == {"postiz_export": {"choice": SKIP}}
+    env.passes.update(queued.id, only_if_status="review", status="queued", resume_at=1, stage_index=1, stage_key="", error=None)  # what approve does
+    export.hold = False
+    done = env.run(queued)
+    assert done.error is None and done.status == "review"
+    assert done.overrides == {}
