@@ -13,6 +13,7 @@ export function makeCard(overrides: Partial<BatchCard> = {}): BatchCard {
     pipelineId: 1,
     pipelineName: 'Join clips',
     pipeline: ['Scan folder', 'Order clips', 'Limit length', 'Join in order', 'Render'],
+    pipelineKeys: ['scan_folder', 'order_clips', 'limit_length', 'join_pieces', 'render_output'],
     status: 'queued',
     stageTitle: '',
     stagePosition: 0,

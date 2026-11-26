@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -177,6 +177,7 @@ class BatchCard(CamelModel):
     input_folder: str
     pipeline_name: str | None
     pipeline: list[str]
+    pipeline_keys: list[str] = []  # the stage key of each title in pipeline, in the same order
     status: PassStatus
     stage_title: str
     stage_position: int
@@ -292,6 +293,10 @@ class ExportRecord(CamelModel):
 class TrimBody(CamelModel):
     start: float = Field(ge=0, allow_inf_nan=False)
     end: float = Field(gt=0, allow_inf_nan=False)
+
+
+class StageSettingsSave(CamelModel):
+    changes: dict[str, Any] = Field(default={}, max_length=50)  # the changed settings, by the schema's names
 
 
 class TrimsSave(CamelModel):

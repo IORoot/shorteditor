@@ -1,6 +1,6 @@
 import { HttpClient } from '../../shared/lib/http';
 import type { StageHandoff } from '../../shared/contracts/handoff';
-import type { ActionName, ActionResults, Batch, BatchCard, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, LogLines, Pass, PipelineChoice } from './types';
+import type { ActionName, ActionResults, Batch, BatchCard, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView } from './types';
 
 const BASE = '/api/production';
 
@@ -110,6 +110,22 @@ export class ProductionApi extends HttpClient {
   /** Replaces this clip's own trims on the card. An empty list keeps none. Answers the updated pass. */
   saveTrims(passId: number, clip: string, trims: { start: number; end: number }[]): Promise<Pass> {
     return this.send<Pass>(`${BASE}/passes/${passId}/trims`, 'PUT', { clip, trims });
+  }
+
+  /** One stage's settings for this card: the pipeline's value, the card's and the merged value, per visible setting. */
+  stageSettings(passId: number, stageKey: string): Promise<StageSettingsView> {
+    return this.request<StageSettingsView>(`${BASE}/passes/${passId}/stages/${encodeURIComponent(stageKey)}/settings`);
+  }
+
+  /** Keeps changes to one stage's settings on this card, by the schema's names. Runs nothing. Answers the updated pass. */
+  saveStageSettings(passId: number, stageKey: string, changes: Record<string, unknown>): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/stages/${encodeURIComponent(stageKey)}/settings`, 'PUT', { changes });
+  }
+
+  /** Drops one setting of a stage from this card (or every setting of the stage when no field is named), so the pipeline's value comes back. */
+  resetStageSettings(passId: number, stageKey: string, field?: string): Promise<Pass> {
+    const path = `${BASE}/passes/${passId}/stages/${encodeURIComponent(stageKey)}/settings${field === undefined ? '' : `/${encodeURIComponent(field)}`}`;
+    return this.request<Pass>(path, { method: 'DELETE' });
   }
 
   /** Drops this clip's own trims, so the render uses the AI's parts for it again. Answers the updated pass. */

@@ -48,13 +48,13 @@ _FRESH = {"stage_index": 0, "stage_key": "", "stages": [], "blocked_reason": Non
 
 def _visible_fields(stage) -> list[str]:  # noqa: ANN001 - a stage from the registry
     """The settings the stage's editor shows: every field except the hidden ones."""
-    return [name for name, field in stage.settings_model.model_fields.items() if not (field.json_schema_extra or {}).get("hidden")]
+    return [field.alias or name for name, field in stage.settings_model.model_fields.items() if not (field.json_schema_extra or {}).get("hidden")]
 
 
 def _checked_settings(stage, values: dict) -> dict:  # noqa: ANN001
     """The stage's settings from raw values, checked by its model. A bad value is refused with its field named."""
     try:
-        return stage.settings_model(**values).model_dump()
+        return stage.settings_model(**values).model_dump(by_alias=True)
     except ValidationError as error:
         first = error.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
@@ -183,14 +183,19 @@ class ProductionService:
         return updated
 
     def stage_settings(self, pass_id: int, stage_key: str) -> dict:
-        """One stage of a card: for each visible setting, the pipeline's value, the card's own value and the merged value a run uses."""
+        """One stage of a card: the settings schema, then for each visible setting the pipeline's value, the card's own value and the merged value a run uses.
+        Names are the schema's (camelCase), the same names the pipeline stores its settings under."""
         card = self._need_pass(pass_id)
-        step, stage = self._settings_stage(self._need_batch(card.batch_id), stage_key)
+        batch = self._need_batch(card.batch_id)
+        step, stage = self._settings_stage(batch, stage_key)
         own = card.overrides.get(stage_key, {})
-        pipeline = stage.settings_model(**step.settings).model_dump()
-        merged = stage.settings_model(**{**step.settings, **own}).model_dump()
+        pipeline = stage.settings_model(**step.settings).model_dump(by_alias=True)
+        merged = stage.settings_model(**{**step.settings, **own}).model_dump(by_alias=True)
         fields = {name: {"pipeline": pipeline[name], "card": own.get(name), "merged": merged[name]} for name in _visible_fields(stage)}
-        return {"stage": stage_key, "title": stage.title, "fields": fields}
+        ran = [s.model_dump() for s in card.steps_used]
+        now = [s.model_dump() for s in self._steps_now(batch)]
+        return {"stage": stage_key, "title": stage.title, "settingsSchema": stage.settings_model.model_json_schema(by_alias=True), "fields": fields,
+                "pipelineChanged": bool(ran) and ran != now}
 
     def save_stage_settings(self, pass_id: int, stage_key: str, changes: dict) -> Pass:
         """Keeps a partial change to one stage's settings on this card. The changed values are checked against the stage's settings model."""
@@ -224,10 +229,14 @@ class ProductionService:
         if current.status in ("queued", "running"):
             raise StateError("Wait for the card to stop before you change its settings")
 
+    def _steps_now(self, batch: Batch) -> list[StageStep]:
+        """The steps the batch's pipeline has now (or the batch's own steps for a batch made before pipelines)."""
+        ref = self._pipelines.get_pipeline(batch.pipeline_id) if batch.pipeline_id is not None else None
+        return ref.steps if ref else batch.steps
+
     def _settings_stage(self, batch: Batch, stage_key: str) -> tuple[StageStep, Stage]:
         """The batch's pipeline step for a stage, with the stage's registry entry. NotFoundError when the pipeline has no such stage."""
-        ref = self._pipelines.get_pipeline(batch.pipeline_id) if batch.pipeline_id is not None else None
-        step = next((s for s in (ref.steps if ref else batch.steps) if s.key == stage_key), None)
+        step = next((s for s in self._steps_now(batch) if s.key == stage_key), None)
         if step is None or not self._library.known(stage_key):
             raise NotFoundError(f"{stage_key} is not a stage of this batch's pipeline")
         return step, self._library.registry.get(stage_key)
@@ -835,7 +844,7 @@ class ProductionService:
                 at_stage = latest.status in _WITH_STAGE and bool(latest.stage_key)
                 cards.append(BatchCard(
                     batch_id=batch.id, pass_id=latest.id, folder=latest.folder, pipeline_id=batch.pipeline_id, run_on=batch.run_on, started_at=latest.started_at, name=batch.name, input_folder=batch.input_folder,
-                    pipeline_name=ref.name if ref else None, pipeline=titles, status=latest.status,
+                    pipeline_name=ref.name if ref else None, pipeline=titles, pipeline_keys=[s.key for s in active], status=latest.status,
                     stage_title=titles[latest.stage_index] if at_stage and latest.stage_index < len(titles) else "",
                     stage_position=latest.stage_index + 1 if at_stage else (len(titles) if latest.status in ("review", "approved") else 0),
                     stage_count=len(titles), pass_number=latest.number,

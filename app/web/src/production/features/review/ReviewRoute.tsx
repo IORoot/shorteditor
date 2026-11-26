@@ -12,10 +12,11 @@ import { PassConsole } from './PassConsole';
 import { PassFlow } from './PassFlow';
 import { RenderTimeline } from './RenderTimeline';
 import { ReviewPage } from './ReviewPage';
+import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl'>;
+  api: Pick<ProductionApi, 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -35,6 +36,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const card = cards.find((c) => c.passId === cardId) ?? null;
   // the batch gives the middle crumb, and the pass gives the stages, the timeline and the clips
   const live = usePassLive(api, card);
+  // the stage whose settings modal is open on this card
+  const [settingsFor, setSettingsFor] = useState<{ key: string; title: string } | null>(null);
   // the clip open in the sidebar's editor, by file name
   const [openClip, setOpenClip] = useState<string | null>(null);
   // where the editor's video should start; `key` changes on every click so the same segment can be asked for twice
@@ -101,7 +104,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
         { label: lastSegment(card.folder) },
       ]}
       clipCount={clipCount}
-      flow={<PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={(index) => act(() => api.rerunFrom(card.passId, index))} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} />}
+      flow={(
+        <>
+          <PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={(index) => act(() => api.rerunFrom(card.passId, index))} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} onOpenStage={(key, title) => setSettingsFor({ key, title })} />
+          {settingsFor ? <StageSettingsModal api={api} passId={card.passId} stageKey={settingsFor.key} stageTitle={settingsFor.title} onChanged={live.reload} onClose={() => setSettingsFor(null)} /> : null}
+        </>
+      )}
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
       clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />}
       editor={editing ? (

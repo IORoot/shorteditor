@@ -75,4 +75,19 @@ describe('ProductionApi', () => {
     expect(sent(bulk.fetchMock)).toEqual({ url: '/api/production/batches/bulk', method: 'POST', body });
   });
 
+  it('reads, saves and resets the settings of one stage of a card', async () => {
+    const read = api({ stage: 'limit_length', title: 'Limit length', settingsSchema: {}, fields: {}, pipelineChanged: false });
+    await read.client.stageSettings(7, 'limit_length');
+    expect(sent(read.fetchMock)).toEqual({ url: '/api/production/passes/7/stages/limit_length/settings', method: 'GET', body: undefined });
+    const save = api({ id: 7 });
+    await save.client.saveStageSettings(7, 'limit_length', { maxSeconds: 300 });
+    expect(sent(save.fetchMock)).toEqual({ url: '/api/production/passes/7/stages/limit_length/settings', method: 'PUT', body: { changes: { maxSeconds: 300 } } });
+    const one = api({ id: 7 });
+    await one.client.resetStageSettings(7, 'limit_length', 'maxSeconds');
+    expect(sent(one.fetchMock)).toMatchObject({ url: '/api/production/passes/7/stages/limit_length/settings/maxSeconds', method: 'DELETE' });
+    const all = api({ id: 7 });
+    await all.client.resetStageSettings(7, 'limit_length');
+    expect(sent(all.fetchMock)).toMatchObject({ url: '/api/production/passes/7/stages/limit_length/settings', method: 'DELETE' });
+  });
+
 });

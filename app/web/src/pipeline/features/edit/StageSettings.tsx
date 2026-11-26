@@ -98,18 +98,37 @@ function CaptionTags({ pattern }: { pattern: string }) {
   );
 }
 
-/** Lays the fields out top to bottom, pairing the short ones side by side. */
-function fieldRows(fields: Field[], step: StageStep, drafts: Record<string, string>, problems: Record<string, string>, onText: (field: Field, text: string) => void, onValue: (field: Field, value: unknown) => void): ReactNode[] {
+/** How a card's own settings show against the pipeline: a field that differs is marked, and can be reset alone. */
+export interface FieldMarks {
+  changed: (field: Field) => boolean;
+  onReset: (field: Field) => void;
+}
+
+/** Lays the fields out top to bottom, pairing the short ones side by side. With marks, a changed field is marked and gets its reset. */
+export function fieldRows(fields: Field[], step: StageStep, drafts: Record<string, string>, problems: Record<string, string>, onText: (field: Field, text: string) => void, onValue: (field: Field, value: unknown) => void, marks?: FieldMarks): ReactNode[] {
+  const view = (field: Field): ReactNode => {
+    const shown = renderField(field, step, drafts, problems, onText, onValue);
+    if (!marks || !marks.changed(field)) return shown;
+    return (
+      <div key={field.name} className="flex flex-col gap-1.5 rounded-[14px] border border-accent/40 bg-accent-soft/40 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-caption font-semibold text-primary">Changed for this card</span>
+          <button type="button" aria-label={`Reset ${field.label} to pipeline`} onClick={() => marks.onReset(field)} className="text-caption font-semibold text-accent hover:underline">Reset</button>
+        </div>
+        {shown}
+      </div>
+    );
+  };
   const rows: ReactNode[] = [];
   let pair: Field[] = [];
   const flush = () => {
     if (pair.length === 0) return;
     if (pair.length === 1) {
-      rows.push(renderField(pair[0], step, drafts, problems, onText, onValue));  // alone in its row, so it takes the full width
+      rows.push(view(pair[0]));  // alone in its row, so it takes the full width
     } else {
       rows.push(
         <div key={`pair-${pair[0].name}`} className="grid grid-cols-2 gap-4">
-          {pair.map((field) => renderField(field, step, drafts, problems, onText, onValue))}
+          {pair.map((field) => view(field))}
         </div>,
       );
     }
@@ -121,7 +140,7 @@ function fieldRows(fields: Field[], step: StageStep, drafts: Record<string, stri
       if (pair.length === 2) flush();
     } else {
       flush();
-      rows.push(renderField(field, step, drafts, problems, onText, onValue));
+      rows.push(view(field));
       if (field.name === 'caption') {
         // the tags under the caption follow the folder regex as it is typed, so they use the draft text
         const regex = fields.find((item) => item.name === 'sourcePattern');

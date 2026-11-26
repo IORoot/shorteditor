@@ -7,13 +7,14 @@ from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import CutResend, CutVersionChoice, RerunFrom, ExportRecord, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from .models import CutResend, CutVersionChoice, RerunFrom, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
 
 from .service import ProductionService
 
 
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
+StageKey = Annotated[str, Path(min_length=1, max_length=80)]
 
 
 def build_router(service: ProductionService) -> APIRouter:
@@ -42,6 +43,22 @@ def build_router(service: ProductionService) -> APIRouter:
     @router.delete("/passes/{pass_id}/trims/{clip}", response_model=Pass)
     def reset_trims(pass_id: Id, clip: Annotated[str, Path(min_length=1, max_length=260)]) -> Pass:
         return guarded(lambda: service.reset_trims(pass_id, clip))
+
+    @router.get("/passes/{pass_id}/stages/{stage_key}/settings")
+    def stage_settings(pass_id: Id, stage_key: StageKey) -> dict:
+        return guarded(lambda: service.stage_settings(pass_id, stage_key))
+
+    @router.put("/passes/{pass_id}/stages/{stage_key}/settings", response_model=Pass)
+    def save_stage_settings(pass_id: Id, stage_key: StageKey, body: StageSettingsSave) -> Pass:
+        return guarded(lambda: service.save_stage_settings(pass_id, stage_key, body.changes))
+
+    @router.delete("/passes/{pass_id}/stages/{stage_key}/settings", response_model=Pass)
+    def reset_stage_settings(pass_id: Id, stage_key: StageKey) -> Pass:
+        return guarded(lambda: service.reset_stage_settings(pass_id, stage_key))
+
+    @router.delete("/passes/{pass_id}/stages/{stage_key}/settings/{field}", response_model=Pass)
+    def reset_stage_setting(pass_id: Id, stage_key: StageKey, field: Annotated[str, Path(min_length=1, max_length=80)]) -> Pass:
+        return guarded(lambda: service.reset_stage_settings(pass_id, stage_key, field))
 
     @router.get("/passes/{pass_id}/clip")
     def clip(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)]) -> FileResponse:

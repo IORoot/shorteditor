@@ -36,6 +36,8 @@ export interface BatchCard {
   pipelineId: number | null;
   pipelineName: string | null;
   pipeline: string[];
+  /** The stage key of each title in `pipeline`, in the same order. */
+  pipelineKeys: string[];
   status: PassStatus;
   stageTitle: string;
   stagePosition: number;
@@ -190,6 +192,22 @@ export interface LogEntry {
 export interface LogLines {
   lines: string[];
   entries: LogEntry[];
+}
+
+/** One visible setting of a stage on a card: the pipeline's value, the card's own (null when none) and the merged value a run uses. */
+export interface StageFieldValues {
+  pipeline: unknown;
+  card: unknown;
+  merged: unknown;
+}
+
+/** One stage of a card's settings: the stage's schema, its fields by name, and whether the pipeline has changed since the card ran. */
+export interface StageSettingsView {
+  stage: string;
+  title: string;
+  settingsSchema: Record<string, unknown>;
+  fields: Record<string, StageFieldValues>;
+  pipelineChanged: boolean;
 }
 
 export interface Pass {

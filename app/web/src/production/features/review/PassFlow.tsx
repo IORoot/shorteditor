@@ -44,10 +44,12 @@ export interface PassFlowProps {
   busy?: boolean;
   /** Opens the card's pipeline on the Pipeline tab. The pipeline name is a link only when this is given. */
   onOpenPipeline?: (pipelineId: number) => void;
+  /** Opens a stage's settings for this card. The stage title is a button only when this is given. */
+  onOpenStage?: (stageKey: string, title: string) => void;
 }
 
 /** The pipeline of the card as a row of stage boxes joined by chevrons, with the failure reason above it when the pass failed. */
-export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCuts, busy = false, onOpenPipeline }: PassFlowProps) {
+export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCuts, busy = false, onOpenPipeline, onOpenStage }: PassFlowProps) {
   const rows = timelineRows(pass?.stages ?? [], card.pipeline);
   const failed = pass?.stages.find((stage) => stage.status === 'failed');
   const running = card.status === 'running';
@@ -88,6 +90,8 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
             const Icon = ICON[row.key] ?? Circle;
             const isOpen = open === row;
             const video = row.details?.kind === 'video' ? row.details : null;
+            // a stage not reached yet has no key of its own: the card's pipeline gives it, in the same order
+            const stageKey = row.status === 'waiting' ? (card.pipelineKeys[index] ?? null) : row.key;
             const rerendered = video?.attempts !== undefined && video.attempts > 1;
             return (
               <li key={`${row.key}-${index}`} aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-center">
@@ -95,7 +99,11 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon size={15} aria-hidden="true" className="shrink-0" />
-                      <span className="truncate text-small font-semibold">{row.title}</span>
+                      {onOpenStage && stageKey ? (
+                        <button type="button" aria-label={`Settings for ${row.title}`} title={`Settings for ${row.title} on this card`} onClick={() => onOpenStage(stageKey, row.title)} className="truncate text-left text-small font-semibold hover:underline">{row.title}</button>
+                      ) : (
+                        <span className="truncate text-small font-semibold">{row.title}</span>
+                      )}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
