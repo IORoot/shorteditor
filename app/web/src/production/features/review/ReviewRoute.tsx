@@ -16,7 +16,7 @@ import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
+  api: Pick<ProductionApi, 'exportRecord' | 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -34,6 +34,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const pipelines = useLoad(() => api.pipelines(), []);
   const cards = board.state.status === 'ready' ? board.state.data : [];
   const card = cards.find((c) => c.passId === cardId) ?? null;
+  // the card's newest Postiz record; async, so an api without it shows no record rather than failing the page
+  const exported = useLoad(async () => api.exportRecord(cardId), [cardId, card?.status]);
   // the batch gives the middle crumb, and the pass gives the stages, the timeline and the clips
   const live = usePassLive(api, card);
   // the stage whose settings modal is open on this card
@@ -91,6 +93,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       busy={action.busy}
       error={action.error}
       pipelines={pipelines.state.status === 'ready' ? pipelines.state.data : NO_PIPELINES}
+      exportRecord={exported.state.status === 'ready' ? exported.state.data : null}
       onApprove={() => act(() => api.approve(card.passId))}
       onRunAgain={async (pipelineId) => {
         // a new run replaces this card, so the batch's board is the place to go next

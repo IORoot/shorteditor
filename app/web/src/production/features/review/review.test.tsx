@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { makeCard } from '../../test/fixtures';
+import type { ExportRecord } from '../../lib/types';
 import { ReviewPage, type ReviewPageProps } from './ReviewPage';
 
 const output = { path: '/out/Coach-1/pass-1/coach-sat.mp4', duration: 58.4, sizeBytes: 48_450_000 };
@@ -11,6 +12,14 @@ function drawer(overrides: Partial<ReviewPageProps> = {}, card = makeCard({ stat
     onApprove: vi.fn(), onRunAgain: vi.fn(), onResolve: vi.fn(), onBack: vi.fn(), ...overrides,
   };
   return { props, ...render(<ReviewPage {...props} />) };
+}
+
+function exportRecord(overrides: Partial<ExportRecord> = {}): ExportRecord {
+  return {
+    id: 3, cardId: 9, batchId: 1, sourceFolder: '/clips', sha256: 'abc', status: 'queued', mediaId: 'new-media', queueId: 'q1', pipelineId: 'p1',
+    folder: null, postType: 'schedule', caption: '', message: '', createdAt: '', updatedAt: '', batchName: 'Coach', cardNumber: 1,
+    kind: 'post', postIds: [], replacesId: null, replacedMediaId: null, postStates: [], ...overrides,
+  };
 }
 
 describe('ReviewPage', () => {
@@ -128,5 +137,22 @@ describe('ReviewPage', () => {
     expect(screen.queryByLabelText('Caption')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'I checked Postiz: try again' }));
     expect(props.onResolve).toHaveBeenLastCalledWith('I checked Postiz: try again');
+  });
+
+  it('shows the kind of the card\'s Postiz record, and a replace with its old and new media IDs', { tags: ['full'] }, () => {
+    drawer({ exportRecord: exportRecord({ kind: 'replace', mediaId: 'new-media', replacedMediaId: 'old-media', replacesId: 2 }) });
+    expect(screen.getByText('Replaced')).toBeInTheDocument();
+    expect(screen.getByText('old-media')).toBeInTheDocument();
+    expect(screen.getByText('new-media')).toBeInTheDocument();
+  });
+
+  it('shows an upload as Uploaded with its one media ID, and a post as Posted', { tags: ['full'] }, () => {
+    const { unmount } = drawer({ exportRecord: exportRecord({ kind: 'upload', mediaId: 'm7', queueId: null }) });
+    expect(screen.getByText('Uploaded')).toBeInTheDocument();
+    expect(screen.getByText('m7')).toBeInTheDocument();
+    expect(screen.queryByText('OLD MEDIA')).toBeNull();
+    unmount();
+    drawer({ exportRecord: exportRecord({ kind: 'post', mediaId: 'm8' }) });
+    expect(screen.getByText('Posted')).toBeInTheDocument();
   });
 });

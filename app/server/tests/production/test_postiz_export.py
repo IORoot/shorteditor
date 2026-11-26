@@ -4,7 +4,7 @@ import pytest
 
 from collector_server.production.export_repository import ExportRepository
 from collector_server.production.pieces import VideoData
-from collector_server.production.postiz_client import Enqueued, Media, PostizError, PostizUnclear
+from collector_server.production.postiz_client import Enqueued, EnqueuedPost, Media, PostizError, PostizUnclear
 from collector_server.production.repositories import BatchRepository, PassRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import BlockedError, StageError
@@ -37,7 +37,7 @@ class FakeClient:
         self.calls.append(("enqueue", pipeline_id, post_type, caption, media, [(c.id, c.identifier, dict(c.settings)) for c in channels]))
         if self.enqueue_error:
             raise self.enqueue_error
-        return Enqueued("q1", "g1")
+        return Enqueued("q1", "g1", posts=[EnqueuedPost("p1", "c1"), EnqueuedPost("p2", "c2")])
 
     @property
     def names(self):
@@ -309,3 +309,16 @@ def test_default_folder_regex_reads_the_default_collection_folder():
     assert STAGE.settings_model().source_pattern == DEFAULT_FOLDER_REGEX
     labels = caption_labels("{{weekday}} class from {{session_date}}", LABELS, DEFAULT_FOLDER_REGEX, "2026-11-20_Fri-class")
     assert render_caption("{{weekday}} class from {{session_date}}", labels) == "Fri class from 2026-11-20"
+
+
+def test_a_queued_record_keeps_the_post_ids_per_channel(env):
+    env.run()
+    record = env.exports.for_card(env.card.id)
+    assert record.kind == "post"
+    assert [(post.id, post.integration) for post in record.post_ids] == [("p1", "c1"), ("p2", "c2")]
+
+
+def test_an_upload_only_record_is_an_upload_with_no_post_ids(env):
+    env.run(mode="upload_only")
+    record = env.exports.for_card(env.card.id)
+    assert (record.status, record.kind, record.post_ids, record.queue_id) == ("uploaded", "upload", [], None)

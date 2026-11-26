@@ -210,6 +210,32 @@ export interface StageSettingsView {
   pipelineChanged: boolean;
 }
 
+/** One try at sending a card's video to Postiz: a post, a replace of an earlier record, or an upload only. */
+export interface ExportRecord {
+  id: number;
+  cardId: number | null;
+  batchId: number;
+  sourceFolder: string;
+  sha256: string;
+  status: 'uploading' | 'uploaded' | 'queued' | 'unclear' | 'checked' | 'failed';
+  mediaId: string | null;
+  queueId: string | null;
+  pipelineId: string | null;
+  folder: string | null;
+  postType: string | null;
+  caption: string;
+  message: string;
+  createdAt: string;
+  updatedAt: string;
+  batchName: string;
+  cardNumber: number;
+  kind: 'post' | 'replace' | 'upload';
+  postIds: { id: string; integration: string }[];
+  replacesId: number | null;
+  replacedMediaId: string | null;
+  postStates: { id: string; replaced: boolean }[];
+}
+
 export interface Pass {
   id: number;
   batchId: number;

@@ -115,3 +115,61 @@ def test_a_table_made_before_records_outlived_their_cards_is_upgraded(db):
     ensure_schema(db)
     columns = {row["name"] for row in db.query("PRAGMA table_info(production_exports)")}
     assert {"batch_id", "source_folder", "batch_name", "card_number"} <= columns
+
+
+def test_a_new_record_is_a_post_with_no_post_ids_and_no_link(world):
+    world.exports.start(world.card.id, "abc", "")
+    record = world.exports.for_card(world.card.id)
+    assert (record.kind, record.post_ids, record.replaces_id, record.replaced_media_id) == ("post", [], None, None)
+
+
+def test_a_record_stores_the_post_ids_per_channel(world):
+    record_id = world.exports.start(world.card.id, "abc", "")
+    world.exports.update(record_id, status="queued", queue_id="q1", post_ids=[{"id": "p1", "integration": "i1"}, {"id": "p2", "integration": "i2"}])
+    record = world.exports.for_card(world.card.id)
+    assert [(post.id, post.integration) for post in record.post_ids] == [("p1", "i1"), ("p2", "i2")]
+
+
+def test_a_replace_links_to_the_record_it_replaced_and_keeps_each_posts_state(world):
+    first = world.exports.start(world.card.id, "one", "")
+    world.exports.update(first, status="queued", media_id="m1", queue_id="q1", post_ids=[{"id": "p1", "integration": "i1"}])
+    replace = world.exports.start(world.card.id, "two", "", kind="replace", replaces_id=first)
+    world.exports.update(replace, status="queued", media_id="m2", queue_id="q1", post_states=[{"id": "p1", "replaced": True}])
+    record = world.exports.for_card(world.card.id)
+    assert (record.id, record.kind, record.replaces_id, record.replaced_media_id, record.media_id) == (replace, "replace", first, "m1", "m2")
+    assert [(state.id, state.replaced) for state in record.post_states] == [("p1", True)]
+
+
+def test_a_chain_of_replaces_always_finds_the_newest_record(world):
+    first = world.exports.start(world.card.id, "one", "")
+    world.exports.update(first, status="queued", media_id="m1", queue_id="q1")
+    second = world.exports.start(world.card.id, "two", "", kind="replace", replaces_id=first)
+    world.exports.update(second, status="queued", media_id="m2", queue_id="q1")
+    third = world.exports.start(world.card.id, "three", "", kind="replace", replaces_id=second)
+    world.exports.update(third, status="queued", media_id="m3", queue_id="q1")
+    newer = world.passes.create(world.batch.id, NOW, folder=world.card.folder)
+    for card_id in (world.card.id, newer.id):
+        record = world.exports.for_card(card_id)
+        assert (record.id, record.replaces_id, record.replaced_media_id) == (third, second, "m2")
+
+
+def test_an_old_export_row_reads_as_a_post_with_no_post_ids(db):
+    db.execute("CREATE TABLE production_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, input_folder TEXT NOT NULL, steps TEXT NOT NULL, run_on TEXT NOT NULL DEFAULT 'any', output_root TEXT NOT NULL, created_at TEXT NOT NULL)")
+    db.execute(
+        "CREATE TABLE production_exports (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, sha256 TEXT NOT NULL, status TEXT NOT NULL, media_id TEXT, queue_id TEXT, "
+        "pipeline_id TEXT, folder TEXT, post_type TEXT, caption TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    db.execute("INSERT INTO production_exports (card_id, sha256, status, media_id, queue_id, created_at, updated_at) VALUES (1, 'abc', 'queued', 'm1', 'q1', ?, ?)", (NOW, NOW))
+    ensure_schema(db)
+    [record] = ExportRepository(db, lambda: NOW).list_all()
+    assert (record.kind, record.post_ids, record.replaces_id, record.queue_id, record.media_id) == ("post", [], None, "q1", "m1")
+
+
+def test_export_endpoint_gives_the_cards_newest_record(world):
+    first = world.exports.start(world.card.id, "one", "")
+    world.exports.update(first, status="queued", media_id="m1", queue_id="q1")
+    replace = world.exports.start(world.card.id, "two", "", kind="replace", replaces_id=first)
+    world.exports.update(replace, status="uploaded", media_id="m2")
+    body = world.client.get(f"/api/production/passes/{world.card.id}/export").json()
+    assert (body["id"], body["kind"], body["replacesId"], body["replacedMediaId"], body["mediaId"]) == (replace, "replace", first, "m1", "m2")
+    assert world.client.get("/api/production/passes/9999/export").status_code == 404

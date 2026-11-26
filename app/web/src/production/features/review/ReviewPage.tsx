@@ -4,10 +4,11 @@ import { Button } from '../../../shared/components/ui/Button';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { ACTION_LABEL, cardCan } from '../../lib/actions';
 import { chipLabel, lastSegment, queueCaption, toneOf } from '../../lib/board';
-import type { ActionName, BatchCard, PipelineChoice } from '../../lib/types';
+import type { ActionName, BatchCard, ExportRecord, PipelineChoice } from '../../lib/types';
 import { ConfirmDialog } from '../actions/ActionBar';
 import { Breadcrumbs, type Crumb } from '../shared/Breadcrumbs';
 import { BlockedChoices } from './BlockedChoices';
+import { ExportMeta } from './ExportMeta';
 import { OutputMeta } from './OutputMeta';
 import { RunAgain } from './RunAgain';
 import { VideoPlayer } from './VideoPlayer';
@@ -38,6 +39,8 @@ export interface ReviewPageProps {
   console?: ReactNode;
   /** Pause, resume, stop, run this card again or delete it. Hidden when the page cannot act. */
   onCardAction?: (action: ActionName) => void;
+  /** The card's newest Postiz record, shown on the Output tab. */
+  exportRecord?: ExportRecord | null;
 }
 
 /** The actions this card can take, as buttons. Delete asks first. */
@@ -85,7 +88,7 @@ function progress(card: BatchCard): string {
   return card.stageTitle ? `${card.stageTitle} · stage ${card.stagePosition} of ${card.stageCount}` : 'Starting';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, console: logs, onCardAction }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -135,6 +138,7 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
               <OutputMeta output={card.output} />
             </>
           ) : null}
+          {exportRecord ? <ExportMeta record={exportRecord} /> : null}
           {card.status === 'blocked' ? (
             <>
               <p className="break-words text-small text-text-2">{card.blockedReason}</p>

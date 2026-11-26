@@ -89,6 +89,11 @@ class ProductionService:
     def exports(self) -> list[ExportRecord]:
         return self._exports.list_all()
 
+    def export_for_pass(self, pass_id: int) -> ExportRecord | None:
+        """The newest export record of a card, as the Output tab shows it."""
+        self._need_pass(pass_id)
+        return self._exports.for_card(pass_id)
+
     def defaults(self) -> Defaults:
         return Defaults(output_root=self._default_root, workers=[WorkerInfo(id=w, label=self._labels.get(w, w)) for w in self._workers])
 

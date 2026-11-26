@@ -269,6 +269,16 @@ class BulkResult(CamelModel):
     skipped: list[PreviewItem]
 
 
+class ExportPost(CamelModel):
+    id: str  # the Postiz post ID
+    integration: str = ""  # the Postiz channel ID the post belongs to
+
+
+class ExportPostState(CamelModel):
+    id: str  # the Postiz post ID
+    replaced: bool  # whether a replace has put the new video on this post
+
+
 class ExportRecord(CamelModel):
     """One try at sending a card's finished video to Postiz, for the Output tab and for refusing a second post."""
 
@@ -289,6 +299,11 @@ class ExportRecord(CamelModel):
     updated_at: str
     batch_name: str = ""
     card_number: int = 0
+    kind: Literal["post", "replace", "upload"] = "post"
+    post_ids: list[ExportPost] = []  # one per channel, when the video was queued
+    replaces_id: int | None = None  # the record a replace replaced
+    replaced_media_id: str | None = None  # that record's media ID, for the Output tab
+    post_states: list[ExportPostState] = []  # for a replace: whether each post now has the new video
 
 
 class TrimBody(CamelModel):

@@ -1,6 +1,6 @@
 import { HttpClient } from '../../shared/lib/http';
 import type { StageHandoff } from '../../shared/contracts/handoff';
-import type { ActionName, ActionResults, Batch, BatchCard, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView } from './types';
+import type { ActionName, ActionResults, Batch, BatchCard, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView } from './types';
 
 const BASE = '/api/production';
 
@@ -29,6 +29,11 @@ export class ProductionApi extends HttpClient {
 
   approve(passId: number): Promise<StageHandoff> {
     return this.send<StageHandoff>(`${BASE}/passes/${passId}/approve`, 'POST', {});
+  }
+
+  /** The newest Postiz export record of a card, or null when it has none yet. */
+  exportRecord(passId: number): Promise<ExportRecord | null> {
+    return this.request<ExportRecord | null>(`${BASE}/passes/${passId}/export`);
   }
 
   /** Runs a card again from one stage (counting enabled stages from 0), without making the video again. */

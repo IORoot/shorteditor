@@ -136,7 +136,8 @@ class PostizExport:
         try:
             ctx.log("Uploading the video to Postiz")
             media = postiz.upload(data.path)
-            exports.update(record, status="uploaded", media_id=media.id, folder=settings.folder_id, post_type=settings.post_type)
+            queues = settings.mode == "upload_and_queue" and bool(settings.pipeline_id and settings.channels)
+            exports.update(record, status="uploaded", media_id=media.id, folder=settings.folder_id, post_type=settings.post_type, kind="post" if queues else "upload")
             ctx.log(f"Uploaded as media {media.id}")
             if settings.folder_id:
                 try:
@@ -146,7 +147,8 @@ class PostizExport:
                     ctx.log(f"Could not move it into the media folder, so it stays in the library root: {error}")
             if settings.mode == "upload_and_queue" and settings.pipeline_id and settings.channels:
                 queued = postiz.enqueue(settings.pipeline_id, settings.post_type, caption, media, _posts(settings, caption))
-                exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id)
+                exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id,
+                               post_ids=[{"id": post.id, "integration": post.integration} for post in queued.posts])
                 ctx.log(f"Queued as {queued.id} ({settings.post_type})")
             elif settings.mode == "upload_and_queue":
                 ctx.log("Queue skipped: no Postiz pipeline ID or no channels are set")
