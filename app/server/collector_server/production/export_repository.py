@@ -7,7 +7,7 @@ from collector_server.shared.database import Database
 
 from .models import ExportPost, ExportPostState, ExportRecord
 
-_FIELDS = {"status", "media_id", "queue_id", "pipeline_id", "folder", "post_type", "caption", "message", "kind", "post_ids", "post_states"}
+_FIELDS = {"status", "media_id", "queue_id", "pipeline_id", "folder", "post_type", "caption", "message", "kind", "post_ids", "post_states", "group_id"}
 _JSON_FIELDS = {"post_ids", "post_states"}
 # A record with the record it replaced, found by the same SELECT, so the Output tab can show the old media ID.
 _SELECT = "SELECT e.*, r.media_id AS replaced_media_id FROM production_exports e LEFT JOIN production_exports r ON r.id = e.replaces_id"
@@ -83,4 +83,5 @@ def _record(row) -> ExportRecord:  # noqa: ANN001
         batch_name=row["batch_name"], card_number=row["card_number"], kind=row["kind"],
         post_ids=[ExportPost(**post) for post in json.loads(row["post_ids"])], replaces_id=row["replaces_id"],
         replaced_media_id=row["replaced_media_id"], post_states=[ExportPostState(**state) for state in json.loads(row["post_states"])],
+        group_id=row["group_id"],
     )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -10,7 +11,7 @@ from collector_server.shared.camel_model import CamelModel
 
 from ..pattern import compile_pattern
 from ..pieces import VideoData
-from ..postiz_client import ChannelPost, PostizError, PostizUnclear
+from ..postiz_client import ChannelPost, GroupPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizUnclear
 from ..stage_api import POST_IT, TRY_AGAIN, BlockedError, StageContext, StageError
 _TAG = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 _BUILT_IN = ("name", "id", "date")  # the run's own tags; a folder regex cannot reuse these names
@@ -103,6 +104,21 @@ def _posts(settings: PostizSettings, caption: str) -> list[ChannelPost]:
     return posts
 
 
+def _passed(publish_date: str, now: datetime) -> bool:
+    """Whether a queued post's time is past. A time that cannot be read counts as passed, so nothing is replaced on a guess."""
+    try:
+        when = datetime.fromisoformat(publish_date.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when <= now
+
+
+def _states(post_ids: list[str], done: set[str]) -> list[dict]:
+    return [{"id": post_id, "replaced": post_id in done} for post_id in post_ids]
+
+
 class PostizExport:
     key = "postiz_export"
     title = "Post-iz"
@@ -122,15 +138,20 @@ class PostizExport:
         if postiz is None or exports is None:
             raise StageError("Postiz is not set up. Add the address and key in Settings")
         sha = _sha256(data.path)
-        earlier = exports.for_card(ctx.card_id)
-        posted = (earlier if earlier and earlier.status in ("uploaded", "queued") else None) or exports.by_sha(sha)
-        if posted:  # the new video still goes on to review; it is just not sent again
-            ctx.log(f"Already posted ({'queue ID ' + posted.queue_id if posted.queue_id else 'media ID ' + str(posted.media_id)}). Not sent again")
-            return data
+        earlier = exports.for_card(ctx.card_id)  # the newest record decides the path
         if earlier and earlier.status == "unclear":
             raise BlockedError("Postiz may already have this video. Check Postiz first", [TRY_AGAIN])  # choosing try again marks it checked
+        if earlier and earlier.status == "queued":
+            if earlier.sha256 == sha and all(state.replaced for state in earlier.post_states):
+                ctx.log("Same video, nothing replaced")
+                return data
+            return self._replace(data, settings, ctx, postiz, exports, earlier, sha)
         if earlier and earlier.status == "checked":
             exports.delete(earlier.id)
+        return self._post(data, settings, ctx, postiz, exports, sha, earlier)
+
+    def _post(self, data: VideoData, settings: PostizSettings, ctx: StageContext, postiz, exports, sha: str, earlier) -> VideoData:  # noqa: ANN001
+        """The first post, or an upload of a card whose earlier record was only an upload, failed, or was checked."""
         caption = settings.caption_override or render_caption(settings.caption, caption_labels(settings.caption, ctx.labels, settings.source_pattern, ctx.source_path))
         record = exports.start(ctx.card_id, sha, caption)
         try:
@@ -147,7 +168,7 @@ class PostizExport:
                     ctx.log(f"Could not move it into the media folder, so it stays in the library root: {error}")
             if settings.mode == "upload_and_queue" and settings.pipeline_id and settings.channels:
                 queued = postiz.enqueue(settings.pipeline_id, settings.post_type, caption, media, _posts(settings, caption))
-                exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id,
+                exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id, group_id=queued.group,
                                post_ids=[{"id": post.id, "integration": post.integration} for post in queued.posts])
                 ctx.log(f"Queued as {queued.id} ({settings.post_type})")
             elif settings.mode == "upload_and_queue":
@@ -159,6 +180,75 @@ class PostizExport:
             exports.update(record, status="failed", message=str(error))
             raise StageError(str(error)) from None
         return data
+
+    def _replace(self, data: VideoData, settings: PostizSettings, ctx: StageContext, postiz, exports, earlier, sha: str) -> VideoData:  # noqa: ANN001
+        """Swap the video on the queued posts of the newest record. Caption, channels, pipeline, mode and post type are not read."""
+        group = earlier.group_id or earlier.queue_id  # a record from before groups were saved has only its queue ID
+        try:
+            found = postiz.group_posts(group)
+        except PostizNeedsUpdate:
+            raise BlockedError("Postiz needs updating before the video can be replaced in it. Update Postiz, then try again", [TRY_AGAIN]) from None
+        except PostizPostsGone as error:
+            raise BlockedError(f"{error}, so the video cannot be replaced", []) from None
+        except PostizError as error:  # a read that failed changes nothing, so the record stays as it was
+            raise StageError(str(error)) from None
+        by_id = {post.id: post for post in found}
+        wanted = [post.id for post in earlier.post_ids] or [post.id for post in found]
+        if not wanted or any(post_id not in by_id for post_id in wanted):
+            raise BlockedError("Postiz no longer has these posts, so the video cannot be replaced", [])
+        done = {state.id for state in earlier.post_states if state.replaced} if earlier.sha256 == sha else set()  # a partial replace of this same video carries on
+        remaining: list[GroupPost] = [by_id[post_id] for post_id in wanted if post_id not in done]
+        now = datetime.now(timezone.utc)
+        for post in remaining:
+            name = _name(post)
+            if post.state not in ("QUEUE", "DRAFT"):
+                raise BlockedError(f"{name} is {post.state.lower() or 'not waiting'} in Postiz, so nothing was replaced. Nothing was sent", [])
+            if post.state == "QUEUE" and _passed(post.publish_date, now):
+                raise BlockedError(f"The time for {name} has passed, so nothing was replaced. Nothing was sent", [])
+
+        post_ids = [{"id": post_id, "integration": by_id[post_id].channel.id} for post_id in wanted]
+        record = exports.start(ctx.card_id, sha, earlier.caption, kind="replace", replaces_id=earlier.id)
+        exports.update(record, status="queued", queue_id=earlier.queue_id, pipeline_id=earlier.pipeline_id, group_id=group, folder=settings.folder_id,
+                       post_type=earlier.post_type, post_ids=post_ids, post_states=_states(wanted, done))
+        try:
+            ctx.log("Uploading the video to Postiz")
+            media: Media = postiz.upload(data.path)
+            exports.update(record, media_id=media.id)
+            ctx.log(f"Uploaded as media {media.id}")
+            if settings.folder_id:
+                try:
+                    postiz.move(media.id, settings.folder_id)
+                    ctx.log("Moved it into the media folder")
+                except PostizError as error:
+                    ctx.log(f"Could not move it into the media folder, so it stays in the library root: {error}")
+            failure = None
+            for post in remaining:
+                try:
+                    postiz.replace_media(post.id, media)
+                except PostizUnclear as error:
+                    exports.update(record, status="unclear", message=str(error), post_states=_states(wanted, done))
+                    raise BlockedError("Postiz may already have this video. Check Postiz first", [TRY_AGAIN]) from None
+                except PostizError as error:
+                    failure = (post, error)
+                    break
+                done.add(post.id)
+                exports.update(record, post_states=_states(wanted, done))
+                ctx.log(f"Replaced the video on {_name(post)}")
+        except PostizUnclear as error:
+            exports.update(record, status="unclear", message=str(error), post_states=_states(wanted, done))
+            raise BlockedError("Postiz may already have this video. Check Postiz first", [TRY_AGAIN]) from None
+        except PostizError as error:  # the upload itself failed: nothing was replaced, and the record still points at the queued posts
+            exports.update(record, message=str(error))
+            raise StageError(str(error)) from None
+        if failure:
+            exports.update(record, message=str(failure[1]))
+            lines = [f"{_name(by_id[post_id])}: {'replaced' if post_id in done else 'not replaced'}" for post_id in wanted]
+            raise BlockedError("The video was not replaced on every post. " + "; ".join(lines) + ". Try again replaces only the rest", [TRY_AGAIN])
+        return data
+
+
+def _name(post: GroupPost) -> str:
+    return post.channel.name or post.channel.identifier
 
 
 STAGE = PostizExport()

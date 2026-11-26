@@ -60,7 +60,7 @@ class ExportStore(Protocol):
 
     def by_sha(self, sha256: str): ...  # noqa: ANN201 - a finished record for this exact file, or None
 
-    def start(self, card_id: int, sha256: str, caption: str) -> int: ...
+    def start(self, card_id: int, sha256: str, caption: str, kind: str = "post", replaces_id: int | None = None) -> int: ...
 
     def update(self, record_id: int, **fields) -> None: ...  # noqa: ANN003
 

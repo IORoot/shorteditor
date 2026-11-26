@@ -1,10 +1,11 @@
 import hashlib
+from dataclasses import replace
 
 import pytest
 
 from collector_server.production.export_repository import ExportRepository
 from collector_server.production.pieces import VideoData
-from collector_server.production.postiz_client import Enqueued, EnqueuedPost, Media, PostizError, PostizUnclear
+from collector_server.production.postiz_client import Channel, Enqueued, EnqueuedPost, GroupPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizRefusal, PostizUnclear
 from collector_server.production.repositories import BatchRepository, PassRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import BlockedError, StageError
@@ -15,12 +16,18 @@ NOW = "2026-11-21T10:00:00+00:00"
 LABELS = {"name": "Saturday class", "id": "7", "date": "2026-11-21"}
 INSTAGRAM = {"id": "c1", "identifier": "instagram", "name": "London Parkour", "settings": {"post_type": "reel", "collaborators": [], "is_trial_reel": False}}
 YOUTUBE = {"id": "c2", "identifier": "youtube", "name": "Channel", "settings": {"title": "", "type": "public"}}
+FUTURE = "2030-01-01T10:00:00Z"
+PAST = "2020-01-01T10:00:00Z"
+INSTAGRAM_POST = GroupPost("p1", "QUEUE", FUTURE, Channel("c1", "London Parkour", "instagram"), [])
+YOUTUBE_POST = GroupPost("p2", "QUEUE", FUTURE, Channel("c2", "Studio", "youtube"), [])
 
 
 class FakeClient:
     def __init__(self):
         self.calls = []
-        self.upload_error = self.enqueue_error = self.move_error = None
+        self.upload_error = self.enqueue_error = self.move_error = self.group_error = None
+        self.posts = [INSTAGRAM_POST, YOUTUBE_POST]  # what the group lookup finds
+        self.replace_errors = {}  # post ID -> the error that replacing it raises
 
     def upload(self, path):
         self.calls.append(("upload", path))
@@ -38,6 +45,18 @@ class FakeClient:
         if self.enqueue_error:
             raise self.enqueue_error
         return Enqueued("q1", "g1", posts=[EnqueuedPost("p1", "c1"), EnqueuedPost("p2", "c2")])
+
+    def group_posts(self, group):
+        self.calls.append(("group_posts", group))
+        if self.group_error:
+            raise self.group_error
+        return list(self.posts)
+
+    def replace_media(self, post_id, media):
+        self.calls.append(("replace_media", post_id, media.id))
+        if self.replace_errors.get(post_id):
+            raise self.replace_errors[post_id]
+        return post_id
 
     @property
     def names(self):
@@ -196,32 +215,38 @@ def test_a_choice_that_stays_on_the_card_never_skips_the_check_of_a_later_unclea
     assert env.client.calls == []
 
 
-def test_an_already_posted_card_passes_its_new_video_on_without_posting(env):
+def test_a_rerun_with_a_new_video_replaces_the_posts_instead_of_posting_again(env):
     env.run()
     env.client.calls.clear()
-    env.log.clear()
     env.video_path.write_bytes(b"re-rendered, so different bytes")
-    result = env.run()
-    assert result.path == env.video.path
-    assert env.client.calls == [] and any("Already posted" in line and "q1" in line for line in env.log)
+    env.run()
+    assert "replace_media" in env.client.names and "enqueue" not in env.client.names
 
 
-def test_the_same_fingerprint_on_another_card_is_not_posted_again(env):
+def test_the_same_video_on_a_queued_card_logs_nothing_replaced_and_sends_nothing(env):
     env.run()
     env.client.calls.clear()
     env.log.clear()
+    result = env.run()
+    assert result is env.video
+    assert env.client.calls == [] and "Same video, nothing replaced" in env.log
+
+
+def test_the_same_video_on_another_card_of_another_folder_is_a_first_post(env):
+    env.run()
+    env.client.calls.clear()
     env.run(card=env.other)
-    assert env.client.calls == [] and any("Already posted" in line for line in env.log)
+    assert env.client.names == ["upload", "move", "enqueue"]
 
 
-def test_a_card_of_a_new_run_of_the_same_folder_is_not_posted_again(env):
+def test_a_card_of_a_new_run_of_the_same_folder_replaces_instead_of_posting_again(env):
     env.run()
     env.client.calls.clear()
     env.passes.delete(env.card.id)  # Run again removes the old run's cards
     newer = env.passes.create(env.other.batch_id, NOW)
     env.video_path.write_bytes(b"another render")
-    env.run(card=newer, approval="manual")  # manual, but already posted, so it never asks again
-    assert env.client.calls == []
+    env.run(card=newer)
+    assert "replace_media" in env.client.names and "enqueue" not in env.client.names
 
 
 def test_refusal_is_failed_record_and_stage_error(env):
@@ -322,3 +347,122 @@ def test_an_upload_only_record_is_an_upload_with_no_post_ids(env):
     env.run(mode="upload_only")
     record = env.exports.for_card(env.card.id)
     assert (record.status, record.kind, record.post_ids, record.queue_id) == ("uploaded", "upload", [], None)
+
+
+def queued_then_new_video(env):
+    """The card was queued by an earlier run; the video is re-rendered, so the next run is a replace."""
+    env.run()
+    env.client.calls.clear()
+    env.log.clear()
+    env.video_path.write_bytes(b"a new video")
+
+
+def test_a_queued_rerun_replaces_the_video_on_every_post_in_place_and_links_a_replace(env):
+    env.run()
+    first = env.exports.for_card(env.card.id)
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.run(caption="Changed", channels=[], pipelineId=None, postType="draft")  # none of these are read on a replace
+    assert env.client.names == ["group_posts", "upload", "move", "replace_media", "replace_media"]
+    assert env.client.calls[-2:] == [("replace_media", "p1", "m1"), ("replace_media", "p2", "m1")]
+    record = env.exports.for_card(env.card.id)
+    assert (record.kind, record.replaces_id, record.status, record.queue_id) == ("replace", first.id, "queued", "q1")
+    assert record.caption == "Saturday class" and record.sha256 == env.sha()
+    assert [(post.id, post.integration) for post in record.post_ids] == [("p1", "c1"), ("p2", "c2")]
+    assert [(state.id, state.replaced) for state in record.post_states] == [("p1", True), ("p2", True)]
+
+
+def test_a_published_post_blocks_the_replace_naming_the_channel_and_sends_nothing(env):
+    env.run()
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.client.posts = [INSTAGRAM_POST, replace(YOUTUBE_POST, state="PUBLISHED")]
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert "Studio" in blocked.value.reason
+    assert env.client.names == ["group_posts"]
+    assert env.exports.for_card(env.card.id).status == "queued"
+
+
+@pytest.mark.parametrize("post", [replace(YOUTUBE_POST, publish_date=PAST), replace(YOUTUBE_POST, state="ERROR")])
+def test_a_queue_post_whose_time_has_passed_or_that_is_not_queued_or_draft_blocks_naming_the_channel(env, post):
+    env.run()
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.client.posts = [INSTAGRAM_POST, post]
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert "Studio" in blocked.value.reason
+    assert env.client.names == ["group_posts"]
+
+
+def test_a_partial_replace_blocks_with_each_channel_state_and_try_again_does_only_the_rest(env):
+    queued_then_new_video(env)
+    env.client.replace_errors = {"p2": PostizRefusal("the post is not in the queue")}
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert blocked.value.choices == [TRY_AGAIN]
+    assert "London Parkour" in blocked.value.reason and "Studio" in blocked.value.reason
+    record = env.exports.for_card(env.card.id)
+    assert [(state.id, state.replaced) for state in record.post_states] == [("p1", True), ("p2", False)]
+    env.client.replace_errors = {}
+    env.client.calls.clear()
+    env.run(choice=TRY_AGAIN)
+    assert [call for call in env.client.calls if call[0] == "replace_media"] == [("replace_media", "p2", "m1")]
+    record = env.exports.for_card(env.card.id)
+    assert [(state.id, state.replaced) for state in record.post_states] == [("p1", True), ("p2", True)]
+
+
+def test_an_unclear_replace_blocks_with_check_postiz_first_and_is_not_retried_unchecked(env):
+    queued_then_new_video(env)
+    env.client.replace_errors = {"p1": PostizUnclear("no answer")}
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert blocked.value.choices == [TRY_AGAIN] and "Check Postiz first" in blocked.value.reason
+    env.client.calls.clear()
+    with pytest.raises(BlockedError):
+        env.run()
+    assert env.client.calls == []
+
+
+def test_an_upload_only_record_uploads_the_new_video_and_records_its_media_id(env):
+    env.run(mode="upload_only")
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.run(mode="upload_only")
+    record = env.exports.for_card(env.card.id)
+    assert env.client.names == ["upload", "move"]
+    assert (record.status, record.kind, record.media_id) == ("uploaded", "upload", "m1")
+
+
+def test_a_record_from_before_this_feature_is_replaced_through_the_group_lookup(env):
+    env.run()
+    record = env.exports.for_card(env.card.id)
+    env.exports.update(record.id, post_ids=[], group_id="")  # only the queue ID, as before post IDs were saved
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.run()
+    assert ("replace_media", "p1", "m1") in env.client.calls and ("replace_media", "p2", "m1") in env.client.calls
+    assert env.client.calls[0] == ("group_posts", "q1")
+
+
+def test_gone_posts_block_the_card_with_the_reason_and_send_nothing(env):
+    env.run()
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.client.group_error = PostizPostsGone("Postiz no longer has the posts for this group")
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert "no longer" in blocked.value.reason
+    assert env.client.names == ["group_posts"]
+
+
+def test_a_too_old_postiz_blocks_the_card_with_postiz_needs_updating_and_try_again(env):
+    env.run()
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.client.group_error = PostizNeedsUpdate("This Postiz does not have the group route yet, so it needs updating")
+    with pytest.raises(BlockedError) as blocked:
+        env.run()
+    assert "Postiz needs updating" in blocked.value.reason and blocked.value.choices == [TRY_AGAIN]
+    assert env.client.names == ["group_posts"]

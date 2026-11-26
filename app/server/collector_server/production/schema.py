@@ -84,7 +84,7 @@ _NEW_COLUMNS = {
     "production_batches": {"pipeline_id": "INTEGER", "folder_pattern": "TEXT", "auto_run": "INTEGER NOT NULL DEFAULT 1", "folder_template": "TEXT NOT NULL DEFAULT '{{name}}-{{id}}'", "ignore_subfolders": "INTEGER NOT NULL DEFAULT 0", "watching": "INTEGER NOT NULL DEFAULT 0", "watch_interval_minutes": "INTEGER NOT NULL DEFAULT 5", "watch_settle_minutes": "INTEGER NOT NULL DEFAULT 10", "watch_max_per_check": "INTEGER NOT NULL DEFAULT 20", "watch_last_checked_at": "TEXT", "watch_last_error": "TEXT", "watch_waiting": "TEXT NOT NULL DEFAULT '[]'"},
     "production_cards": {"steps_used": "TEXT NOT NULL DEFAULT '[]'", "blocked_items": "TEXT NOT NULL DEFAULT '[]'", "stages": "TEXT NOT NULL DEFAULT '[]'", "resume_at": "INTEGER"},
     "production_watches": {"pipeline_id": "INTEGER"},
-    "production_exports": {"batch_id": "INTEGER NOT NULL DEFAULT 0", "source_folder": "TEXT NOT NULL DEFAULT ''", "batch_name": "TEXT NOT NULL DEFAULT ''", "card_number": "INTEGER NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'post'", "post_ids": "TEXT NOT NULL DEFAULT '[]'", "post_states": "TEXT NOT NULL DEFAULT '[]'", "replaces_id": "INTEGER"},  # for a table made before records outlived their cards, and before replaces
+    "production_exports": {"batch_id": "INTEGER NOT NULL DEFAULT 0", "source_folder": "TEXT NOT NULL DEFAULT ''", "batch_name": "TEXT NOT NULL DEFAULT ''", "card_number": "INTEGER NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'post'", "post_ids": "TEXT NOT NULL DEFAULT '[]'", "post_states": "TEXT NOT NULL DEFAULT '[]'", "replaces_id": "INTEGER", "group_id": "TEXT"},  # for a table made before records outlived their cards, and before replaces
 }
 
 

@@ -163,7 +163,7 @@ def test_a_card_from_before_stages_kept_their_video_uses_its_result(env):
     assert env.run().status == "approved" and env.make.runs == 1
 
 
-def test_playing_again_replaces_the_record_of_a_post_that_was_queued(env):
+def test_playing_again_keeps_the_queued_record_so_the_post_iz_stage_can_replace(env):
     env.post.fail = False
     env.run()
     from collector_server.production.export_repository import ExportRepository
@@ -171,7 +171,7 @@ def test_playing_again_replaces_the_record_of_a_post_that_was_queued(env):
     exports = ExportRepository(env.passes.db, lambda: NOW)
     exports.update(exports.start(env.card.id, "abc", "caption"), status="queued", queue_id="q1")
     env.service.rerun_from(env.card.id, 1)
-    assert exports.for_card(env.card.id) is None
+    assert exports.for_card(env.card.id).status == "queued"
 
 
 def test_a_card_through_an_auto_export_stage_is_approved(env):

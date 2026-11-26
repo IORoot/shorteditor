@@ -619,9 +619,7 @@ class ProductionService:
             points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
-            earlier = self._exports.for_card(pass_id)
-            if earlier is not None and earlier.status in ("uploaded", "queued", "failed", "checked"):
-                self._exports.delete(earlier.id)  # pressing play is a deliberate "post it again", for example after the post was removed in Postiz
+            # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
             updated = self._passes.update(pass_id, only_if_status=card.status, status="queued", resume_at=stage_index, stage_index=stage_index, stage_key="",
                                           blocked_reason=None, blocked_choices=[], blocked_items=[], error=None, stages=[row.model_dump(mode="json") for row in card.stages[:stage_index]])
             if updated is None:
