@@ -425,6 +425,20 @@ def test_an_unclear_replace_blocks_with_check_postiz_first_and_is_not_retried_un
     assert env.client.calls == []
 
 
+def test_try_again_after_an_unclear_replace_resumes_the_replace_and_never_posts_again(env):
+    queued_then_new_video(env)
+    env.client.replace_errors = {"p1": PostizUnclear("no answer")}
+    with pytest.raises(BlockedError):
+        env.run()
+    env.exports.mark_checked(env.card.id)  # what choosing the try again option does
+    env.client.replace_errors = {}
+    env.client.calls.clear()
+    env.run(choice=TRY_AGAIN)
+    assert env.client.names == ["group_posts", "upload", "move", "replace_media", "replace_media"]
+    assert "enqueue" not in env.client.names
+    assert env.exports.for_card(env.card.id).status == "queued"
+
+
 def test_an_upload_only_record_uploads_the_new_video_and_records_its_media_id(env):
     env.run(mode="upload_only")
     env.client.calls.clear()
@@ -433,6 +447,16 @@ def test_an_upload_only_record_uploads_the_new_video_and_records_its_media_id(en
     record = env.exports.for_card(env.card.id)
     assert env.client.names == ["upload", "move"]
     assert (record.status, record.kind, record.media_id) == ("uploaded", "upload", "m1")
+
+
+def test_an_upload_only_record_stays_upload_only_when_the_mode_is_now_upload_and_queue(env):
+    env.run(mode="upload_only")
+    env.client.calls.clear()
+    env.video_path.write_bytes(b"a new video")
+    env.run(mode="upload_and_queue")
+    record = env.exports.for_card(env.card.id)
+    assert env.client.names == ["upload", "move"]
+    assert (record.status, record.kind, record.media_id, record.queue_id) == ("uploaded", "upload", "m1", None)
 
 
 def test_a_record_from_before_this_feature_is_replaced_through_the_group_lookup(env):

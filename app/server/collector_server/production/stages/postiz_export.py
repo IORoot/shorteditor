@@ -119,6 +119,11 @@ def _states(post_ids: list[str], done: set[str]) -> list[dict]:
     return [{"id": post_id, "replaced": post_id in done} for post_id in post_ids]
 
 
+def _is_replace(record) -> bool:  # noqa: ANN001
+    """Whether a record was on the replace path: it names a group or posts, or is a replace."""
+    return record.kind == "replace" or bool(record.group_id or record.post_ids)
+
+
 class PostizExport:
     key = "postiz_export"
     title = "Post-iz"
@@ -146,6 +151,8 @@ class PostizExport:
                 ctx.log("Same video, nothing replaced")
                 return data
             return self._replace(data, settings, ctx, postiz, exports, earlier, sha)
+        if earlier and earlier.status == "checked" and _is_replace(earlier):
+            return self._replace(data, settings, ctx, postiz, exports, earlier, sha)  # an unclear replace resumes as a replace, never a first post
         if earlier and earlier.status == "checked":
             exports.delete(earlier.id)
         return self._post(data, settings, ctx, postiz, exports, sha, earlier)
@@ -157,7 +164,9 @@ class PostizExport:
         try:
             ctx.log("Uploading the video to Postiz")
             media = postiz.upload(data.path)
-            queues = settings.mode == "upload_and_queue" and bool(settings.pipeline_id and settings.channels)
+            upload_only = earlier is not None and earlier.status == "uploaded" and earlier.kind == "upload"  # an upload-only record stays upload-only, whatever the mode is now
+            queue = not upload_only and settings.mode == "upload_and_queue"
+            queues = queue and bool(settings.pipeline_id and settings.channels)
             exports.update(record, status="uploaded", media_id=media.id, folder=settings.folder_id, post_type=settings.post_type, kind="post" if queues else "upload")
             ctx.log(f"Uploaded as media {media.id}")
             if settings.folder_id:
@@ -166,12 +175,12 @@ class PostizExport:
                     ctx.log("Moved it into the media folder")
                 except PostizError as error:  # the video is already in Postiz; a folder is only tidiness, so the post goes ahead
                     ctx.log(f"Could not move it into the media folder, so it stays in the library root: {error}")
-            if settings.mode == "upload_and_queue" and settings.pipeline_id and settings.channels:
+            if queues:
                 queued = postiz.enqueue(settings.pipeline_id, settings.post_type, caption, media, _posts(settings, caption))
                 exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id, group_id=queued.group,
                                post_ids=[{"id": post.id, "integration": post.integration} for post in queued.posts])
                 ctx.log(f"Queued as {queued.id} ({settings.post_type})")
-            elif settings.mode == "upload_and_queue":
+            elif queue:
                 ctx.log("Queue skipped: no Postiz pipeline ID or no channels are set")
         except PostizUnclear as error:
             exports.update(record, status="unclear", message=str(error))
