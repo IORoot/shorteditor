@@ -21,7 +21,7 @@ export interface ClipEditorProps {
   /** Move the video to this time, in seconds, when `key` changes. */
   seek?: { at: number; key: number } | null;
   /** On a sent card: whether the saved trims or the source changed since the last run, and what Repost does. */
-  repost?: { changed: boolean; onRepost: () => void; source?: SourcePick };
+  repost?: { changed: boolean; onRepost: () => void; onRollBack?: () => void; source?: SourcePick };
 }
 
 /** The card's source video: the videos its folder offers, the one it uses now, and the one picked here (null: not changed). */
@@ -281,6 +281,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
           ) : null}
           <p className="text-caption text-text-2">Repost re-cuts this card from its saved trims and replaces the video on its queued posts. Posts already out are not changed.</p>
           <Button variant="primary" disabled={running || !repost.changed} onClick={repost.onRepost}>Repost</Button>
+          {repost.onRollBack ? <Button disabled={running} onClick={repost.onRollBack}>Roll back to the previous cut</Button> : null}
         </div>
       ) : null}
       </div>

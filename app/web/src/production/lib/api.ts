@@ -43,9 +43,9 @@ export class ProductionApi extends HttpClient {
   }
 
   /** Runs a card again from one stage (counting enabled stages from 0), without making the video again. */
-  /** confirm is needed when the run would replace the video on queued Postiz posts. source, when given, is the card's one source video. */
-  rerunFrom(passId: number, stageIndex: number, confirm = false, source?: string): Promise<Pass> {
-    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex, confirm, ...(source === undefined ? {} : { source }) });
+  /** confirm is needed when the run would replace the video on queued Postiz posts. source, when given, is the card's one source video. previousCut reposts the card's previous cut instead (a rollback). */
+  rerunFrom(passId: number, stageIndex: number, confirm = false, source?: string, previousCut = false): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex, confirm, ...(source === undefined ? {} : { source }), ...(previousCut ? { previousCut: true } : {}) });
   }
 
   /** The videos in a card's folder that it can use as its source, and the one it uses now ('' for every video). */

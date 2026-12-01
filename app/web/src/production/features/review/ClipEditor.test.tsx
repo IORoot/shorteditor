@@ -156,6 +156,22 @@ describe('ClipEditor repost', () => {
     expect(onRepost).toHaveBeenCalled();
   });
 
+  it('offers a roll back to the previous cut, which is not held back by an unchanged cut', () => {
+    const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
+    const onRollBack = vi.fn();
+    render(<ClipEditor api={api} passId={9} row={row} running={false} onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed: false, onRepost: vi.fn(), onRollBack }} />);
+    const rollBack = screen.getByRole('button', { name: 'Roll back to the previous cut' });
+    expect(rollBack).toBeEnabled();
+    fireEvent.click(rollBack);
+    expect(onRollBack).toHaveBeenCalled();
+  });
+
+  it('keeps the roll back disabled while the card runs', () => {
+    const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
+    render(<ClipEditor api={api} passId={9} row={row} running onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed: true, onRepost: vi.fn(), onRollBack: vi.fn() }} />);
+    expect(screen.getByRole('button', { name: 'Roll back to the previous cut' })).toBeDisabled();
+  });
+
   it('keeps Repost disabled while the card runs', () => {
     repostSetup(true, true);
     expect(screen.getByRole('button', { name: 'Repost' })).toBeDisabled();

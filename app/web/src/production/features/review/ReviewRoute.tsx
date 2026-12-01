@@ -122,10 +122,19 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const scanIndex = card ? card.pipelineKeys.indexOf('scan_folder') : -1;
   const sourceChoices = sources.state.status === 'ready' ? sources.state.data : null;
   const pickedSource = sourceChoices && picked !== null && picked !== sourceChoices.current ? picked : null;
+  // Roll back reposts the card's previous cut from Apply my trims, through the same confirmation and result path as a repost.
+  const rollBack = async () => {
+    if (!card) return;
+    await maybeReplace(
+      () => api.rerunFrom(card.passId, trimsIndex, false, undefined, true),
+      (confirm) => api.rerunFrom(card.passId, trimsIndex, confirm, undefined, true),
+    );
+  };
   const repost = sent && card && trimsIndex >= 0
     ? {
       changed: (card.changed[trimsIndex] ?? false) || pickedSource !== null,
       onRepost: () => void (pickedSource !== null ? runFrom(scanIndex, pickedSource) : runFrom(trimsIndex)),
+      onRollBack: () => void rollBack(),
       source: sourceChoices && scanIndex >= 0 && sourceChoices.options.length > 1
         ? { current: sourceChoices.current, options: sourceChoices.options, picked, onPick: setPicked }
         : undefined,
