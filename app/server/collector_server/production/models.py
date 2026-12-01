@@ -104,9 +104,10 @@ class BatchesDeleted(CamelModel):
 
 
 class RerunFrom(CamelModel):
-    stage_index: Annotated[int, Field(ge=1, le=1000)]
+    stage_index: Annotated[int, Field(ge=0, le=1000)]
     confirm: bool = False  # needed when the run would replace the video on queued Postiz posts
     previous_cut: bool = False  # roll back: repost the card's previous cut instead of the cut this run would make
+    source: Annotated[str, Field(max_length=260)] | None = None  # repost with this video as the card's source; '' is every video
 
 
 class Approval(CamelModel):

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClipRow } from '../../lib/clips';
 import { ClipEditor } from './ClipEditor';
@@ -226,5 +226,17 @@ describe('TrimTimeline', () => {
     render(<TrimTimeline length={10} fps={null} aiParts={[]} draft={[{ start: 1, end: 2 }]} selected={0} disabled onChange={onChange} onSelect={vi.fn()} onRefused={vi.fn()} />);
     fireEvent.keyDown(screen.getByRole('group', { name: 'Clip timeline' }), { key: 'Delete' });
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('ClipEditor source video', () => {
+  it('offers every video of the card as its source, and reports the one picked', () => {
+    const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
+    const onPick = vi.fn();
+    render(<ClipEditor api={api} passId={9} row={row} running={false} onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed: false, onRepost: vi.fn(), source: { current: '', options: ['a.mp4', 'b.mp4'], picked: null, onPick } }} />);
+    const pick = screen.getByRole('combobox', { name: 'Source video' });
+    expect(within(pick).getAllByRole('option').map((option) => option.textContent)).toEqual(['Every video in the folder', 'a.mp4', 'b.mp4']);
+    fireEvent.change(pick, { target: { value: 'b.mp4' } });
+    expect(onPick).toHaveBeenCalledWith('b.mp4');
   });
 });

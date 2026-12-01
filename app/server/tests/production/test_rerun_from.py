@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from collector_server.production.builtin import build_registry
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.export_repository import ExportRepository
 from collector_server.production.ffmpeg import FfmpegRunner
@@ -607,3 +608,56 @@ def test_a_rollback_needs_a_previous_cut(sent):
     sent.run()
     with pytest.raises(StateError, match="no previous cut"):
         sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True)
+
+
+@pytest.fixture
+def picker(db, tmp_path):
+    """A sent-style card in a folder of two videos, run by the real stages, so the scan's source can be chosen."""
+    ensure_schema(db)
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    (inbox / "a.mp4").write_bytes(b"a")
+    (inbox / "b.mp4").write_bytes(b"b")
+    batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
+    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    batch = service.create_batch(name="Coach", input_folder=str(inbox), pipeline_id=1, run_on="any", output_root=None)
+    [card] = passes.for_batch(batch.id)
+    passes.update(card.id, status="approved")
+    return SimpleNamespace(service=service, passes=passes, card=card, inbox=inbox)
+
+
+def test_a_card_offers_the_videos_in_its_folder_as_sources_and_none_is_chosen_yet(picker):
+    assert picker.service.source_choices(picker.card.id) == {"current": "", "options": ["a.mp4", "b.mp4"]}
+
+
+def test_a_repost_with_a_new_source_runs_from_the_scan_and_stores_the_source_on_the_scan_stage(picker):
+    queued = picker.service.rerun_from(picker.card.id, 0, source="b.mp4")
+    assert (queued.status, queued.resume_at, queued.stage_index) == ("queued", 0, 0)
+    assert queued.overrides["scan_folder"]["source"] == "b.mp4"
+    assert picker.service.source_choices(picker.card.id)["current"] == "b.mp4"
+
+
+def test_a_source_that_is_not_a_video_of_the_card_is_refused(picker):
+    with pytest.raises(InvalidInputError, match="nothing.mp4"):
+        picker.service.rerun_from(picker.card.id, 0, source="nothing.mp4")
+
+
+def test_a_card_whose_folder_holds_one_video_has_no_other_source_to_choose(picker):
+    (picker.inbox / "b.mp4").unlink()
+    assert picker.service.source_choices(picker.card.id)["options"] == ["a.mp4"]
+    with pytest.raises(InvalidInputError, match="only one video"):
+        picker.service.rerun_from(picker.card.id, 0, source="a.mp4")
+
+
+def test_the_api_reposts_with_a_source_and_lists_the_choices(picker):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from collector_server.production.api import build_router
+
+    app = FastAPI()
+    app.include_router(build_router(picker.service))
+    client = TestClient(app)
+    assert client.get(f"/api/production/passes/{picker.card.id}/sources").json()["options"] == ["a.mp4", "b.mp4"]
+    response = client.post(f"/api/production/passes/{picker.card.id}/rerun-from", json={"stageIndex": 0, "source": "a.mp4"})
+    assert response.status_code == 200 and response.json()["overrides"]["scan_folder"]["source"] == "a.mp4"

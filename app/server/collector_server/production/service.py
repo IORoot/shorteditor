@@ -632,15 +632,36 @@ class ProductionService:
             channels = f"{count} channel{'' if count == 1 else 's'}" if count else "the card's channels"
         return f"This run replaces the video on {channels} queued in Postiz. Only the video changes"
 
-    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, previous_cut: bool = False) -> Pass:
+    def source_choices(self, pass_id: int) -> dict:
+        """The videos a card can use as its source: the video names in its folder, and the one chosen now ('' for every video)."""
+        card = self._need_pass(pass_id)
+        batch = self._need_batch(card.batch_id)
+        step, stage = self._settings_stage(batch, "scan_folder")
+        own = card.overrides.get("scan_folder", {})
+        folder = card.folder or batch.input_folder
+        options = stage.source_names(folder, stage.settings_model(**{**step.settings, **own})) if os.path.isdir(folder) else []
+        return {"current": own.get("source", ""), "options": options}
+
+    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, previous_cut: bool = False, source: str | None = None) -> Pass:
         """Run a card again from one stage. The stages before it keep their saved output and are not run again.
-        previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path."""
+        previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path.
+        source, when given, is the card's one source video: the run starts at the scan, which reads it."""
         with self._lock:
             card = self._need_pass(pass_id)
             self._need_newest(card)
             batch = self._need_batch(card.batch_id)
             steps = card.steps_used or self._steps_now(batch)
-            if not 0 <= stage_index < len([s for s in steps if s.enabled]):
+            active = [s for s in steps if s.enabled]
+            if source is not None:
+                stage_index = next((i for i, s in enumerate(active) if s.key == "scan_folder"), None)
+                if stage_index is None:
+                    raise StateError("This card's pipeline has no Scan folder stage, so its source cannot change")
+                choices = self.source_choices(pass_id)["options"]
+                if len(choices) < 2:
+                    raise InvalidInputError("This card's folder holds only one video, so there is no other source to choose")
+                if source and source not in choices:
+                    raise InvalidInputError(f"{source} is not a video in this card's folder")
+            if not 0 <= stage_index < len(active):
                 raise InvalidInputError("Pick a stage of this card to run from")
             points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
             if not points.allowed[stage_index]:
@@ -654,6 +675,8 @@ class ProductionService:
                 if previous_cut_path(output_paths(batch, card.id, card.number)[0]) is None:
                     raise StateError("There is no previous cut to restore yet")
                 overrides[ROLLBACK] = {"previous_cut": True}
+            if source is not None:
+                overrides["scan_folder"] = {**overrides.get("scan_folder", {}), "source": source}
             updated = self._passes.update(pass_id, only_if_status=card.status, status="queued", resume_at=stage_index, stage_index=stage_index, stage_key="",
                                           blocked_reason=None, blocked_choices=[], blocked_items=[], error=None, overrides=overrides,
                                           stages=[row.model_dump(mode="json") for row in card.stages[:stage_index]])

@@ -4,6 +4,11 @@ import type { ActionName, ActionResults, Batch, BatchCard, BatchCreate, BatchLis
 
 const BASE = '/api/production';
 
+export interface SourceChoices {
+  current: string;
+  options: string[];
+}
+
 export class ProductionApi extends HttpClient {
   cards(): Promise<BatchCard[]> {
     return this.request<BatchCard[]>(`${BASE}/batches`);
@@ -38,9 +43,14 @@ export class ProductionApi extends HttpClient {
   }
 
   /** Runs a card again from one stage (counting enabled stages from 0), without making the video again. */
-  /** confirm is needed when the run would replace the video on queued Postiz posts. */
-  rerunFrom(passId: number, stageIndex: number, confirm = false): Promise<Pass> {
-    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex, confirm });
+  /** confirm is needed when the run would replace the video on queued Postiz posts. source, when given, is the card's one source video. */
+  rerunFrom(passId: number, stageIndex: number, confirm = false, source?: string): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/rerun-from`, 'POST', { stageIndex, confirm, ...(source === undefined ? {} : { source }) });
+  }
+
+  /** The videos in a card's folder that it can use as its source, and the one it uses now ('' for every video). */
+  sourceChoices(passId: number): Promise<SourceChoices> {
+    return this.request<SourceChoices>(`${BASE}/passes/${passId}/sources`);
   }
 
   /** Uses a stored version of a clip's cut points in this card and runs the card again. confirm is needed once the card is in Review or Approved. */

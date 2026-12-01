@@ -356,3 +356,17 @@ def test_newest_first_keeps_clips_without_capture_time_after_the_dated_ones(tmp_
     undated = make_clip(tmp_path / "undated.mp4")
     data = order(tmp_path, clips((early, 2), (late, 2), (undated, 2)), direction="newest_first", fallback="name")
     assert [os.path.basename(p.clip) for p in data.items] == ["late.mp4", "early.mp4", "undated.mp4"]
+
+
+def test_a_chosen_source_is_the_only_clip_the_scan_keeps(tmp_path, folder):
+    make_clip(folder / "a.mp4")
+    make_clip(folder / "sub" / "b.mp4")
+    data, _ = scan(tmp_path, source="b.mp4")
+    assert names(data) == ["b.mp4"]
+
+
+def test_the_source_choices_are_the_videos_in_the_folder_by_name(tmp_path, folder):
+    make_clip(folder / "a.mp4")
+    make_clip(folder / "sub" / "b.mp4")
+    (folder / "notes.txt").write_text("not a video")
+    assert SCAN.source_names(str(folder), SCAN.settings_model()) == ["a.mp4", "b.mp4"]

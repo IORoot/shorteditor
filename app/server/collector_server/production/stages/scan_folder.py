@@ -20,6 +20,8 @@ class ScanSettings(CamelModel):
     name_contains: str = Field("", max_length=100, title="File name contains", description="Only clips whose name includes this text. Leave empty to keep every name.")
     name_mode: Literal["contains", "not_contains"] = Field("contains", title="File name rule", description="Keep the clips whose name matches the text, or the ones whose name does not.")
     skip_hidden_and_duplicates: bool = Field(True, title="Skip hidden and repeated names", description="Leaves out hidden files and a second clip with a name already used.")
+    # set on a card by Repost, never in the pipeline's own settings: the one video of the card's folder to use. Empty keeps every video.
+    source: str = Field("", max_length=260, json_schema_extra={"hidden": True}, title="Source video", description="The one video of the folder to use. Empty uses every video.")
 
 
 def describe_folder(folder: str) -> str:
@@ -57,7 +59,12 @@ class ScanFolder:
         ctx.log(f"Found {len(files)} file{'s' if len(files) != 1 else ''} in the folder and its subfolders")
         for path in files:
             name = os.path.basename(path)
-            if os.path.splitext(path)[1].lower() not in wanted or not self._name_matches(name, settings):
+            if os.path.splitext(path)[1].lower() not in wanted:
+                continue
+            if settings.source:  # a chosen source is the one video, whatever its name
+                if name != settings.source:
+                    continue
+            elif not self._name_matches(name, settings):
                 continue
             if settings.skip_hidden_and_duplicates:
                 if name.lower() in seen:
@@ -100,6 +107,13 @@ class ScanFolder:
             return True
         found = settings.name_contains.lower() in name.lower()
         return found if settings.name_mode == "contains" else not found
+
+    @staticmethod
+    def source_names(folder: str, settings: ScanSettings) -> list[str]:
+        """The names of the videos the scan would look at in the folder, one per name. A card's source is one of these."""
+        wanted = {"." + ext.lower().lstrip(".") for ext in settings.extensions}
+        files = ScanFolder._files(folder, settings.include_subfolders, settings.max_files, lambda _: None, settings.skip_hidden_and_duplicates)
+        return sorted({os.path.basename(path) for path in files if os.path.splitext(path)[1].lower() in wanted})
 
     @staticmethod
     def _files(folder: str, recursive: bool, limit: int, log, skip_hidden: bool) -> list[str]:

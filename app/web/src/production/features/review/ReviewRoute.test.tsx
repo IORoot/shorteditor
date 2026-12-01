@@ -199,4 +199,41 @@ describe('ReviewRoute', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
     await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true));
   });
+
+  it('reposts a sent card with a new source video from the scan, and asks first like a trims repost', async () => {
+    const stages = [
+      { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 6, clips: [{ name: 'class_01.mp4', start: 0, end: 6, length: 6 }] } },
+      { key: 'apply_trims', title: 'Apply my trims', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 1, clips: [{ name: 'class_01.mp4', start: 1, end: 3, length: 2 }] } },
+    ];
+    const card = makeCard({
+      name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'approved', output, batchId: 1, passId: 11,
+      pipelineKeys: ['scan_folder', 'apply_trims', 'postiz_export'], changed: [false, false, false],
+    });
+    const rerunFrom = vi.fn()
+      .mockRejectedValueOnce(new Error('This run replaces the video on 2 channels queued in Postiz. Only the video changes'))
+      .mockResolvedValue({});
+    const api = {
+      cards: vi.fn().mockResolvedValue([card]),
+      approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom,
+      exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
+      sourceChoices: vi.fn().mockResolvedValue({ current: '', options: ['class_01.mp4', 'class_02.mp4'] }),
+      pipelines: vi.fn().mockResolvedValue([]),
+      outputUrl: (id: number) => `/api/production/passes/${id}/output`,
+      clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
+      saveTrims: vi.fn(), resetTrims: vi.fn(),
+      batchDetail: vi.fn().mockResolvedValue({ batch: { name: 'Coach Saturdays batch' }, passes: [{ id: 11, stages, overrides: {} }] }),
+      passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
+    };
+    render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li')) as HTMLElement);
+    expect(await screen.findByRole('button', { name: 'Repost' })).toBeDisabled();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Source video' }), { target: { value: 'class_02.mp4' } });
+    expect(screen.getByRole('button', { name: 'Repost' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Repost' }));
+    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' });
+    // the new source runs from the scan, which is stage 0, and the chosen video goes with the run
+    expect(rerunFrom).toHaveBeenLastCalledWith(11, 0, false, 'class_02.mp4');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
+    await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 0, true, 'class_02.mp4'));
+  });
 });

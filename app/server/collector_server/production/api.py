@@ -142,7 +142,11 @@ def build_router(service: ProductionService) -> APIRouter:
 
     @router.post("/passes/{pass_id}/rerun-from", response_model=Pass)
     def rerun_from(pass_id: Id, request: RerunFrom) -> Pass:
-        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, request.previous_cut))
+        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, request.previous_cut, request.source))
+
+    @router.get("/passes/{pass_id}/sources")
+    def sources(pass_id: Id) -> dict:
+        return guarded(lambda: service.source_choices(pass_id))
 
     @router.post("/passes/{pass_id}/approve", response_model=StageHandoff)
     def approve(pass_id: Id, request: Approval | None = None) -> StageHandoff:

@@ -21,7 +21,15 @@ export interface ClipEditorProps {
   /** Move the video to this time, in seconds, when `key` changes. */
   seek?: { at: number; key: number } | null;
   /** On a sent card: whether the saved trims or the source changed since the last run, and what Repost does. */
-  repost?: { changed: boolean; onRepost: () => void };
+  repost?: { changed: boolean; onRepost: () => void; source?: SourcePick };
+}
+
+/** The card's source video: the videos its folder offers, the one it uses now, and the one picked here (null: not changed). */
+export interface SourcePick {
+  current: string;
+  options: string[];
+  picked: string | null;
+  onPick: (name: string) => void;
 }
 
 const basisParts = (row: ClipRow, basis: Basis): Range[] => (basis === 'ai' ? row.parts : basis === 'mine' ? row.trims : [{ start: 0, end: row.length }]);
@@ -256,6 +264,21 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
 
       {repost ? (
         <div className="flex flex-col gap-2 border-t border-fill-2 pt-4">
+          {repost.source ? (
+            <label className="flex flex-col gap-1.5 text-caption text-text-2">
+              <span className={LABEL}>Source video</span>
+              <select
+                aria-label="Source video"
+                disabled={running}
+                value={repost.source.picked ?? repost.source.current}
+                onChange={(event) => repost.source?.onPick(event.target.value)}
+                className="rounded-md bg-surface px-2 py-1.5 text-small text-text-1"
+              >
+                <option value="">Every video in the folder</option>
+                {repost.source.options.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+          ) : null}
           <p className="text-caption text-text-2">Repost re-cuts this card from its saved trims and replaces the video on its queued posts. Posts already out are not changed.</p>
           <Button variant="primary" disabled={running || !repost.changed} onClick={repost.onRepost}>Repost</Button>
         </div>
