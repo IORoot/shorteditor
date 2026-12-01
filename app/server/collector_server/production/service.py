@@ -668,10 +668,10 @@ class ProductionService:
         options = stage.source_names(folder, stage.settings_model(**{**step.settings, **own})) if os.path.isdir(folder) else []
         return {"current": own.get("source", ""), "options": options}
 
-    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, previous_cut: bool = False, source: str | None = None) -> Pass:
+    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, source: str | None = None, previous_cut: bool = False) -> Pass:
         """Run a card again from one stage. The stages before it keep their saved output and are not run again.
-        previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path.
         source, when given, is the card's one source video: the run starts at the scan, which reads it.
+        previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path.
         The card's trims and source become the restored cut's, so the record the rollback queues stores the cut that is posted."""
         with self._lock:
             card = self._need_pass(pass_id)

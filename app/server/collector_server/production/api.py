@@ -146,7 +146,7 @@ def build_router(service: ProductionService) -> APIRouter:
 
     @router.post("/passes/{pass_id}/rerun-from", response_model=Pass)
     def rerun_from(pass_id: Id, request: RerunFrom) -> Pass:
-        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, request.previous_cut, request.source))
+        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, source=request.source, previous_cut=request.previous_cut))
 
     @router.get("/passes/{pass_id}/sources")
     def sources(pass_id: Id) -> dict:

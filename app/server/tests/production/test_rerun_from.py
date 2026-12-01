@@ -13,7 +13,7 @@ from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
 from collector_server.production.output_paths import output_paths
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository, RunRepository
-from collector_server.production.runner import PassRunner, previous_cut_path
+from collector_server.production.runner import ROLLBACK, PassRunner, previous_cut_path
 from collector_server.production.schema import ensure_schema
 from collector_server.production.postiz_client import PostizError
 from collector_server.production.service import ProductionService, StateError
@@ -734,6 +734,12 @@ def test_a_repost_with_a_new_source_runs_from_the_scan_and_stores_the_source_on_
     assert (queued.status, queued.resume_at, queued.stage_index) == ("queued", 0, 0)
     assert queued.overrides["scan_folder"]["source"] == "b.mp4"
     assert picker.service.source_choices(picker.card.id)["current"] == "b.mp4"
+
+
+def test_the_service_takes_the_source_in_the_order_the_client_sends_it(picker):
+    queued = picker.service.rerun_from(picker.card.id, 0, False, "b.mp4")  # confirm, then source, as api.ts sends them
+    assert queued.overrides["scan_folder"]["source"] == "b.mp4"
+    assert queued.overrides.get(ROLLBACK) is None
 
 
 def test_a_source_that_is_not_a_video_of_the_card_is_refused(picker):
