@@ -32,6 +32,7 @@ export function ManyFoldersForm({ form, onChange, defaults, pipelines, onManageP
     <>
       <FormField
         label="Batch name"
+        autoFocus
         value={form.batchName}
         placeholder={folderNameOf(form.parentFolder.trim()) || 'The parent folder’s name'}
         helper="Defaults to the parent folder’s name. Type a name to change it."
