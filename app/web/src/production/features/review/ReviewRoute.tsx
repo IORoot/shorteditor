@@ -106,6 +106,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     await maybeReplace(() => api.rerunFrom(card.passId, index), (confirm) => api.rerunFrom(card.passId, index, confirm));
   };
 
+  // A sent card's editor reposts from Apply my trims: the same run-from path, enabled only once the trims changed since the last run.
+  const trimsIndex = card ? card.pipelineKeys.indexOf('apply_trims') : -1;
+  const repost = exported.state.status === 'ready' && exported.state.data && card && trimsIndex >= 0
+    ? { changed: card.changed[trimsIndex] ?? false, onRepost: () => void runFrom(trimsIndex) }
+    : undefined;
+
   if (!card) {
     return (
       <main aria-label="Review" className="flex flex-col items-start gap-4 px-2">
@@ -170,7 +176,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
       clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />}
       editor={editing ? (
-        <ClipEditor api={api} passId={card.passId} row={editing} seek={seek} running={card.status === 'running'} onSaved={live.reload} onClose={() => setOpenClip(null)} />
+        <ClipEditor api={api} passId={card.passId} row={editing} seek={seek} running={card.status === 'running'} onSaved={live.reload} onClose={() => setOpenClip(null)} repost={repost} />
       ) : undefined}
       console={<PassConsole api={api} card={card} now={live.now} />}
     />

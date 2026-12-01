@@ -137,6 +137,31 @@ describe('ClipEditor', () => {
   });
 });
 
+describe('ClipEditor repost', () => {
+  function repostSetup(changed: boolean, running = false) {
+    const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
+    const onRepost = vi.fn();
+    render(<ClipEditor api={api} passId={9} row={row} running={running} onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed, onRepost }} />);
+    return { onRepost };
+  }
+
+  it('keeps Repost disabled until the in or out points, or the source video, have changed', () => {
+    repostSetup(false);
+    expect(screen.getByRole('button', { name: 'Repost' })).toBeDisabled();
+  });
+
+  it('enables Repost once something has changed, and asks the page to repost on click', () => {
+    const { onRepost } = repostSetup(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Repost' }));
+    expect(onRepost).toHaveBeenCalled();
+  });
+
+  it('keeps Repost disabled while the card runs', () => {
+    repostSetup(true, true);
+    expect(screen.getByRole('button', { name: 'Repost' })).toBeDisabled();
+  });
+});
+
 describe('ClipEditor frames', () => {
   it('steps the player one frame with the arrow keys, using the clip frame rate', () => {
     setup();

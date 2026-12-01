@@ -38,6 +38,8 @@ export interface BatchCard {
   pipeline: string[];
   /** The stage key of each title in `pipeline`, in the same order. */
   pipelineKeys: string[];
+  /** Per stage, in `pipelineKeys` order: its settings or cut-point choice changed since its last run. */
+  changed: boolean[];
   status: PassStatus;
   stageTitle: string;
   stagePosition: number;

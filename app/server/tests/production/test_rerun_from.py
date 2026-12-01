@@ -343,6 +343,15 @@ def test_a_run_that_would_replace_a_queued_post_is_refused_without_confirm_and_n
     assert replaceable.service.rerun_from(replaceable.card.id, 1, confirm=True).status == "queued"
 
 
+def test_the_confirm_names_the_channels_that_will_change_not_only_a_count(replaceable):
+    from collector_server.production.stages.postiz_export import PostizSettings
+    replaceable.post.settings_model = PostizSettings
+    replaceable.passes.update(replaceable.card.id, overrides={"postiz_export": {"channels": [
+        {"id": "c1", "identifier": "instagram", "name": "Studio"}, {"id": "c2", "identifier": "youtube", "name": "Shorts"}]}})
+    with pytest.raises(StateError, match="replaces the video on Studio and Shorts queued in Postiz"):
+        replaceable.service.rerun_from(replaceable.card.id, 1)
+
+
 def test_a_run_that_stops_in_review_before_post_iz_needs_no_confirm(replaceable):
     replaceable.post.holds_for_approval = staticmethod(lambda settings: True)
     assert replaceable.service.rerun_from(replaceable.card.id, 0).status == "queued"
@@ -507,7 +516,7 @@ def _repost(env, confirm=True):
 
 def test_a_repost_runs_from_apply_trims_and_the_stages_before_it_do_not_run_again(sent):
     assert sent.run().status == "approved"
-    with pytest.raises(StateError, match="channels"):
+    with pytest.raises(StateError, match="replaces the video on"):
         _repost(sent, confirm=False)  # the swap on queued posts still needs the confirmation
     assert _repost(sent).status == "queued"
     assert sent.run().status == "approved"

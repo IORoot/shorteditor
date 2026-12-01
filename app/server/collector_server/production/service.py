@@ -618,13 +618,17 @@ class ProductionService:
         post = next((i for i, step in enumerate(active) if step.key == "postiz_export"), None)
         if post is None or post < start:
             return None
-        if post > start:
-            stage = self._library.registry.get("postiz_export")
-            settings = build_settings(stage, {**active[post].settings, **card.overrides.get("postiz_export", {})})
-            if getattr(stage, "holds_for_approval", lambda _: False)(settings):
-                return None
+        stage = self._library.registry.get("postiz_export")
+        settings = build_settings(stage, {**active[post].settings, **card.overrides.get("postiz_export", {})})
+        if post > start and getattr(stage, "holds_for_approval", lambda _: False)(settings):
+            return None
         count = len(record.post_ids)
-        channels = f"{count} channel{'' if count == 1 else 's'}" if count else "the card's channels"
+        names = {channel.id: channel.name or channel.identifier for channel in getattr(settings, "channels", [])}
+        listed = [names[post_info.integration] for post_info in record.post_ids if post_info.integration in names]
+        if count and len(listed) == count:  # every channel is known by name: the confirm lists them
+            channels = listed[0] if count == 1 else f"{', '.join(listed[:-1])} and {listed[-1]}"
+        else:
+            channels = f"{count} channel{'' if count == 1 else 's'}" if count else "the card's channels"
         return f"This run replaces the video on {channels} queued in Postiz. Only the video changes"
 
     def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False) -> Pass:

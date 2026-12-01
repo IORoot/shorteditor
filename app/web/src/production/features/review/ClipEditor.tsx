@@ -20,12 +20,14 @@ export interface ClipEditorProps {
   onClose: () => void;
   /** Move the video to this time, in seconds, when `key` changes. */
   seek?: { at: number; key: number } | null;
+  /** On a sent card: whether the saved trims or the source changed since the last run, and what Repost does. */
+  repost?: { changed: boolean; onRepost: () => void };
 }
 
 const basisParts = (row: ClipRow, basis: Basis): Range[] => (basis === 'ai' ? row.parts : basis === 'mine' ? row.trims : [{ start: 0, end: row.length }]);
 
 /** The editor for one clip: its video, its timeline, its parts, and saving or resetting its trims. */
-export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }: ClipEditorProps) {
+export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, repost }: ClipEditorProps) {
   const [basis, setBasis] = useState<Basis>(row.trims.length > 0 ? 'mine' : 'ai');
   const [draft, setDraft] = useState<Range[]>(() => basisParts(row, basis));
   const [selected, setSelected] = useState<number | null>(null);
@@ -251,6 +253,13 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
         </Button>
         <Button disabled={locked || row.trims.length === 0} onClick={reset}>Reset to AI</Button>
       </div>
+
+      {repost ? (
+        <div className="flex flex-col gap-2 border-t border-fill-2 pt-4">
+          <p className="text-caption text-text-2">Repost re-cuts this card from its saved trims and replaces the video on its queued posts. Posts already out are not changed.</p>
+          <Button variant="primary" disabled={running || !repost.changed} onClick={repost.onRepost}>Repost</Button>
+        </div>
+      ) : null}
       </div>
     </section>
   );
