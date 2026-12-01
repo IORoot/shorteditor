@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from ..shared.clock import Clock
 from .collector_repository import CollectorRepository
 from .domain import CollectorRecord
 from .config_rules import validate_config
 from .filter_preview import FilterPreviewer
 from .planner import TransferPlanner
-from .models import Collector, CollectorConfig, CollectorCreate, FilterPreviewResult, FolderPreview, FolderPreviewRequest, Run, Schedule, ScheduleDraft
+from .models import Collector, CollectorConfig, CollectorCreate, FilterPreviewResult, FolderPreview, FolderPreviewRequest, Run, Schedule, ScheduleDraft, StatusNote
 from .presenters import format_moment, present_run
 from .preview import FolderPreviewer
 from .run_repository import RunRepository
 from .schedule import ScheduleRule
+from .scheduler import WatchInfo
 
 
 class CollectorService:
-    def __init__(self, collectors: CollectorRepository, runs: RunRepository, clock: Clock) -> None:
+    def __init__(self, collectors: CollectorRepository, runs: RunRepository, clock: Clock, watch_info: Callable[[int], WatchInfo | None] = lambda collector_id: None) -> None:
+        self._watch_info = watch_info
         self._collectors = collectors
         self._runs = runs
         self._clock = clock
@@ -36,6 +40,17 @@ class CollectorService:
         if not name:
             raise ValueError("Give the collector a name")
         return self._present(self._collectors.add(name, ""))
+
+    def duplicate_collector(self, collector_id: int) -> Collector | None:
+        """A copy with the same folders, filters and schedule times, named "... copy". Its schedule starts off, so the two never run side by side on their own."""
+        record = self._collectors.get(collector_id)
+        if record is None:
+            return None
+        config = record.config().model_copy(update={"name": f"{record.name} copy"})
+        copy = self._collectors.add_with_config(config)
+        draft = record.draft().model_copy(update={"enabled": False, "mode": "schedule"})
+        saved = self._collectors.save_schedule(copy.id, draft, ScheduleRule(draft).cron, self._clock.now())
+        return self._present(saved) if saved else None
 
     def delete_collector(self, collector_id: int) -> bool | None:
         """True when deleted, None when the collector doesn't exist. Refuses while a run is in progress."""
@@ -76,7 +91,11 @@ class CollectorService:
             if record.enabled:
                 upcoming = rule.expression().next_after(self._clock.now())
                 next_run = format_moment(upcoming) if upcoming else None
-        schedule = Schedule(**draft.model_dump(), summary=summary, next_run=next_run)
+        watching = self._watch_info(record.id) if record.mode == "auto" and record.active else None
+        if record.mode == "auto":
+            summary = f"Auto-collect: looks every {record.poll_seconds}s, runs once the folder has been still for {record.settle_seconds}s"
+        schedule = Schedule(**draft.model_dump(), summary=summary, next_run=next_run, last_checked=watching.last_checked.isoformat() if watching else None)
+        note = StatusNote(tone="warn", text="Source unreachable: Auto-collect is waiting for it") if watching and watching.unreachable else None
         config = record.config()
         source = f"ssh://{record.ssh_host}{record.source}" if record.source_type == "ssh" else record.source
         return Collector(
@@ -87,4 +106,5 @@ class CollectorService:
             transfer=record.transfer,  # type: ignore[arg-type]
             config=config,
             schedule=schedule,
+            status_note=note,
         )

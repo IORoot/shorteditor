@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
 from collector_server.shared.database import Database
+from collector_server.shared.pipeline import PipelineSource
 
 from .api import build_router
 from .builtin import build_registry
+from .catalog import StageLibrary
+from .export_repository import ExportRepository
+from .postiz_client import PostizClient
+from .pipeline_usage import ProductionUsage
 from .queue import JobQueue
 from .repositories import BatchRepository, LogRepository, PassRepository
 from .runner import PassRunner
 from .schema import ensure_schema
+from .stage_api import DEFAULT_AI_MODEL
 from .service import ProductionService
+from .watch_repository import WatchRepository
+from .batch_watch import BatchWatcher
+from .watch_conversion import convert_watches
 from .worker import LocalWorker
 
 
@@ -22,11 +33,27 @@ from .worker import LocalWorker
 class Production:
     router: APIRouter
     queue: JobQueue
+    batch_watcher: BatchWatcher | None = None
 
     def tick(self) -> None:
-        """Start whatever can start. One failing tick must not stop production for good."""
+        """Check the watches and start whatever can start."""
+        self.tick_watches()
+        self.tick_queue()
+
+    def tick_queue(self) -> None:
+        self._guarded(self.queue)
+
+    def tick_watches(self) -> None:
+        """Scanning folders can be slow on a network drive, so the server runs this on its own thread."""
+        self._guarded(self.batch_watcher)
+
+    @staticmethod
+    def _guarded(part) -> None:  # noqa: ANN001
+        """One failing part must not stop production for good."""
+        if part is None:
+            return
         try:
-            self.queue.tick()
+            part.tick()
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("production tick failed")
 
@@ -35,12 +62,28 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def build_production(db: Database, default_output_root: str) -> Production:
+def build_library() -> StageLibrary:
+    """The stages production can run. Built first, because Pipeline checks its steps against it."""
+    return StageLibrary(build_registry())
+
+
+def build_usage(db: Database) -> ProductionUsage:
+    """What production uses from pipelines. Needs only the database, so it can be made before production itself."""
+    return ProductionUsage(BatchRepository(db), PassRepository(db))
+
+
+def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, ai_key: Callable[[], str | None] = lambda: None,
+                     ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
+                     postiz: Callable[[], PostizClient | None] = lambda: None) -> Production:
     """Everything production needs, connected. Starts with one worker: this computer."""
     ensure_schema(db)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
-    registry = build_registry()
+    exports = ExportRepository(db, _now)
     workers = {"local": LocalWorker("local")}
-    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, registry, _now), workers, _now)
-    service = ProductionService(batches, passes, logs, registry, _now, default_output_root, list(workers))
-    return Production(build_router(service), queue)
+    labels = {"local": "This computer"}
+    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
+    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz)
+    converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
+    if converted:
+        logging.getLogger(__name__).info("converted %s watches into watching batches", converted)
+    return Production(build_router(service), queue, BatchWatcher(service, batches, passes, time.time))

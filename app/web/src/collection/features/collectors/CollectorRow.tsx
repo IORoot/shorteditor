@@ -10,28 +10,37 @@ export interface CollectorRowProps {
   onToggle: (id: number, enabled: boolean) => void;
 }
 
+/** "12s ago", "3 min ago": how long since the collector last looked at its source. */
+function ago(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  return seconds < 90 ? `${seconds}s ago` : `${Math.round(seconds / 60)} min ago`;
+}
+
 export function CollectorRow({ collector, selected, onSelect, onToggle }: CollectorRowProps) {
   const { schedule, statusNote, active } = collector;
   return (
     <div
-      className={`flex flex-col gap-2 rounded-2xl p-3.5 ${selected ? 'bg-surface shadow-[0_2px_12px_#0000000f]' : ''}`}
+      onClick={() => onSelect(collector.id)}
+      className={`flex cursor-pointer flex-col gap-2 rounded-2xl p-3.5 ${selected ? 'bg-surface shadow-[0_2px_12px_#0000000f]' : ''}`}
     >
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           aria-pressed={selected}
-          onClick={() => onSelect(collector.id)}
           className={`truncate text-h3 text-left font-semibold ${active ? 'text-base-content' : 'text-text-3'}`}
         >
           {collector.name}
         </button>
-        <Toggle label={`Turn on ${collector.name}`} checked={active} onChange={(enabled) => onToggle(collector.id, enabled)} />
+        {/* the switch turns the collector on or off; it must not also select the row */}
+        <div onClick={(event) => event.stopPropagation()}>
+          <Toggle label={`Turn on ${collector.name}`} checked={active} onChange={(enabled) => onToggle(collector.id, enabled)} />
+        </div>
       </div>
       <p className="truncate text-caption text-text-2">{collector.source}</p>
       <div className="flex items-center justify-between gap-2">
-        <span className={`flex items-center gap-1.5 text-caption font-medium ${schedule.enabled ? 'text-base-content' : 'text-text-3'}`}>
-          <Timer size={13} aria-hidden="true" className={schedule.enabled ? 'text-primary' : 'text-text-3'} />
-          {!active ? 'Turned off' : schedule.enabled && schedule.nextRun ? `Next · ${schedule.nextRun}` : 'Schedule off'}
+        <span className={`flex items-center gap-1.5 text-caption font-medium ${schedule.enabled || schedule.mode === 'auto' ? 'text-base-content' : 'text-text-3'}`}>
+          <Timer size={13} aria-hidden="true" className={schedule.enabled || schedule.mode === 'auto' ? 'text-primary' : 'text-text-3'} />
+          {!active ? 'Turned off' : schedule.mode === 'auto' ? `Auto-collecting · ${schedule.lastChecked ? `checked ${ago(schedule.lastChecked)}` : 'not checked yet'}` : schedule.enabled && schedule.nextRun ? `Next · ${schedule.nextRun}` : 'Schedule off'}
         </span>
         {statusNote ? <StatusChip tone={statusNote.tone}>{statusNote.text}</StatusChip> : null}
       </div>

@@ -76,7 +76,8 @@ function RandomInputs({ value, onChange }: { value: RandomSelection; onChange: (
         onChange={(scope) => onChange({ scope })}
       />
       <span>seed</span>
-      <input aria-label="Seed" inputMode="numeric" className={`${BOX} w-20 font-mono`} value={value.seed} onChange={(e) => onChange({ seed: NUMBER(e.target.value, 0) })} />
+      <input aria-label="Seed" title="0 picks a new sample every run. Any other number always gives the same sample." inputMode="numeric" className={`${BOX} w-20 font-mono`} value={value.seed} onChange={(e) => onChange({ seed: NUMBER(e.target.value, 0) })} />
+      <span className="text-caption text-text-3">{value.seed === 0 ? '0 = new sample every run' : 'same sample every run'}</span>
     </div>
   );
 }

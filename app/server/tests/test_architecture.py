@@ -1,8 +1,9 @@
+import pytest
 import ast
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent / "collector_server"
-STAGES = ["collection", "production", "output", "shared"]
+STAGES = ["collection", "production", "output", "pipeline", "shared"]
 
 
 def violations(files):
@@ -50,6 +51,8 @@ def test_shared_imports_no_stage():
     assert violations([f for f in _files() if f[0].startswith("shared/")]) == []
 
 
+@pytest.mark.full
+@pytest.mark.full
 def test_flags_a_collection_module_importing_production():
     assert len(violations([("collection/a.py", "from ..production import x")])) == 1
     assert len(violations([("collection/a.py", "from collector_server.production.x import y")])) == 1
@@ -59,6 +62,13 @@ def test_flags_a_collection_module_importing_production():
     assert violations([("collection/a.py", "from ..shared.x import y\nfrom .x import z\nimport os")]) == []
 
 
+def test_flags_a_pipeline_module_importing_production():
+    assert len(violations([("pipeline/a.py", "from ..production import x")])) == 1
+    assert len(violations([("pipeline/a.py", "from collector_server.production.x import y")])) == 1
+
+
+@pytest.mark.full
+@pytest.mark.full
 def test_scan_finds_files():
     assert len(_files()) > 30
     assert len([f for f in _files() if f[0].startswith("shared/")]) > 3

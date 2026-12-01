@@ -1,6 +1,7 @@
 import { ApiError, HttpClient } from '../../shared/lib/http';
 import { isOutdatedBackendConfig, normalizeCollector } from './normalize';
-import type { BrowseResult, Collector, CollectorConfig, FilterPreviewResult, FolderPreview, FolderPreviewRequest, PlanResult, Run, ScheduleDraft } from './types';
+import type { BrowseResult } from '../../shared/lib/types';
+import type { Collector, CollectorConfig, FilterPreviewResult, FolderPreview, FolderPreviewRequest, PlanResult, Run, ScheduleDraft } from './types';
 
 export class ApiClient extends HttpClient {
   async listCollectors(): Promise<Collector[]> {
@@ -31,6 +32,11 @@ export class ApiClient extends HttpClient {
   /** Turns the whole collector on or off. A turned-off collector never runs, by hand or by schedule. */
   async setActive(collectorId: number, active: boolean): Promise<Collector> {
     return normalizeCollector(await this.send<Collector>(`/api/collectors/${collectorId}/active`, 'PUT', { active }));
+  }
+
+  /** A copy of the collector with its folders, filters and schedule times; the copy's schedule starts off. */
+  async duplicateCollector(collectorId: number): Promise<Collector> {
+    return normalizeCollector(await this.send<Collector>(`/api/collectors/${collectorId}/duplicate`, 'POST', {}));
   }
 
   async createCollector(name: string): Promise<Collector> {

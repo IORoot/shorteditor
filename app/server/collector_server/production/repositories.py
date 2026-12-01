@@ -5,25 +5,30 @@ from typing import get_args
 
 from collector_server.shared.database import Database
 
-from .models import Batch, LogKind, Pass, PassStatus
+from .models import DEFAULT_FOLDER_TEMPLATE, Batch, LogKind, Pass, PassStatus, Run, StageRun
 from .pieces import VideoData
 from .stage_api import StageStep
 
 _PASS_FIELDS = {
     "status", "stage_index", "stage_key", "blocked_reason", "blocked_choices",
-    "overrides", "error", "output", "started_at", "finished_at",
+    "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages", "resume_at",
 }
-_JSON_FIELDS = {"blocked_choices", "overrides", "output"}
+_JSON_FIELDS = {"blocked_choices", "blocked_items", "overrides", "output", "steps_used", "stages"}
 
 
 class BatchRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def create(self, name: str, input_folder: str, steps: list[StageStep], run_on: str, output_root: str, now: str) -> Batch:
+    def create(self, name: str, input_folder: str, pipeline_id: int | None, steps: list[StageStep], run_on: str, output_root: str, now: str,
+               folder_pattern: str | None = None, auto_run: bool = True, folder_template: str = DEFAULT_FOLDER_TEMPLATE,
+               ignore_subfolders: bool = False, watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10,
+               watch_max_per_check: int = 20) -> Batch:
         cursor = self._db.execute(
-            "INSERT INTO production_batches (name, input_folder, steps, run_on, output_root, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (name, input_folder, json.dumps([step.model_dump() for step in steps]), run_on, output_root, now),
+            "INSERT INTO production_batches (name, input_folder, pipeline_id, steps, run_on, output_root, created_at, folder_pattern, auto_run, folder_template, ignore_subfolders, "
+            "watching, watch_interval_minutes, watch_settle_minutes, watch_max_per_check) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, input_folder, pipeline_id, json.dumps([step.model_dump() for step in steps]), run_on, output_root, now, folder_pattern, int(auto_run), folder_template, int(ignore_subfolders),
+             int(watching), watch_interval_minutes, watch_settle_minutes, watch_max_per_check),
         )
         return self.get(cursor.lastrowid)  # type: ignore[return-value]
 
@@ -31,8 +36,32 @@ class BatchRepository:
         rows = self._db.query("SELECT * FROM production_batches WHERE id = ?", (batch_id,))
         return self._batch(rows[0]) if rows else None
 
-    def update_steps(self, batch_id: int, steps: list[StageStep]) -> None:
-        self._db.execute("UPDATE production_batches SET steps = ? WHERE id = ?", (json.dumps([step.model_dump() for step in steps]), batch_id))
+    def delete(self, batch_id: int) -> None:
+        self._db.execute("DELETE FROM production_batches WHERE id = ?", (batch_id,))
+
+    def update(self, batch_id: int, **fields: str) -> None:
+        """Only the name, the output folder, its folder name, the auto run flag and the worker can be changed in place."""
+        unknown = set(fields) - {"name", "output_root", "folder_template", "auto_run", "run_on", "watching", "watch_interval_minutes", "watch_settle_minutes", "watch_max_per_check"}
+        if unknown:
+            raise ValueError(f"Cannot update {', '.join(sorted(unknown))}")
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        self._db.execute(f"UPDATE production_batches SET {assignments} WHERE id = ?", (*fields.values(), batch_id))
+
+    def record_watch_check(self, batch_id: int, at: str, error: str | None, waiting: list[str]) -> None:
+        self._db.execute("UPDATE production_batches SET watch_last_checked_at = ?, watch_last_error = ?, watch_waiting = ? WHERE id = ?", (at, error, json.dumps(waiting), batch_id))
+
+    def seen(self, batch_id: int) -> set[str]:
+        """Folders the batch's watch has dealt with: a card was made for them, or they were skipped on purpose."""
+        return {row["folder"] for row in self._db.query("SELECT folder FROM production_batch_seen WHERE batch_id = ?", (batch_id,))}
+
+    def mark_seen(self, batch_id: int, folders: list[str], at: str) -> None:
+        self._db.executemany("INSERT OR IGNORE INTO production_batch_seen (batch_id, folder, seen_at) VALUES (?, ?, ?)", [(batch_id, folder, at) for folder in folders])
+
+    def set_pipeline(self, batch_id: int, pipeline_id: int) -> None:
+        self._db.execute("UPDATE production_batches SET pipeline_id = ? WHERE id = ?", (pipeline_id, batch_id))
+
+    def by_pipeline(self, pipeline_id: int) -> list[Batch]:
+        return [self._batch(row) for row in self._db.query("SELECT * FROM production_batches WHERE pipeline_id = ? ORDER BY id", (pipeline_id,))]
 
     def list(self) -> list[Batch]:
         return [self._batch(row) for row in self._db.query("SELECT * FROM production_batches ORDER BY id")]
@@ -41,36 +70,92 @@ class BatchRepository:
     def _batch(row) -> Batch:  # noqa: ANN001
         return Batch(
             id=row["id"], name=row["name"], input_folder=row["input_folder"], run_on=row["run_on"],
-            steps=[StageStep(**step) for step in json.loads(row["steps"])],
-            output_root=row["output_root"], created_at=row["created_at"],
+            pipeline_id=row["pipeline_id"], steps=[StageStep(**step) for step in json.loads(row["steps"])],
+            output_root=row["output_root"], folder_template=row["folder_template"], created_at=row["created_at"], folder_pattern=row["folder_pattern"],
+            auto_run=bool(row["auto_run"]), ignore_subfolders=bool(row["ignore_subfolders"]),
+            watching=bool(row["watching"]), watch_interval_minutes=row["watch_interval_minutes"], watch_settle_minutes=row["watch_settle_minutes"],
+            watch_max_per_check=row["watch_max_per_check"], watch_last_checked_at=row["watch_last_checked_at"], watch_last_error=row["watch_last_error"],
+            watch_waiting=json.loads(row["watch_waiting"]),
         )
 
 
-class PassRepository:
+class RunRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def create(self, batch_id: int, now: str, overrides: dict[str, dict] | None = None) -> Pass:
+    def create(self, batch_id: int, now: str) -> Run:
         cursor = self._db.execute(
-            "INSERT INTO production_passes (batch_id, number, overrides, created_at) "
-            "VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM production_passes WHERE batch_id = ?), ?, ?)",
-            (batch_id, batch_id, json.dumps(overrides or {}), now),
+            "INSERT INTO production_runs (batch_id, number, created_at) "
+            "VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM production_runs WHERE batch_id = ?), ?)",
+            (batch_id, batch_id, now),
+        )
+        return self.get(cursor.lastrowid)  # type: ignore[return-value]
+
+    def get(self, run_id: int) -> Run | None:
+        rows = self._db.query("SELECT * FROM production_runs WHERE id = ?", (run_id,))
+        return self._run(rows[0]) if rows else None
+
+    def latest(self, batch_id: int) -> Run | None:
+        rows = self._db.query("SELECT * FROM production_runs WHERE batch_id = ? ORDER BY number DESC LIMIT 1", (batch_id,))
+        return self._run(rows[0]) if rows else None
+
+    def for_batch(self, batch_id: int) -> list[Run]:
+        return [self._run(row) for row in self._db.query("SELECT * FROM production_runs WHERE batch_id = ? ORDER BY number", (batch_id,))]
+
+    def delete_except(self, batch_id: int, keep_run_id: int) -> None:
+        """Removes the batch's other runs. Their cards and logs go with them; output files on disk stay."""
+        self._db.execute("DELETE FROM production_runs WHERE batch_id = ? AND id != ?", (batch_id, keep_run_id))
+
+    @staticmethod
+    def _run(row) -> Run:  # noqa: ANN001
+        return Run(id=row["id"], batch_id=row["batch_id"], number=row["number"], created_at=row["created_at"])
+
+
+class PassRepository:
+    """The cards of production. A card is one folder of work in a run; the name 'pass' stays in the code."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    @property
+    def db(self) -> Database:
+        return self._db
+
+    def create(self, batch_id: int, now: str, overrides: dict[str, dict] | None = None, *, run_id: int | None = None, folder: str = "",
+               status: str = "queued") -> Pass:
+        """A card made without a run goes into a new run of its own, so it is still on the board."""
+        if run_id is None:
+            run_id = RunRepository(self._db).create(batch_id, now).id
+        cursor = self._db.execute(
+            "INSERT INTO production_cards (batch_id, run_id, folder, number, overrides, created_at, status) "
+            "VALUES (?, ?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM production_cards WHERE batch_id = ?), ?, ?, ?)",
+            (batch_id, run_id, folder, batch_id, json.dumps(overrides or {}), now, status),
         )
         return self.get(cursor.lastrowid)  # type: ignore[return-value]
 
     def get(self, pass_id: int) -> Pass | None:
-        rows = self._db.query("SELECT * FROM production_passes WHERE id = ?", (pass_id,))
+        rows = self._db.query("SELECT * FROM production_cards WHERE id = ?", (pass_id,))
         return self._pass(rows[0]) if rows else None
 
+    def folders(self) -> list[str]:
+        """The folder of every card in the database."""
+        return [row["folder"] for row in self._db.query("SELECT DISTINCT folder FROM production_cards WHERE folder != ''")]
+
     def for_batch(self, batch_id: int) -> list[Pass]:
-        return self._many("SELECT * FROM production_passes WHERE batch_id = ? ORDER BY number", (batch_id,))
+        return self._many("SELECT * FROM production_cards WHERE batch_id = ? ORDER BY number", (batch_id,))
+
+    def for_run(self, run_id: int) -> list[Pass]:
+        return self._many("SELECT * FROM production_cards WHERE run_id = ? ORDER BY number", (run_id,))
+
+    def delete(self, pass_id: int) -> None:
+        self._db.execute("DELETE FROM production_cards WHERE id = ?", (pass_id,))  # its logs go with it; output files stay
 
     def queued(self) -> list[Pass]:
-        # Oldest first. A pass put back in the queue after a block keeps its place.
-        return self._many("SELECT * FROM production_passes WHERE status = 'queued' ORDER BY id")
+        # Oldest first. A card put back in the queue after a block keeps its place.
+        return self._many("SELECT * FROM production_cards WHERE status = 'queued' ORDER BY id")
 
     def running(self) -> list[Pass]:
-        return self._many("SELECT * FROM production_passes WHERE status = 'running' ORDER BY id")
+        return self._many("SELECT * FROM production_cards WHERE status = 'running' ORDER BY id")
 
     def update(self, pass_id: int, only_if_status: PassStatus | None = None, **fields) -> Pass | None:  # noqa: ANN003
         """Change a pass. With only_if_status the change is applied only while the pass is still in that
@@ -84,7 +169,7 @@ class PassRepository:
             values = [self._encode(name, value) for name, value in fields.items()]
             assignments = ", ".join(f"{name} = ?" for name in fields)
             guard, extra = (" AND status = ?", (only_if_status,)) if only_if_status else ("", ())
-            cursor = self._db.execute(f"UPDATE production_passes SET {assignments} WHERE id = ?{guard}", (*values, pass_id, *extra))
+            cursor = self._db.execute(f"UPDATE production_cards SET {assignments} WHERE id = ?{guard}", (*values, pass_id, *extra))
             if cursor.rowcount == 0 and only_if_status:
                 return None
         updated = self.get(pass_id)
@@ -104,9 +189,12 @@ class PassRepository:
     @staticmethod
     def _pass(row) -> Pass:  # noqa: ANN001
         return Pass(
-            id=row["id"], batch_id=row["batch_id"], number=row["number"], status=row["status"],
+            id=row["id"], batch_id=row["batch_id"], run_id=row["run_id"], folder=row["folder"], number=row["number"], status=row["status"],
             stage_index=row["stage_index"], stage_key=row["stage_key"], blocked_reason=row["blocked_reason"],
-            blocked_choices=json.loads(row["blocked_choices"]), overrides=json.loads(row["overrides"]),
+            blocked_choices=json.loads(row["blocked_choices"]), blocked_items=json.loads(row["blocked_items"]), overrides=json.loads(row["overrides"]),
+            steps_used=[StageStep(**step) for step in json.loads(row["steps_used"])],
+            stages=[StageRun(**stage) for stage in json.loads(row["stages"])],
+            resume_at=row["resume_at"],
             error=row["error"], output=VideoData.model_validate_json(row["output"]) if row["output"] else None,
             created_at=row["created_at"], started_at=row["started_at"], finished_at=row["finished_at"],
         )
@@ -119,12 +207,16 @@ class LogRepository:
     def add_many(self, pass_id: int, kind: LogKind, rows: list[tuple[str, str]]) -> None:
         """rows are (time, text) pairs."""
         self._db.executemany(
-            "INSERT INTO production_logs (pass_id, kind, at, text) VALUES (?, ?, ?, ?)", [(pass_id, kind, at, text) for at, text in rows]
+            "INSERT INTO production_logs (card_id, kind, at, text) VALUES (?, ?, ?, ?)", [(pass_id, kind, at, text) for at, text in rows]
         )
 
     def clear(self, pass_id: int) -> None:
-        self._db.execute("DELETE FROM production_logs WHERE pass_id = ?", (pass_id,))
+        self._db.execute("DELETE FROM production_logs WHERE card_id = ?", (pass_id,))
 
     def for_pass(self, pass_id: int, kind: LogKind) -> list[str]:
-        rows = self._db.query("SELECT text FROM production_logs WHERE pass_id = ? AND kind = ? ORDER BY id", (pass_id, kind))
-        return [row["text"] for row in rows]
+        return [at_text[1] for at_text in self.entries(pass_id, kind)]
+
+    def entries(self, pass_id: int, kind: LogKind) -> list[tuple[str, str]]:
+        """(time, text) pairs in the order they were written."""
+        rows = self._db.query("SELECT at, text FROM production_logs WHERE card_id = ? AND kind = ? ORDER BY id", (pass_id, kind))
+        return [(row["at"], row["text"]) for row in rows]

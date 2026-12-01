@@ -1,0 +1,58 @@
+import { Button } from '../../../shared/components/ui/Button';
+import { Toggle } from '../../../shared/components/ui/Toggle';
+import type { BrowseResult } from '../../../shared/lib/types';
+import { outputBeside, type SettingsForm } from '../../lib/presets';
+import type { Defaults, PipelineChoice } from '../../lib/types';
+import { FolderField } from './FolderField';
+import { FolderNameField } from './FolderNameField';
+import { Select } from './Select';
+
+export interface BatchSettingsFieldsProps {
+  value: SettingsForm;
+  onChange: (patch: Partial<SettingsForm>) => void;
+  defaults: Defaults;
+  /** The switched-on pipelines. The steps themselves are edited on the Pipeline tab. */
+  pipelines: PipelineChoice[];
+  onManagePipelines?: () => void;
+  browse: (path?: string) => Promise<BrowseResult>;
+  /** Shows the auto run switch. Watches do not have one: the batches they make always run. */
+  showAutoRun?: boolean;
+  /** Shows the folder name field. Watches do not have one: the batches they make use the default name. */
+  showFolderTemplate?: boolean;
+  /** The batch's input folder: the default output folder sits beside it. */
+  inputFolder?: string;
+}
+
+/** What every batch in the form shares: its pipeline, where it runs and where the result goes. */
+export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '' }: BatchSettingsFieldsProps) {
+  return (
+    <>
+      {pipelines.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-2 px-4 py-3">
+          <p className="text-small text-text-2">No pipelines are switched on yet. Make or switch one on first.</p>
+          {onManagePipelines ? <Button onClick={onManagePipelines}>Manage pipelines</Button> : null}
+        </div>
+      ) : (
+        <Select label="Pipeline" value={value.pipelineId === null ? '' : String(value.pipelineId)} onChange={(id) => onChange({ pipelineId: id === '' ? null : Number(id) })}>
+          <option value="">Choose a pipeline</option>
+          {pipelines.map((pipeline) => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}
+        </Select>
+      )}
+      <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
+        <option value="any">Any worker</option>
+        {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
+      </Select>
+      <FolderField label="Output folder" value={value.outputRoot} onChange={(outputRoot) => onChange({ outputRoot })} browse={browse} placeholder={outputBeside(inputFolder) || defaults.outputRoot} />
+      <p className="text-small text-text-2">Leave the output folder empty to use an “output” folder beside the input folder. It must be new or empty, and separate from the input folder.</p>
+      {showFolderTemplate ? <FolderNameField value={value.folderTemplate} onChange={(folderTemplate) => onChange({ folderTemplate })} outputRoot={value.outputRoot} /> : null}
+      {showAutoRun ? (
+        <label className="flex items-center gap-3 text-small text-text-2">
+          <Toggle label="Auto run" checked={value.autoRun} onChange={(autoRun) => onChange({ autoRun })} />
+          <span>
+            <span className="font-semibold text-text">Auto run</span> · {value.autoRun ? 'the cards start as soon as the batch is made' : 'the cards wait until you start them'}
+          </span>
+        </label>
+      ) : null}
+    </>
+  );
+}

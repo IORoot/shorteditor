@@ -1,0 +1,109 @@
+"""Where a card can start a run, and why a stage has changed since it last ran. Used by the card's stage list and by the runs themselves."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from typing import NamedTuple
+
+from .catalog import StageLibrary
+from .models import StageRun
+from .pieces import PiecesData, VideoData
+from .stage_api import StageError, StageStep
+from .stages import cut_versions
+from .validation import build_settings
+
+# settings for one run only: left out of the fingerprint, so a send again or a picked version does not count as a change
+ONE_RUN = ("resend", "use_stored_once", "picks", "caption_override", "choice")
+
+
+class StartPoints(NamedTuple):
+    allowed: list[bool]  # per enabled stage: can a run start here
+    reasons: list[str | None]  # per stage: why it can't, or None when it can
+    changed: list[bool]  # per stage: its settings or cut-point choice no longer match the last run
+
+
+def fingerprint(settings: dict, choices: dict) -> str:
+    """What a stage ran with: its settings without the one-run fields, and the cut-point version each clip used."""
+    payload = {"settings": {name: value for name, value in settings.items() if name not in ONE_RUN}, "choices": choices}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def recorded_choices(details: dict | None) -> dict[str, int]:
+    """The cut-point version each clip used in a stage's last run (Detect action keeps these in its details)."""
+    rows = (details or {}).get("versions") or []
+    return {row["clipKey"]: row["version"] for row in rows if row.get("clipKey") and row.get("version") is not None}
+
+
+def current_choices(root: str, card_id: int, recorded: dict) -> dict[str, int]:
+    """The cut-point version each of those clips uses now: the one the card chose, or the newest one."""
+    now = {}
+    for key in recorded:
+        chosen = cut_versions.selected(root, key, card_id)
+        if chosen is None:
+            stored = cut_versions.list_versions(root, key)
+            chosen = stored[-1]["number"] if stored else None
+        now[key] = chosen
+    return now
+
+
+def settings_dict(stage, step: StageStep, overrides: dict) -> dict | None:  # noqa: ANN001
+    """The merged settings a stage runs with, or None when they are not valid."""
+    try:
+        return build_settings(stage, {**step.settings, **overrides.get(step.key, {})}).model_dump(mode="json", by_alias=True)
+    except StageError:
+        return None
+
+
+def output_problem(row: StageRun) -> str | None:
+    """Why a stage's saved output cannot feed the next stage, or None when it can."""
+    output = row.output if row.output is not None else row.video  # a row from before outputs were kept has only its video
+    if output is None:
+        return f"The saved output of {row.title} is missing. Run the whole card again"
+    files = [output.path] if isinstance(output, VideoData) else sorted({piece.clip for piece in output.items})
+    if not all(os.path.isfile(path) for path in files):
+        return f"A file of {row.title}'s saved output is gone. Run the whole card again"
+    return None
+
+
+def start_points(status: str, card_id: int, overrides: dict, stages: list[StageRun], steps: list[StageStep],
+                 library: StageLibrary, cut_root: str) -> StartPoints:
+    """Per enabled stage of a card's own copy of its stages: can a run start there, and why not. Uses the card's latest run only."""
+    active = [step for step in steps if step.enabled]
+    titles = [library.registry.get(step.key).title if library.known(step.key) else step.key for step in active]
+    changed = [False] * len(active)
+    for index, step in enumerate(active):
+        row = stages[index] if index < len(stages) else None
+        if row is None or row.status != "done" or not library.known(step.key):
+            continue
+        values = settings_dict(library.registry.get(step.key), step, overrides)
+        if values is None:
+            continue
+        now = fingerprint(values, current_choices(cut_root, card_id, recorded_choices(row.details)))
+        changed[index] = row.fingerprint is None or now != row.fingerprint  # a row from before fingerprints were kept has nothing to match
+    reasons: list[str | None] = []
+    for index in range(len(active)):
+        reasons.append(_refusal(status, index, stages, active, titles, changed))
+    return StartPoints([reason is None for reason in reasons], reasons, changed)
+
+
+def _refusal(status: str, index: int, stages: list[StageRun], active: list[StageStep], titles: list[str], changed: list[bool]) -> str | None:
+    if status in ("queued", "running"):
+        return f"A {status} card cannot run from a stage"
+    if index == 0:
+        return None  # the first stage is always a start point
+    if len(stages) <= index:
+        return f"The last run did not reach {titles[index]}"
+    if [row.key for row in stages[:index + 1]] != [step.key for step in active[:index + 1]]:
+        return "The pipeline changed since the earlier stages ran. Run the whole card again"
+    for earlier in range(index):
+        if stages[earlier].status != "done":
+            return f"{titles[earlier]} did not finish in the last run"
+    problem = output_problem(stages[index - 1])
+    if problem:
+        return problem
+    for earlier in range(index):
+        if changed[earlier]:
+            return f"{titles[earlier]} changed since the last run"
+    return None

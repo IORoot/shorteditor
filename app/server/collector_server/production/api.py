@@ -2,65 +2,163 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import Batch, BatchCard, BatchCreate, BatchDetail, LogKind, LogLines, Pass, Resolve, RunAgain, StageInfo, ValidateRequest, ValidateResult
-from .service import InvalidInputError, NotFoundError, ProductionService, StateError
+from .models import Approval, CutResend, CutVersionChoice, RerunFrom, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from collector_server.shared.errors import guarded
+
+from .service import ProductionService
 
 
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
+StageKey = Annotated[str, Path(min_length=1, max_length=80)]
 
 
 def build_router(service: ProductionService) -> APIRouter:
     router = APIRouter(prefix="/api/production")
 
-    def guarded(call):  # noqa: ANN001, ANN202 - turn the service's errors into HTTP answers
-        try:
-            return call()
-        except NotFoundError as error:
-            raise HTTPException(status_code=404, detail=str(error)) from error
-        except StateError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
-        except InvalidInputError as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
+    @router.get("/defaults", response_model=Defaults)
+    def defaults() -> Defaults:
+        return service.defaults()
 
-    @router.get("/stages", response_model=list[StageInfo])
-    def stages() -> list[StageInfo]:
-        return service.stages()
+    @router.get("/passes/{pass_id}/still")
+    def still(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)], at: Annotated[float, Query(ge=0, allow_inf_nan=False)]) -> FileResponse:
+        return FileResponse(guarded(lambda: service.still_path(pass_id, clip, at)), media_type="image/jpeg")
 
-    @router.post("/pipelines/validate", response_model=ValidateResult)
-    def validate(request: ValidateRequest) -> ValidateResult:
-        return ValidateResult(errors=service.check_pipeline(request.steps))
+    @router.post("/passes/{pass_id}/cut-versions", response_model=Pass)
+    def choose_cut_version(pass_id: Id, body: CutVersionChoice) -> Pass:
+        return guarded(lambda: service.select_cut_version(pass_id, body.clip, body.version, body.confirm))
+
+    @router.post("/passes/{pass_id}/cut-versions/resend", response_model=Pass)
+    def resend_cuts(pass_id: Id, body: CutResend) -> Pass:
+        return guarded(lambda: service.resend_cuts(pass_id, body.clip, body.confirm))
+
+    @router.put("/passes/{pass_id}/trims", response_model=Pass)
+    def save_trims(pass_id: Id, body: TrimsSave) -> Pass:
+        return guarded(lambda: service.save_trims(pass_id, body.clip, body.trims))
+
+    @router.delete("/passes/{pass_id}/trims/{clip}", response_model=Pass)
+    def reset_trims(pass_id: Id, clip: Annotated[str, Path(min_length=1, max_length=260)]) -> Pass:
+        return guarded(lambda: service.reset_trims(pass_id, clip))
+
+    @router.get("/passes/{pass_id}/stages/{stage_key}/settings")
+    def stage_settings(pass_id: Id, stage_key: StageKey) -> dict:
+        return guarded(lambda: service.stage_settings(pass_id, stage_key))
+
+    @router.put("/passes/{pass_id}/stages/{stage_key}/settings", response_model=Pass)
+    def save_stage_settings(pass_id: Id, stage_key: StageKey, body: StageSettingsSave) -> Pass:
+        return guarded(lambda: service.save_stage_settings(pass_id, stage_key, body.changes))
+
+    @router.delete("/passes/{pass_id}/stages/{stage_key}/settings", response_model=Pass)
+    def reset_stage_settings(pass_id: Id, stage_key: StageKey) -> Pass:
+        return guarded(lambda: service.reset_stage_settings(pass_id, stage_key))
+
+    @router.delete("/passes/{pass_id}/stages/{stage_key}/settings/{field}", response_model=Pass)
+    def reset_stage_setting(pass_id: Id, stage_key: StageKey, field: Annotated[str, Path(min_length=1, max_length=80)]) -> Pass:
+        return guarded(lambda: service.reset_stage_settings(pass_id, stage_key, field))
+
+    @router.get("/passes/{pass_id}/clip")
+    def clip(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)]) -> FileResponse:
+        return FileResponse(guarded(lambda: service.clip_path(pass_id, clip)), media_type="video/mp4")
+
+    @router.get("/passes/{pass_id}/output")
+    def output(pass_id: Id) -> FileResponse:
+        return FileResponse(guarded(lambda: service.output_path(pass_id)), media_type="video/mp4")
+
+    @router.get("/passes/{pass_id}/thumbnail")
+    def card_thumbnail(pass_id: Id) -> FileResponse:
+        return FileResponse(guarded(lambda: service.card_thumbnail_path(pass_id)), media_type="image/jpeg")
+
+    @router.get("/batches/{batch_id}/thumbnail")
+    def thumbnail(batch_id: Id) -> FileResponse:
+        return FileResponse(guarded(lambda: service.thumbnail_path(batch_id)), media_type="image/jpeg")
+
+    @router.get("/exports", response_model=list[ExportRecord])
+    def exports() -> list[ExportRecord]:
+        return service.exports()
+
+    @router.get("/passes/{pass_id}/export", response_model=ExportRecord | None)
+    def export(pass_id: Id) -> ExportRecord | None:
+        return guarded(lambda: service.export_for_pass(pass_id))
+
+    @router.get("/passes/{pass_id}/queued-export", response_model=ExportRecord | None)
+    def queued_export(pass_id: Id) -> ExportRecord | None:
+        return guarded(lambda: service.queued_export_for_pass(pass_id))
+
+    @router.get("/pipelines", response_model=list[PipelineChoice])
+    def pipelines() -> list[PipelineChoice]:
+        return service.pipelines_for_choice()
 
     @router.get("/batches", response_model=list[BatchCard])
     def cards() -> list[BatchCard]:
         return service.cards()
 
+    @router.get("/batch-list", response_model=list[BatchListItem])
+    def batch_list() -> list[BatchListItem]:
+        return service.batch_list()
+
+    @router.patch("/batches/{batch_id}", response_model=Batch)
+    def update_batch(batch_id: Id, request: BatchUpdate) -> Batch:
+        return guarded(lambda: service.update_batch(batch_id, request.name, request.output_root, request.auto_run, request.folder_template, request.pipeline_id, request.run_on,
+                                                                  request.watching, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check))
+
+    @router.post("/batches/delete", response_model=BatchesDeleted)
+    def delete_batches(request: BatchesDelete) -> BatchesDeleted:
+        return BatchesDeleted(deleted=guarded(lambda: service.delete_batches(request.batch_ids)))
+
     @router.post("/batches", response_model=Batch, status_code=201)
     def create(request: BatchCreate) -> Batch:
-        return guarded(lambda: service.create_batch(request.name, request.input_folder, request.steps, request.run_on, request.output_root))
+        return guarded(lambda: service.create_batch(request.name, request.input_folder, request.pipeline_id, request.run_on, request.output_root, auto_run=request.auto_run, folder_template=request.folder_template))
+
+    @router.post("/folders/preview", response_model=FolderPreview)
+    def preview_folders(request: FolderPreviewRequest) -> FolderPreview:
+        return guarded(lambda: service.preview_folders(request.parent_folder, request.pattern, request.output_root))
+
+    @router.post("/batches/bulk", response_model=BulkResult, status_code=201)
+    def create_bulk(request: BulkCreate) -> BulkResult:
+        return guarded(lambda: service.create_batches(request))
 
     @router.get("/batches/{batch_id}", response_model=BatchDetail)
     def detail(batch_id: Id) -> BatchDetail:
         batch, passes = guarded(lambda: service.detail(batch_id))
         return BatchDetail(batch=batch, passes=passes)
 
-    @router.post("/batches/{batch_id}/passes", response_model=Pass, status_code=201)
-    def run_again(batch_id: Id, request: RunAgain) -> Pass:
-        return guarded(lambda: service.run_again(batch_id, request.steps))
+    @router.post("/batches/{batch_id}/runs", response_model=BatchDetail, status_code=201)
+    def run_again(batch_id: Id, request: RunAgain) -> BatchDetail:
+        guarded(lambda: service.run_again(batch_id, request.pipeline_id))
+        batch, cards = guarded(lambda: service.detail(batch_id))
+        return BatchDetail(batch=batch, passes=cards)
+
+    @router.post("/batches/actions", response_model=ActionResults)
+    def batch_actions(request: ActionRequest) -> ActionResults:
+        return ActionResults(results=service.batch_actions(request.ids, request.action))
+
+    @router.post("/passes/actions", response_model=ActionResults)
+    def card_actions(request: ActionRequest) -> ActionResults:
+        return ActionResults(results=service.card_actions(request.ids, request.action))
 
     @router.post("/passes/{pass_id}/resolve", response_model=Pass)
     def resolve(pass_id: Id, request: Resolve) -> Pass:
-        return guarded(lambda: service.resolve_block(pass_id, request.choice))
+        return guarded(lambda: service.resolve_block(pass_id, request.choice, request.picks, request.caption))
+
+    @router.post("/passes/{pass_id}/rerun-from", response_model=Pass)
+    def rerun_from(pass_id: Id, request: RerunFrom) -> Pass:
+        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, source=request.source, previous_cut=request.previous_cut))
+
+    @router.get("/passes/{pass_id}/sources")
+    def sources(pass_id: Id) -> dict:
+        return guarded(lambda: service.source_choices(pass_id))
 
     @router.post("/passes/{pass_id}/approve", response_model=StageHandoff)
-    def approve(pass_id: Id) -> StageHandoff:
-        return guarded(lambda: service.approve(pass_id))
+    def approve(pass_id: Id, request: Approval | None = None) -> StageHandoff:
+        return guarded(lambda: service.approve(pass_id, request.confirm if request else False))
 
     @router.get("/passes/{pass_id}/logs", response_model=LogLines)
     def logs(pass_id: Id, kind: LogKind) -> LogLines:
-        return LogLines(lines=guarded(lambda: service.logs(pass_id, kind)))
+        entries = guarded(lambda: service.log_entries(pass_id, kind))
+        return LogLines(lines=[text for _, text in entries], entries=[LogEntry(at=at, text=text) for at, text in entries])
 
     return router
