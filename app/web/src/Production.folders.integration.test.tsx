@@ -31,6 +31,12 @@ function folderServer() {
     if (url === '/api/production/batch-list' && method === 'GET') return json(listRowsFor(state.cards));
     if (url === '/api/production/defaults') return json({ outputRoot: '/Volumes/Edit/production_output', workers: [{ id: 'local', label: 'This computer' }] });
     if (url === '/api/production/pipelines') return json([{ id: 1, name: 'Join clips', stageCount: 5 }]);
+    // the batch the page shows beside its sidebar: its board is read by id
+    const batch = /^\/api\/production\/batches\/(\d+)$/.exec(url);
+    if (batch && method === 'GET') {
+      const name = state.cards.find((card) => card.batchId === Number(batch[1]))?.name ?? 'Batch';
+      return json({ batch: { id: Number(batch[1]), name, inputFolder: '/clips', steps: [], runOn: 'any', outputRoot: '/out', createdAt: '' }, passes: [] });
+    }
     if (url === '/api/production/folders/preview') return state.previewError ? json({ detail: state.previewError }, 422) : json(state.preview);
     if (url === '/api/production/batches/bulk') {
       // one batch for the parent folder, with a card for each folder that will be created
@@ -51,7 +57,8 @@ function folderServer() {
 async function openProduction() {
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Production' }));
-  await screen.findByRole('heading', { name: 'Production', level: 1 });
+  // Production has no page heading since the batch sidebar and board were combined; its sidebar landmark is the sign it has loaded.
+  await screen.findByRole('complementary', { name: 'Batches' });
 }
 
 const settledPreview = () => ({
