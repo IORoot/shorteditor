@@ -125,16 +125,32 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
   const unchanged = sameRanges(draft, row.trims.length > 0 ? row.trims : row.parts);
 
   return (
-    <section aria-label="Clip editor" className="flex min-w-0 flex-col gap-4">
-      <div className="flex min-w-0 items-start justify-between gap-3">
+    <section aria-label="Clip editor" className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div role="region" aria-label="Clip player" className="flex min-w-0 flex-col gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 title={row.name} className="truncate text-body font-semibold">{row.name}</h2>
           <p className="text-caption text-text-2">{seconds(row.length)} long · {draft.length} {draft.length === 1 ? 'part' : 'parts'} in the render</p>
         </div>
-        <Button onClick={onClose}>Back to output</Button>
+
+        <video ref={video} controls preload="metadata" src={api.clipUrl(passId, row.name)} className="h-[min(70vh,640px)] w-full rounded-xl bg-black" />
+
+        <TrimTimeline
+          length={row.length}
+          aiParts={row.parts}
+          draft={draft}
+          selected={selected}
+          disabled={locked}
+          onChange={setDraft}
+          onSelect={setSelected}
+          onRefused={setError}
+        />
+        <p className="text-caption text-text-3">Drag across empty space to add a part. Drag a blue box's ends to move them. Select a part and press Delete to remove it. Dashed outlines are the AI's parts.</p>
       </div>
 
-      <video ref={video} controls preload="metadata" src={api.clipUrl(passId, row.name)} className="max-h-[260px] w-full rounded-xl bg-black" />
+      <div role="region" aria-label="Clip settings" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5">
+        <div className="flex justify-end">
+          <Button onClick={onClose}>Back to output</Button>
+        </div>
 
       <div role="group" aria-label="Parts shown" className="flex flex-wrap gap-1.5">
         {([['ai', 'AI parts'], ['mine', 'My trims'], ['whole', 'Whole clip']] as [Basis, string][]).map(([value, label]) => (
@@ -150,18 +166,6 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
           </button>
         ))}
       </div>
-
-      <TrimTimeline
-        length={row.length}
-        aiParts={row.parts}
-        draft={draft}
-        selected={selected}
-        disabled={locked}
-        onChange={setDraft}
-        onSelect={setSelected}
-        onRefused={setError}
-      />
-      <p className="text-caption text-text-3">Drag across empty space to add a part. Drag a blue box's ends to move them. Select a part and press Delete to remove it. Dashed outlines are the AI's parts.</p>
 
       <div className="flex flex-wrap gap-2">
         <Button disabled={locked} onClick={markStart}>Start at playhead</Button>
@@ -230,6 +234,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
           Save trims
         </Button>
         <Button disabled={locked || row.trims.length === 0} onClick={reset}>Reset to AI</Button>
+      </div>
       </div>
     </section>
   );

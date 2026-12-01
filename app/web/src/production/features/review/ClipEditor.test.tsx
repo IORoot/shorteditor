@@ -26,6 +26,21 @@ describe('ClipEditor', () => {
     expect(document.querySelector('video')).toHaveAttribute('src', '/api/production/passes/9/clip?clip=a.mp4');
   });
 
+  it('puts the player with the timeline under it on the left, and the clip settings in a right-hand region', () => {
+    setup();
+    const player = screen.getByRole('region', { name: 'Clip player' });
+    const settings = screen.getByRole('region', { name: 'Clip settings' });
+    const video = document.querySelector('video') as HTMLElement;
+    const timeline = screen.getByRole('group', { name: 'Clip timeline' });
+    expect(player).toContainElement(video);
+    expect(player).toContainElement(timeline);
+    expect(settings).toContainElement(screen.getByRole('list', { name: 'Parts list' }));
+    expect(settings).toContainElement(screen.getByRole('button', { name: 'Save trims' }));
+    expect(settings).not.toContainElement(video);
+    // the player comes first, and the timeline follows it
+    expect(video.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('starts from the trims of its own when it has some', () => {
     setup({ trims: [{ start: 1, end: 3 }] });
     expect(screen.getByRole('button', { name: 'My trims' })).toHaveAttribute('aria-pressed', 'true');

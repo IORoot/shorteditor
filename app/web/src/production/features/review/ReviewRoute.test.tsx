@@ -160,6 +160,8 @@ describe('ReviewRoute', () => {
     // the clip list row (inside its list item), not the timeline's bar for the same video
     fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li')) as HTMLElement);
     expect(await screen.findByRole('region', { name: 'Clip editor' })).toHaveTextContent('class_01.mp4');
+    // the editor takes the full width, so it is not in the output column beside the clips
+    expect(screen.queryByRole('complementary')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back to output' }));
     expect(screen.queryByRole('region', { name: 'Clip editor' })).toBeNull();
     expect(screen.getByRole('complementary', { name: 'Output' })).toBeInTheDocument();

@@ -126,10 +126,12 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
       {flow}
       {timeline ? <div className="min-w-0">{timeline}</div> : null}
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
+      {editor ? <div className="min-w-0">{editor}</div> : null}
+
+      <div className={editor ? 'grid min-w-0 gap-4' : 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]'}>
         <div className="min-w-0">{clips}</div>
-        <aside aria-label={editor ? 'Clip' : 'Output'} className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5">
-          {editor ? editor : (
+        {editor ? null : (
+        <aside aria-label="Output" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5">
             <>
           {card.status === 'running' || card.status === 'queued' ? <p className="text-small text-text-2">{progress(card)}</p> : null}
           {finished && card.output ? (
@@ -162,8 +164,8 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
             </div>
           ) : null}
             </>
-          )}
         </aside>
+        )}
       </div>
 
       {logs ? <div className="min-w-0">{logs}</div> : null}
