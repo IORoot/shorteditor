@@ -1,8 +1,8 @@
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { FormField } from '../../../shared/components/ui/FormField';
-import { SegmentedControl } from '../../../shared/components/ui/SegmentedControl';
-import { Toggle } from '../../../shared/components/ui/Toggle';
+import { FormField } from '../ui/FormField';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Toggle } from '../ui/Toggle';
 import { fieldsOf, toText, type Field } from '../../lib/schemaForm';
 import { PairsEditor } from './PairsEditor';
 import { PostizChannelsField, PostizFolderField, PostizPipelineField, type ChannelChoice } from './PostizPickers';

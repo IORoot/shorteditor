@@ -5,14 +5,14 @@ import { useAction } from '../../../shared/hooks/useAction';
 import { useDebouncedValue } from '../../../shared/hooks/useDebouncedValue';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import type { PipelineApi } from '../../lib/api';
-import { fromText, type Field } from '../../lib/schemaForm';
+import { fromText, type Field } from '../../../shared/lib/schemaForm';
 import { addStage, moveTo, setEnabled, setSetting, titleOf } from '../../lib/steps';
 import type { PipelineDetail, StageInfo, StageStep, UsageItem } from '../../lib/types';
 import { ChecksPanel } from './ChecksPanel';
 import { RecentBatches } from './RecentBatches';
 import { StageColumn, type Row } from './StageColumn';
 import { StageLibraryDialog } from './StageLibraryDialog';
-import { StageSettings } from './StageSettings';
+import { StageSettings } from '../../../shared/components/stage/StageSettings';
 
 type EditorApi = Pick<PipelineApi, 'get' | 'template' | 'stages' | 'check' | 'create' | 'save' | 'duplicate' | 'deletePipeline'>;
 

@@ -2,7 +2,7 @@ import { GripVertical, Plus } from 'lucide-react';
 import { Fragment, useRef, useState } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import { Toggle } from '../../../shared/components/ui/Toggle';
-import { iconOf, summaryFor } from '../../lib/stageMeta';
+import { iconOf, summaryFor } from '../../../shared/lib/stageMeta';
 import { titleOf } from '../../lib/steps';
 import type { StageInfo, StageStep } from '../../lib/types';
 
