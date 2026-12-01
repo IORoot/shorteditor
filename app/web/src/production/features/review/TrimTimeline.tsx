@@ -1,9 +1,12 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { snapToFrame } from '../../lib/frames';
 import { addRange, dragEdge, removeRange, type Range } from '../../lib/trims';
 
 export interface TrimTimelineProps {
   /** The clip's length in seconds. */
   length: number;
+  /** The clip's frame rate: handles snap to whole frames. Null when unknown, and then nothing snaps. */
+  fps: number | null;
   /** The AI's parts, shown as outlines for reference. */
   aiParts: Range[];
   /** The parts the render will use, edited here. */
@@ -13,6 +16,8 @@ export interface TrimTimelineProps {
   onChange: (draft: Range[]) => void;
   onSelect: (index: number | null) => void;
   onRefused: (message: string) => void;
+  /** Called with the frame a dragged handle is on, so the player can show it. */
+  onScrub?: (seconds: number) => void;
 }
 
 type Gesture = { kind: 'edge'; index: number; edge: 'start' | 'end' } | { kind: 'add'; anchor: number; now: number } | null;
@@ -23,14 +28,14 @@ const pct = (value: number, length: number) => `${(value / length) * 100}%`;
  * One clip as a strip: the AI's parts as outlines, your parts as blue boxes with handles at their ends.
  * Drag across empty space to add a part, drag a handle to move a start or end, and press Delete on a selected part to remove it.
  */
-export function TrimTimeline({ length, aiParts, draft, selected, disabled, onChange, onSelect, onRefused }: TrimTimelineProps) {
+export function TrimTimeline({ length, fps, aiParts, draft, selected, disabled, onChange, onSelect, onRefused, onScrub }: TrimTimelineProps) {
   const track = useRef<HTMLDivElement>(null);
   const [gesture, setGesture] = useState<Gesture>(null);
 
   const secondsAt = (clientX: number) => {
     const rect = track.current!.getBoundingClientRect();
     const fraction = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
-    return Math.min(Math.max(fraction * length, 0), length);
+    return snapToFrame(fraction * length, fps, length);
   };
 
   const down = (event: PointerEvent<HTMLDivElement>) => {
@@ -56,8 +61,10 @@ export function TrimTimeline({ length, aiParts, draft, selected, disabled, onCha
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (!gesture) return;
     const at = secondsAt(event.clientX);
-    if (gesture.kind === 'edge') onChange(dragEdge(draft, gesture.index, gesture.edge, at, length));
-    else setGesture({ ...gesture, now: at });
+    if (gesture.kind === 'edge') {
+      onChange(dragEdge(draft, gesture.index, gesture.edge, at, length));
+      onScrub?.(at);
+    } else setGesture({ ...gesture, now: at });
   };
 
   const up = (event: PointerEvent<HTMLDivElement>) => {

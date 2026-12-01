@@ -25,6 +25,16 @@ describe('clipRows', () => {
     expect(clipRows(running, {})[0].found).toBe('waiting');
   });
 
+  it('carries each clip frame rate, and none when the scan could not read it', () => {
+    const withRate: StageRun[] = [{ ...stages[0], details: { kind: 'clips', total: 15, clips: [
+      { name: 'a.mp4', start: 0, end: 10, length: 10, fps: 25 },
+      { name: 'b.mp4', start: 0, end: 5, length: 5, fps: null },
+    ] } }];
+    const [a, b] = clipRows(withRate, {});
+    expect(a.fps).toBe(25);
+    expect(b.fps).toBeNull();
+  });
+
   it('reads the user trims of each clip from the pass', () => {
     const [a] = clipRows(stages, { apply_trims: { trims: { 'a.mp4': [{ start: 1, end: 3 }] } } } as never);
     expect(a.trims).toEqual([{ start: 1, end: 3 }]);

@@ -15,7 +15,7 @@ def describe(key: str, before, after, settings, ffmpeg) -> dict | None:  # noqa:
         details: dict = {
             "kind": "clips",
             "clips": [
-                {"name": os.path.basename(piece.clip), "start": piece.start, "end": piece.end if piece.end is not None else piece.clip_duration, "length": piece.length}
+                {"name": os.path.basename(piece.clip), "start": piece.start, "end": piece.end if piece.end is not None else piece.clip_duration, "length": piece.length, "fps": piece.fps}
                 for piece in after.items
             ],
             "total": after.total,

@@ -75,7 +75,7 @@ class ScanFolder:
             if duration <= 0 or duration < settings.min_length:
                 too_short.append(os.path.basename(path))
                 continue
-            items.append(Piece(clip=path, clip_duration=duration))
+            items.append(Piece(clip=path, clip_duration=duration, fps=self._frame_rate(ctx, path)))
         if duplicates:
             ctx.log(f"Skipped {duplicates} clip{'s' if duplicates != 1 else ''} with a name already used")
         if too_short:
@@ -85,6 +85,14 @@ class ScanFolder:
             raise StageError(f"No clips found in {folder}")
         ctx.log(f"Found {len(items)} clips")
         return PiecesData(items=items)
+
+    @staticmethod
+    def _frame_rate(ctx: StageContext, path: str) -> float | None:
+        """The clip's frame rate, or None when it cannot be read. The clip is still kept: its handles just do not snap."""
+        try:
+            return ctx.ffmpeg.video_info(path)["fps"]
+        except FfmpegError:
+            return None
 
     @staticmethod
     def _name_matches(name: str, settings: ScanSettings) -> bool:

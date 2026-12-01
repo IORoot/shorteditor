@@ -14,6 +14,8 @@ export interface ClipRow {
   stillAt: number;
   /** What detection found: found, none (detection ran and kept nothing), or still waiting. */
   found: 'found' | 'none' | 'waiting';
+  /** The clip's frame rate, or null when it is not known: the timeline then does not snap to frames. */
+  fps: number | null;
 }
 
 /** The clips of the card, in scan order, with their parts and trims. */
@@ -33,6 +35,7 @@ export function clipRows(stages: StageRun[], overrides: Pass['overrides']): Clip
       trims: trimmed[clip.name] ?? [],
       stillAt: parts.length > 0 ? Math.min(parts[0].start, Math.max(clip.length - 0.05, 0)) : 0,
       found: parts.length > 0 ? 'found' : detected ? 'none' : 'waiting',
+      fps: clip.fps ?? null,
     };
   });
 }

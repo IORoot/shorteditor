@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import type { ProductionApi } from '../../lib/api';
 import type { ClipRow } from '../../lib/clips';
+import { snapToFrame, stepFrame } from '../../lib/frames';
 import { addRange, dragEdge, removeRange, sameRanges, seconds, type Range } from '../../lib/trims';
 import { TrimTimeline } from './TrimTimeline';
 
@@ -62,7 +63,19 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
     return () => el.removeEventListener('loadedmetadata', go);
   }, [seek?.key, row.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const playhead = () => video.current?.currentTime ?? 0;
+  const scrub = (at: number) => {
+    if (video.current) video.current.currentTime = at;
+  };
+
+  const playhead = () => snapToFrame(video.current?.currentTime ?? 0, row.fps, row.length);
+
+  const stepFrames = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (row.fps === null || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    const el = video.current;
+    if (!el) return;
+    event.preventDefault();
+    el.currentTime = stepFrame(el.currentTime, event.key === 'ArrowRight' ? 1 : -1, row.fps, row.length);
+  };
 
   const markStart = () => {
     setPending(playhead());
@@ -126,7 +139,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
 
   return (
     <section aria-label="Clip editor" className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div role="region" aria-label="Clip player" className="flex min-w-0 flex-col gap-4">
+      <div role="region" aria-label="Clip player" onKeyDown={stepFrames} className="flex min-w-0 flex-col gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 title={row.name} className="truncate text-body font-semibold">{row.name}</h2>
           <p className="text-caption text-text-2">{seconds(row.length)} long · {draft.length} {draft.length === 1 ? 'part' : 'parts'} in the render</p>
@@ -136,6 +149,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
 
         <TrimTimeline
           length={row.length}
+          fps={row.fps}
           aiParts={row.parts}
           draft={draft}
           selected={selected}
@@ -143,7 +157,9 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek }
           onChange={setDraft}
           onSelect={setSelected}
           onRefused={setError}
+          onScrub={scrub}
         />
+        {row.fps === null ? <p className="text-caption text-warn">The frame rate is not known for this clip, so the handles do not snap to frames and the arrow keys do not step frames.</p> : null}
         <p className="text-caption text-text-3">Drag across empty space to add a part. Drag a blue box's ends to move them. Select a part and press Delete to remove it. Dashed outlines are the AI's parts.</p>
       </div>
 

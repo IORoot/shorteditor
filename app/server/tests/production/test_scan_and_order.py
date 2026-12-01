@@ -56,6 +56,12 @@ def test_scan_skips_a_second_clip_with_the_same_name(tmp_path, folder):
     assert any("name already used" in line for line in log)
 
 
+def test_scan_records_each_clips_frame_rate(tmp_path, folder):
+    make_clip(folder / "a.mp4")
+    data, _ = scan(tmp_path)
+    assert data.items[0].fps == 30.0
+
+
 @pytest.mark.full
 @pytest.mark.full
 def test_scan_can_skip_subfolders(tmp_path, folder):

@@ -4,7 +4,7 @@ import type { ClipRow } from '../../lib/clips';
 import { ClipEditor } from './ClipEditor';
 import { TrimTimeline } from './TrimTimeline';
 
-const row: ClipRow = { name: 'a.mp4', length: 10, parts: [{ start: 2, end: 4 }, { start: 6, end: 8 }], trims: [], stillAt: 2, found: 'found' };
+const row: ClipRow = { name: 'a.mp4', length: 10, fps: 10, parts: [{ start: 2, end: 4 }, { start: 6, end: 8 }], trims: [], stillAt: 2, found: 'found' };
 
 function setup(over: Partial<ClipRow> = {}, running = false) {
   const api = {
@@ -137,11 +137,59 @@ describe('ClipEditor', () => {
   });
 });
 
+describe('ClipEditor frames', () => {
+  it('steps the player one frame with the arrow keys, using the clip frame rate', () => {
+    setup();
+    const video = document.querySelector('video') as HTMLVideoElement;
+    video.currentTime = 1.0;
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Clip player' }), { key: 'ArrowRight' });
+    expect(video.currentTime).toBeCloseTo(1.1, 6);
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Clip player' }), { key: 'ArrowLeft' });
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Clip player' }), { key: 'ArrowLeft' });
+    expect(video.currentTime).toBeCloseTo(0.9, 6);
+  });
+
+  it('says the frame rate is unknown and does not step when the clip has none', () => {
+    setup({ fps: null });
+    const video = document.querySelector('video') as HTMLVideoElement;
+    video.currentTime = 1.0;
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Clip player' }), { key: 'ArrowRight' });
+    expect(video.currentTime).toBe(1.0);
+    expect(screen.getByText(/frame rate is not known/i)).toBeInTheDocument();
+  });
+});
+
+describe('TrimTimeline frames', () => {
+  const rect = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 100, top: 0, height: 10, right: 100, bottom: 10, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+
+  it('snaps a dragged handle to a whole frame and seeks the player to that frame', () => {
+    rect();
+    const onChange = vi.fn();
+    const onScrub = vi.fn();
+    render(<TrimTimeline length={10} fps={10} aiParts={[]} draft={[{ start: 1, end: 5 }]} selected={0} disabled={false} onChange={onChange} onSelect={vi.fn()} onRefused={vi.fn()} onScrub={onScrub} />);
+    fireEvent.pointerDown(document.querySelector('[data-handle="end"]')!, { pointerId: 1, clientX: 50 });
+    fireEvent.pointerMove(screen.getByRole('group', { name: 'Clip timeline' }), { clientX: 32.7 });
+    expect(onScrub).toHaveBeenLastCalledWith(3.3);
+    expect(onChange).toHaveBeenLastCalledWith([{ start: 1, end: 3.3 }]);
+    vi.restoreAllMocks();
+  });
+
+  it('does not snap when the frame rate is unknown', () => {
+    rect();
+    const onChange = vi.fn();
+    render(<TrimTimeline length={10} fps={null} aiParts={[]} draft={[{ start: 1, end: 5 }]} selected={0} disabled={false} onChange={onChange} onSelect={vi.fn()} onRefused={vi.fn()} onScrub={vi.fn()} />);
+    fireEvent.pointerDown(document.querySelector('[data-handle="end"]')!, { pointerId: 1, clientX: 50 });
+    fireEvent.pointerMove(screen.getByRole('group', { name: 'Clip timeline' }), { clientX: 32.7 });
+    expect(onChange).toHaveBeenLastCalledWith([{ start: 1, end: 3.27 }]);
+    vi.restoreAllMocks();
+  });
+});
+
 describe('TrimTimeline', () => {
   it('selects a part when it is clicked, and removes the selected part with Delete', () => {
     const onChange = vi.fn();
     const onSelect = vi.fn();
-    render(<TrimTimeline length={10} aiParts={[]} draft={[{ start: 1, end: 2 }, { start: 4, end: 6 }]} selected={1} disabled={false} onChange={onChange} onSelect={onSelect} onRefused={vi.fn()} />);
+    render(<TrimTimeline length={10} fps={null} aiParts={[]} draft={[{ start: 1, end: 2 }, { start: 4, end: 6 }]} selected={1} disabled={false} onChange={onChange} onSelect={onSelect} onRefused={vi.fn()} />);
     fireEvent.pointerDown(screen.getByRole('img', { name: /Part 1,/ }), { pointerId: 1 });
     expect(onSelect).toHaveBeenCalledWith(0);
     fireEvent.keyDown(screen.getByRole('group', { name: 'Clip timeline' }), { key: 'Delete' });
@@ -150,7 +198,7 @@ describe('TrimTimeline', () => {
 
   it('draws nothing to edit while disabled', () => {
     const onChange = vi.fn();
-    render(<TrimTimeline length={10} aiParts={[]} draft={[{ start: 1, end: 2 }]} selected={0} disabled onChange={onChange} onSelect={vi.fn()} onRefused={vi.fn()} />);
+    render(<TrimTimeline length={10} fps={null} aiParts={[]} draft={[{ start: 1, end: 2 }]} selected={0} disabled onChange={onChange} onSelect={vi.fn()} onRefused={vi.fn()} />);
     fireEvent.keyDown(screen.getByRole('group', { name: 'Clip timeline' }), { key: 'Delete' });
     expect(onChange).not.toHaveBeenCalled();
   });

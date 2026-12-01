@@ -148,6 +148,8 @@ export interface ClipDetail {
   start: number;
   end: number;
   length: number;
+  /** The clip's frame rate, or null when the scan could not read it. */
+  fps?: number | null;
 }
 
 /** One stored answer of the model for a clip piece, with the cuts it would make now (seconds inside the piece). */

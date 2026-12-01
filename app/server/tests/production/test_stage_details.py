@@ -20,8 +20,14 @@ def test_clips_are_listed_in_their_final_order_with_their_times():
     data = PiecesData(items=[Piece(clip="/in/b.mov", clip_duration=60, start=5, end=20), Piece(clip="/in/a.mov", clip_duration=30)])
     details = describe("order_clips", None, data, None, None)
     assert details["kind"] == "clips"
-    assert details["clips"][0] == {"name": "b.mov", "start": 5, "end": 20, "length": 15}
+    assert details["clips"][0] == {"name": "b.mov", "start": 5, "end": 20, "length": 15, "fps": None}
     assert details["total"] == 45
+
+
+def test_clips_carry_their_frame_rate_or_none_when_unknown():
+    data = PiecesData(items=[Piece(clip="/in/a.mp4", clip_duration=10, fps=25.0), Piece(clip="/in/b.mp4", clip_duration=10)])
+    details = describe("scan_folder", None, data, None, None)
+    assert [clip["fps"] for clip in details["clips"]] == [25.0, None]
 
 
 def test_limit_length_says_what_it_was_before_and_what_it_was_cut_to():

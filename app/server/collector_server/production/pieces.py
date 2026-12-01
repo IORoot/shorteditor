@@ -14,6 +14,7 @@ class Piece(CamelModel):
     clip_duration: float = Field(gt=0, allow_inf_nan=False)
     start: float = Field(0.0, ge=0, allow_inf_nan=False)
     end: float | None = Field(None, allow_inf_nan=False)
+    fps: float | None = Field(None, gt=0, allow_inf_nan=False)  # the clip's frame rate, when the scan could read it
 
     @model_validator(mode="after")
     def _end_after_start(self) -> Piece:
