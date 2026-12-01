@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import pytest
 
 from collector_server.production.catalog import StageLibrary
+from collector_server.production.export_repository import ExportRepository
 from collector_server.production.pieces import Piece, PiecesData, VideoData
+from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
 from collector_server.production.output_paths import output_paths
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
@@ -13,10 +15,13 @@ from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageError, StageStep
 from collector_server.production.stages import cut_versions
+from collector_server.production.stages.apply_trims import ApplyTrims
+from collector_server.production.stages.postiz_export import STAGE as POSTIZ
 from collector_server.production.worker import LocalWorker
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.errors import InvalidInputError
 from tests.production.helpers import FakePipelines, FakeStage
+from tests.production.test_postiz_export import INSTAGRAM, YOUTUBE, FakeClient
 
 NOW = "2026-11-22T10:00:00+00:00"
 
@@ -437,3 +442,115 @@ def test_a_run_from_after_the_cut_leaves_the_previous_version_alone(chain):
     chain.service.rerun_from(chain.card.id, 3)
     assert chain.run().status == "approved"
     assert _read(_previous(chain)) == b"joined-1"
+
+
+# ---- repost: a new cut from apply trims, rendered before the Post-iz replace path, with the real Post-iz stage
+
+
+class Sent(FakeClient):
+    """A Postiz client whose every upload is a new media, so a replace shows which upload it sent."""
+
+    def __init__(self):
+        super().__init__()
+        self.uploads = 0
+
+    def upload(self, path):
+        self.uploads += 1
+        self.calls.append(("upload", path))
+        return Media(f"m{self.uploads}", "https://x/media.mp4")
+
+
+class RecordingJoin(Join):
+    """Join renders the cut. It notes how many Postiz calls had been made when it ran, and can be made to fail."""
+
+    def __init__(self, client):
+        super().__init__()
+        self.client, self.fail, self.postiz_calls_at_render = client, False, []
+
+    def run(self, data, settings, ctx):
+        self.postiz_calls_at_render.append(len(self.client.calls))
+        if self.fail:
+            raise StageError("The render failed")
+        return super().run(data, settings, ctx)
+
+
+@pytest.fixture
+def sent(db, tmp_path):
+    """A card made through Make, Detect, Apply my trims, Join and the real Post-iz stage, and sent: its record is queued."""
+    ensure_schema(db)
+    client = Sent()
+    make, detect, join = Make(), Detect(), RecordingJoin(client)
+    registry = StageRegistry()
+    for stage in [make, detect, ApplyTrims(), join, POSTIZ]:
+        registry.register(stage)
+    batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
+    exports = ExportRepository(db, lambda: NOW)
+    runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW, postiz=lambda: client, exports=exports)
+    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    steps = [StageStep(key="make"), StageStep(key="detect_action"), StageStep(key="apply_trims"), StageStep(key="join"),
+             StageStep(key="postiz_export", settings={"folderId": "f1", "pipelineId": "p1", "channels": [INSTAGRAM, YOUTUBE], "caption": "Saturday class"})]
+    batch = batches.create("B", str(inbox), None, steps, "any", str(tmp_path / "out"), NOW)
+    card = passes.create(batch.id, NOW)
+    e = SimpleNamespace(passes=passes, batches=batches, logs=logs, service=service, card=card, exports=exports, client=client,
+                        make=make, detect=detect, join=join, out=str(tmp_path / "out"))
+    e.run = lambda: (runner.run(card.id, LocalWorker()), passes.get(card.id))[1]
+    return e
+
+
+def _repost(env, confirm=True):
+    """The reviewer changes the cut by hand, then Repost runs the card from Apply my trims (stage index 2)."""
+    env.passes.update(env.card.id, overrides={"apply_trims": {"trims": {"clip-a.mp4": [{"start": 0, "end": 1}]}}})
+    return env.service.rerun_from(env.card.id, 2, confirm=confirm)
+
+
+def test_a_repost_runs_from_apply_trims_and_the_stages_before_it_do_not_run_again(sent):
+    assert sent.run().status == "approved"
+    with pytest.raises(StateError, match="channels"):
+        _repost(sent, confirm=False)  # the swap on queued posts still needs the confirmation
+    assert _repost(sent).status == "queued"
+    assert sent.run().status == "approved"
+    assert sent.make.runs == 1 and sent.detect.runs == 1 and sent.join.runs == 2
+    assert "Running again from Apply my trims" in sent.logs.for_pass(sent.card.id, "pipeline")
+
+
+def test_the_new_cut_is_rendered_before_any_postiz_call(sent):
+    sent.run()
+    sent.client.calls.clear()
+    _repost(sent)
+    sent.run()
+    assert sent.join.postiz_calls_at_render == [0, 0]  # nothing had been sent to Postiz when either cut was rendered
+    assert sent.client.names[0] == "group_posts"
+
+
+def test_a_failed_render_changes_nothing_on_postiz(sent):
+    sent.run()
+    before = sent.exports.for_card(sent.card.id)
+    sent.client.calls.clear()
+    sent.join.fail = True
+    _repost(sent)
+    assert sent.run().status == "failed"
+    assert sent.client.calls == []
+    assert sent.exports.for_card(sent.card.id) == before  # the record still points at the queued posts, unchanged
+
+
+def test_a_repost_uploads_the_new_cut_and_records_its_media_id_on_the_export_record(sent):
+    sent.run()
+    first = sent.exports.for_card(sent.card.id)
+    assert first.media_id == "m1"
+    sent.client.calls.clear()
+    _repost(sent)
+    assert sent.run().status == "approved"
+    record = sent.exports.for_card(sent.card.id)
+    assert (record.kind, record.status, record.replaces_id, record.media_id, record.replaced_media_id) == ("replace", "queued", first.id, "m2", "m1")
+    assert sent.client.names == ["group_posts", "upload", "move", "replace_media", "replace_media"]
+    assert [call[1:] for call in sent.client.calls if call[0] == "replace_media"] == [("p1", "m2"), ("p2", "m2")]
+
+
+def test_a_repost_keeps_the_previous_cut_for_a_rollback(sent):
+    sent.run()
+    _repost(sent)
+    assert sent.run().status == "approved"
+    assert _read(_previous(sent)) == b"joined-1"
+    assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-2"
