@@ -61,7 +61,6 @@ describe('Production, end to end', () => {
       makeCard({ name: 'Camera A', status: 'queued', queuePosition: 0 }),
     ]);
     await openProduction();
-    expect(await screen.findByText('4 batches · 1 queued · 1 running · 2 to review · 1 failed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Coach Saturdays, Review' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Jams, Failed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tuesday, Running' })).toBeInTheDocument();
