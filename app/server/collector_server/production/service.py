@@ -23,7 +23,7 @@ from .stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN
 from .repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from .stage_api import Stage, StageStep
 from . import stills
-from .runner import ROLLBACK, previous_cut_path
+from .runner import ROLLBACK, previous_cut_path, previous_cut_recipe
 from .stages import cut_versions
 from .stages.postiz_export import replaceable_posts
 from .start_points import start_points
@@ -664,7 +664,8 @@ class ProductionService:
     def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, previous_cut: bool = False, source: str | None = None) -> Pass:
         """Run a card again from one stage. The stages before it keep their saved output and are not run again.
         previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path.
-        source, when given, is the card's one source video: the run starts at the scan, which reads it."""
+        source, when given, is the card's one source video: the run starts at the scan, which reads it.
+        The card's trims and source become the restored cut's, so the record the rollback queues stores the cut that is posted."""
         with self._lock:
             card = self._need_pass(pass_id)
             self._need_newest(card)
@@ -691,9 +692,15 @@ class ProductionService:
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
             overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in card.overrides.items()}
             if previous_cut:
-                if previous_cut_path(output_paths(batch, card.id, card.number)[0]) is None:
+                folder = output_paths(batch, card.id, card.number)[0]
+                if previous_cut_path(folder) is None:
                     raise StateError("There is no previous cut to restore yet")
+                recipe = previous_cut_recipe(folder)
+                if recipe is None:
+                    raise StateError("The previous cut was made before its trims were saved, so it cannot be restored with them. Set the trims by hand and repost")
                 overrides[ROLLBACK] = {"previous_cut": True}
+                overrides["apply_trims"] = {**overrides.get("apply_trims", {}), "trims": recipe["trims"]}
+                overrides["scan_folder"] = {**overrides.get("scan_folder", {}), "source": recipe["source"]}
             if source is not None:
                 overrides["scan_folder"] = {**overrides.get("scan_folder", {}), "source": source}
             updated = self._passes.update(pass_id, only_if_status=card.status, status="queued", resume_at=stage_index, stage_index=stage_index, stage_key="",

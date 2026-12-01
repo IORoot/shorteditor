@@ -115,9 +115,13 @@ def _passed(publish_date: str, now: datetime) -> bool:
     return when <= now
 
 
+def cut_of(overrides: dict) -> dict:
+    """The cut a card's overrides describe: its trims by clip, and its source video ('' for every video). A queued record keeps it, and so does a saved cut."""
+    return {"trims": overrides.get("apply_trims", {}).get("trims", {}), "source": overrides.get("scan_folder", {}).get("source", "")}
+
+
 def _cut(ctx: StageContext) -> dict:
-    """The cut a queued record keeps: this run's trims by clip, and its source video ('' for every video)."""
-    return {"trims": ctx.overrides.get("apply_trims", {}).get("trims", {}), "source": ctx.overrides.get("scan_folder", {}).get("source", "")}
+    return cut_of(ctx.overrides)
 
 
 def _states(post_ids: list[str], done: set[str]) -> list[dict]:

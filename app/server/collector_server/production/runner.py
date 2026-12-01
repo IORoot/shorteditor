@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext
 from .stage_details import describe
 from .start_points import fingerprint, output_problem, recorded_choices
 from .stages import cut_versions
+from .stages.postiz_export import cut_of
 from .validation import build_settings, validate_pipeline
 from .worker import Worker
 
@@ -30,6 +32,8 @@ OWNER_MARKER = ".short-editor-pass"  # written into a pass's result folder: whic
 STAGE_FILES = ".stage-files"  # hidden folder in the result folder: videos a later stage reads, kept for the latest run only
 ROLLBACK = "rollback"  # card overrides key: a one-run rollback to the previous cut, set by the repost flow
 PREVIOUS_CUT = "previous-cut"  # the one earlier cut a card keeps, in the same folder; a re-cut replaces it, so a repost of it is a rollback
+CUT_RECIPE = "cut-recipe.json"  # the trims and source the card's cut was made from, kept beside the cut in the hidden folder
+PREVIOUS_RECIPE = "previous-cut-recipe.json"  # the recipe of the previous cut; named so it is not taken for the previous cut video
 
 
 def previous_cut_path(output_dir: str) -> str | None:
@@ -39,6 +43,22 @@ def previous_cut_path(output_dir: str) -> str | None:
         return None
     name = next((n for n in sorted(os.listdir(folder)) if n.startswith(PREVIOUS_CUT + ".")), None)
     return os.path.join(folder, name) if name else None
+
+
+def _move_recipe(src_dir: str, src_name: str, dst_name: str, dest_dir: str | None = None) -> None:
+    """Moves a cut's recipe with the cut. A cut without one leaves no recipe behind."""
+    source = os.path.join(src_dir, src_name)
+    if os.path.isfile(source):
+        os.replace(source, os.path.join(dest_dir or src_dir, dst_name))
+
+
+def previous_cut_recipe(output_dir: str) -> dict | None:
+    """The trims and source of the card's previous cut, or None when it was made before its recipe was saved."""
+    path = os.path.join(output_dir, STAGE_FILES, PREVIOUS_RECIPE)
+    if not os.path.isfile(path):
+        return None
+    with open(path) as recipe:
+        return json.load(recipe)
 
 
 def _read_owner(folder: str) -> str | None:
@@ -246,9 +266,18 @@ class PassRunner:
         folder = os.path.join(output_dir, STAGE_FILES)
         os.makedirs(folder, exist_ok=True)
         for name in os.listdir(folder):
-            if name.startswith(PREVIOUS_CUT + "."):
+            if name.startswith(PREVIOUS_CUT + ".") or name == PREVIOUS_RECIPE:
                 os.remove(os.path.join(folder, name))
         os.replace(old, os.path.join(folder, PREVIOUS_CUT + os.path.splitext(old)[1]))
+        _move_recipe(folder, CUT_RECIPE, PREVIOUS_RECIPE)
+
+    @staticmethod
+    def _write_recipe(output_dir: str, cut: dict) -> None:
+        """Saves the trims and source the cut was made from, beside it, so a rollback can restore them."""
+        folder = os.path.join(output_dir, STAGE_FILES)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, CUT_RECIPE), "w") as recipe:
+            json.dump(cut, recipe)
 
     @staticmethod
     def _hold_previous_cut(before: Pass | None, output_dir: str, work_dir: str) -> str | None:
@@ -260,6 +289,7 @@ class PassRunner:
         os.makedirs(work_dir, exist_ok=True)
         held = os.path.join(work_dir, PREVIOUS_CUT + os.path.splitext(old)[1])
         os.replace(old, held)
+        _move_recipe(os.path.join(output_dir, STAGE_FILES), CUT_RECIPE, PREVIOUS_RECIPE, dest_dir=work_dir)
         return held
 
     @staticmethod
@@ -267,9 +297,10 @@ class PassRunner:
         folder = os.path.join(output_dir, STAGE_FILES)
         os.makedirs(folder, exist_ok=True)
         for name in os.listdir(folder):
-            if name.startswith(PREVIOUS_CUT + "."):
+            if name.startswith(PREVIOUS_CUT + ".") or name == PREVIOUS_RECIPE:
                 os.remove(os.path.join(folder, name))
         os.replace(held, os.path.join(folder, os.path.basename(held)))
+        _move_recipe(os.path.dirname(held), PREVIOUS_RECIPE, PREVIOUS_RECIPE, dest_dir=folder)
 
     @staticmethod
     def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:
@@ -352,6 +383,8 @@ class PassRunner:
             details = self._details(step.key, before, data, settings, ctx)
             if isinstance(data, VideoData):
                 data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index)
+            if index == cut and isinstance(data, VideoData):
+                self._write_recipe(ctx.output_dir, cut_of(ctx.overrides))  # the cut's own trims and source, for a later rollback
             stages[-1].update(status="done", finished_at=self._now(), details=details, output=data.model_dump(mode="json") if data is not None else None,
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
                               fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))

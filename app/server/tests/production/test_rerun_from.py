@@ -667,6 +667,38 @@ def test_a_rollback_records_the_duration_of_the_restored_cut(sent):
     assert rolled_back.duration == 1.0  # not the 2 seconds of the cut that was rolled back
 
 
+CUT_A = {"clip-a.mp4": [{"start": 0, "end": 1.5}]}
+CUT_B = {"clip-a.mp4": [{"start": 0, "end": 1}]}
+
+
+def _set_cut(env, trims, source):
+    env.passes.update(env.card.id, overrides={"apply_trims": {"trims": trims}, "scan_folder": {"source": source}})
+
+
+def test_a_rollback_records_the_restored_cut_on_the_new_record(sent):
+    _set_cut(sent, CUT_A, "a.mp4")
+    sent.run()  # cut A is posted
+    _set_cut(sent, CUT_B, "b.mp4")
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True).status == "queued"
+    assert sent.run().status == "approved"  # cut B is posted
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.run().status == "approved"
+    record = sent.exports.for_card(sent.card.id)
+    assert (record.trims, record.source) == (CUT_A, "a.mp4")  # the posts show cut A, so the record stores cut A
+    assert sent.passes.get(sent.card.id).overrides["apply_trims"]["trims"] == CUT_A  # the editor starts from cut A, so Repost compares against the posted cut
+
+
+def test_a_rollback_needs_the_previous_cut_trims_to_be_saved_with_it(sent):
+    _set_cut(sent, CUT_A, "a.mp4")
+    sent.run()
+    _set_cut(sent, CUT_B, "b.mp4")
+    sent.service.rerun_from(sent.card.id, 2, confirm=True)
+    sent.run()
+    os.remove(os.path.join(os.path.dirname(_previous(sent)), "previous-cut-recipe.json"))
+    with pytest.raises(StateError, match="trims"):
+        sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True)
+
+
 def test_a_rollback_needs_a_previous_cut(sent):
     sent.run()
     with pytest.raises(StateError, match="no previous cut"):
