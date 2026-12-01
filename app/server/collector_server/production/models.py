@@ -202,6 +202,7 @@ class BatchCard(CamelModel):
     start_reasons: list[str | None] = []  # per stage: why a run can't start there, or None
     changed: list[bool] = []  # per stage: its settings or cut-point choice changed since its last run
     last_export: ExportRecord | None = None  # the card's newest Postiz record, for the board's Posted badge
+    has_previous_cut: bool = False  # the card keeps a previous cut to roll back to
 
 
 class BatchDetail(CamelModel):

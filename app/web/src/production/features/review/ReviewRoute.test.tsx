@@ -267,7 +267,7 @@ describe('ReviewRoute', () => {
     ];
     const card = makeCard({
       name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'approved', output, batchId: 1, passId: 11,
-      pipelineKeys: ['scan_folder', 'apply_trims', 'postiz_export'], changed: [false, false, false],
+      pipelineKeys: ['scan_folder', 'apply_trims', 'postiz_export'], changed: [false, false, false], hasPreviousCut: true,
     });
     const rerunFrom = vi.fn()
       .mockRejectedValueOnce(new Error('This run replaces the video on 2 channels queued in Postiz. Only the video changes'))
@@ -291,6 +291,33 @@ describe('ReviewRoute', () => {
     expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, false, undefined, true);
     fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
     await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true, undefined, true));
+  });
+
+  it('offers no roll back when the card keeps no previous cut', async () => {
+    const stages = [
+      { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 6, clips: [{ name: 'class_01.mp4', start: 0, end: 6, length: 6 }] } },
+      { key: 'apply_trims', title: 'Apply my trims', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 1, clips: [{ name: 'class_01.mp4', start: 1, end: 3, length: 2 }] } },
+    ];
+    const card = makeCard({
+      name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'approved', output, batchId: 1, passId: 11,
+      pipelineKeys: ['scan_folder', 'apply_trims', 'postiz_export'], changed: [false, false, false], hasPreviousCut: false,
+    });
+    const api = {
+      cards: vi.fn().mockResolvedValue([card]),
+      approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom: vi.fn(),
+      exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
+      queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims: {}, source: '' }),
+      pipelines: vi.fn().mockResolvedValue([]),
+      outputUrl: (id: number) => `/api/production/passes/${id}/output`,
+      clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
+      saveTrims: vi.fn(), resetTrims: vi.fn(),
+      batchDetail: vi.fn().mockResolvedValue({ batch: { name: 'Coach Saturdays batch' }, passes: [{ id: 11, stages, overrides: {} }] }),
+      passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
+    };
+    render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li')) as HTMLElement);
+    expect(await screen.findByRole('button', { name: 'Repost' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Roll back to the previous cut' })).toBeNull();
   });
 
   it('reposts a sent card with a new source video from the scan, and asks first like a trims repost', async () => {

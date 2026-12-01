@@ -155,7 +155,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     ? {
       changed: cutChanged || pickedSource !== null,
       onRepost: () => void (pickedSource !== null ? runFrom(scanIndex, pickedSource) : runFrom(trimsIndex)),
-      onRollBack: () => void rollBack(),
+      onRollBack: card.hasPreviousCut ? () => void rollBack() : undefined,
       source: sourceChoices && scanIndex >= 0 && sourceChoices.options.length > 1
         ? { current: sourceChoices.current, options: sourceChoices.options, picked, onPick: setPicked }
         : undefined,

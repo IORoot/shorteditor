@@ -59,6 +59,8 @@ export interface BatchCard {
   startReasons: (string | null)[];
   /** The card's newest Postiz record, for the board's Posted badge. Absent or null when the card was never sent. */
   lastExport?: ExportRecord | null;
+  /** The card keeps a previous cut, so Roll back to the previous cut has something to restore. */
+  hasPreviousCut?: boolean;
 }
 
 export interface WorkerInfo {

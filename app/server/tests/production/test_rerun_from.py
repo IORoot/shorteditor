@@ -12,7 +12,7 @@ from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
 from collector_server.production.output_paths import output_paths
-from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
+from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from collector_server.production.runner import PassRunner, previous_cut_path
 from collector_server.production.schema import ensure_schema
 from collector_server.production.postiz_client import PostizError
@@ -457,6 +457,21 @@ def test_there_is_no_previous_cut_before_the_first_re_cut(chain):
     chain.post.fail = False
     assert chain.run().status == "approved"
     assert _previous(chain) is None
+
+
+def _board_card(env):
+    return next(card for card in env.service.cards() if card.pass_id == env.card.id)
+
+
+def test_the_board_card_says_whether_it_keeps_a_previous_cut(chain):
+    run = RunRepository(chain.passes.db).create(chain.card.batch_id, NOW)
+    chain.passes.db.execute("UPDATE production_cards SET run_id = ? WHERE id = ?", (run.id, chain.card.id))  # the board shows the cards of a batch's newest run
+    chain.post.fail = False
+    chain.run()
+    assert _board_card(chain).has_previous_cut is False
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.run()
+    assert _board_card(chain).has_previous_cut is True
 
 
 def test_a_re_cut_keeps_the_last_cut_as_the_previous_version(chain):
