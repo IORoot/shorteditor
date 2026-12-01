@@ -18,14 +18,17 @@ INSTAGRAM = {"id": "c1", "identifier": "instagram", "name": "London Parkour", "s
 YOUTUBE = {"id": "c2", "identifier": "youtube", "name": "Channel", "settings": {"title": "", "type": "public"}}
 FUTURE = "2030-01-01T10:00:00Z"
 PAST = "2020-01-01T10:00:00Z"
-INSTAGRAM_POST = GroupPost("p1", "QUEUE", FUTURE, Channel("c1", "London Parkour", "instagram"), [])
-YOUTUBE_POST = GroupPost("p2", "QUEUE", FUTURE, Channel("c2", "Studio", "youtube"), [])
+ORIGINAL = Media("m1", "https://x/m1.mp4")  # the video the first run posted; the fake upload answers with it too
+ELSEWHERE = Media("other", "https://x/other.mp4")  # a video the card did not post
+INSTAGRAM_POST = GroupPost("p1", "QUEUE", FUTURE, Channel("c1", "London Parkour", "instagram"), [ORIGINAL])
+YOUTUBE_POST = GroupPost("p2", "QUEUE", FUTURE, Channel("c2", "Studio", "youtube"), [ORIGINAL])
 
 
 class FakeClient:
     def __init__(self):
         self.calls = []
         self.upload_error = self.enqueue_error = self.move_error = self.group_error = None
+        self.upload_id = "m1"  # the media ID the next upload answers with
         self.posts = [INSTAGRAM_POST, YOUTUBE_POST]  # what the group lookup finds
         self.replace_errors = {}  # post ID -> the error that replacing it raises
         self.listed = []  # what the search of posts in a date window finds
@@ -41,7 +44,7 @@ class FakeClient:
         self.calls.append(("upload", path))
         if self.upload_error:
             raise self.upload_error
-        return Media("m1", "https://x/m1.mp4")
+        return Media(self.upload_id, f"https://x/{self.upload_id}.mp4")
 
     def move(self, media_id, folder_id):
         self.calls.append(("move", media_id, folder_id))
@@ -64,6 +67,7 @@ class FakeClient:
         self.calls.append(("replace_media", post_id, media.id))
         if self.replace_errors.get(post_id):
             raise self.replace_errors[post_id]
+        self.posts = [replace(post, image=[media]) if post.id == post_id else post for post in self.posts]  # the post now shows the new video
         return post_id
 
     @property
@@ -419,6 +423,47 @@ def test_a_partial_replace_blocks_with_each_channel_state_and_try_again_does_onl
     assert [call for call in env.client.calls if call[0] == "replace_media"] == [("replace_media", "p2", "m1")]
     record = env.exports.for_card(env.card.id)
     assert [(state.id, state.replaced) for state in record.post_states] == [("p1", True), ("p2", True)]
+
+
+def test_a_repost_replaces_only_the_posts_on_the_original_video_and_lists_the_skipped_ones(env):
+    queued_then_new_video(env)
+    env.client.posts = [INSTAGRAM_POST, replace(YOUTUBE_POST, image=[ELSEWHERE])]
+    env.run()
+    assert env.client.names == ["group_posts", "upload", "move", "replace_media"]
+    assert env.client.calls[-1] == ("replace_media", "p1", "m1")
+    assert any("Studio" in line and "not on the original video" in line for line in env.log)
+    record = env.exports.for_card(env.card.id)
+    assert [(post.id, post.integration) for post in record.post_ids] == [("p1", "c1")]
+
+
+def test_a_published_post_on_another_video_is_skipped_and_does_not_block_the_repost(env):
+    queued_then_new_video(env)
+    env.client.posts = [INSTAGRAM_POST, replace(YOUTUBE_POST, state="PUBLISHED", image=[ELSEWHERE])]
+    env.run()
+    assert env.client.names == ["group_posts", "upload", "move", "replace_media"]
+    assert env.exports.for_card(env.card.id).status == "queued"
+
+
+def test_a_repost_with_no_post_on_the_original_video_uploads_and_sends_nothing(env):
+    queued_then_new_video(env)
+    env.client.posts = [replace(INSTAGRAM_POST, image=[ELSEWHERE]), replace(YOUTUBE_POST, image=[ELSEWHERE])]
+    env.run()
+    assert env.client.names == ["group_posts"]
+    assert any("nothing was replaced" in line.lower() for line in env.log)
+    assert env.exports.for_card(env.card.id).kind == "post"
+
+
+def test_try_again_after_a_partial_repost_replaces_only_the_posts_still_on_the_original_video(env):
+    queued_then_new_video(env)
+    env.client.upload_id = "m2"
+    env.client.replace_errors = {"p2": PostizRefusal("the post is not in the queue")}
+    with pytest.raises(BlockedError):
+        env.run()
+    env.client.replace_errors = {}
+    env.client.upload_id = "m3"
+    env.client.calls.clear()
+    env.run(choice=TRY_AGAIN)  # p1 already shows m2 and is not touched again; p2 still shows m1, the original
+    assert [call for call in env.client.calls if call[0] == "replace_media"] == [("replace_media", "p2", "m3")]
 
 
 def test_an_unclear_replace_blocks_with_check_postiz_first_and_is_not_retried_unchecked(env):

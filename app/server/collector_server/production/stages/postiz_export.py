@@ -222,6 +222,15 @@ class PostizExport:
         if not wanted or any(post_id not in by_id for post_id in wanted):
             return self._gone(data, settings, ctx, postiz, exports, earlier, sha, "Postiz no longer has these posts, so the video cannot be replaced")
         done = {state.id for state in earlier.post_states if state.replaced} if earlier.sha256 == sha else set()  # a partial replace of this same video carries on
+        original = _original_media(earlier, sha)
+        on_original = [post_id for post_id in wanted if post_id in done or any(media.id == original for media in by_id[post_id].image)]
+        for post_id in wanted:
+            if post_id not in on_original:
+                ctx.log(f"Skipped {_name(by_id[post_id])}: it is not on the original video, so it was not replaced")
+        wanted = on_original  # only the posts on the original video change; the rest are left alone
+        if not wanted:
+            ctx.log("No post is on the original video, so nothing was replaced. Nothing was sent")
+            return data
         remaining: list[GroupPost] = [by_id[post_id] for post_id in wanted if post_id not in done]
         now = datetime.now(timezone.utc)
         for post in remaining:
@@ -274,6 +283,13 @@ class PostizExport:
 
 def _name(post: GroupPost) -> str:
     return post.channel.name or post.channel.identifier
+
+
+def _original_media(earlier, sha: str) -> str | None:  # noqa: ANN001
+    """The video the card's posts were on before this repost. An unfinished replace keeps its unchanged posts on the video it replaced."""
+    if earlier.kind == "replace" and (earlier.media_id is None or earlier.sha256 == sha):
+        return earlier.replaced_media_id
+    return earlier.media_id
 
 
 def _find_group(earlier, settings: PostizSettings, postiz, exports) -> str:  # noqa: ANN001
