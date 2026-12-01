@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shutil
 import traceback
 from collections.abc import Callable
 
@@ -27,6 +28,7 @@ _FFMPEG_BATCH = 50
 _FFMPEG_LINES_KEPT = 3000
 OWNER_MARKER = ".short-editor-pass"  # written into a pass's result folder: which pass made it
 STAGE_FILES = ".stage-files"  # hidden folder in the result folder: videos a later stage reads, kept for the latest run only
+ROLLBACK = "rollback"  # card overrides key: a one-run rollback to the previous cut, set by the repost flow
 PREVIOUS_CUT = "previous-cut"  # the one earlier cut a card keeps, in the same folder; a re-cut replaces it, so a repost of it is a rollback
 
 
@@ -71,7 +73,12 @@ class _Held(Exception):
         self.video, self.title = video, title
 
 
-_ONE_RUN = ("resend", "use_stored_once")
+_ONE_RUN = ("resend", "use_stored_once", "previous_cut")
+
+
+def _cut_index(plan: list) -> int | None:
+    """The index in the plan of the stage that makes the cut: the last stage that outputs a video and is not an export."""
+    return max((index for index, (_, stage, _) in enumerate(plan) if not getattr(stage, "export", False) and "video" in getattr(stage, "transitions", {}).values()), default=None)
 
 
 class PassRunner:
@@ -227,8 +234,7 @@ class PassRunner:
     def _keep_previous_cut(current: Pass, plan: list, resume: int, output_dir: str) -> None:
         """A run from a stage at or before the cut makes a new cut, so the old one moves aside as the previous version.
         Any older previous version is dropped. A run from after the cut leaves the cut and its previous version alone."""
-        # the cut is made by the last stage that outputs a video and is not an export; rerun_from has already dropped the saved rows after the start point, so read the plan
-        cut = max((index for index, (_, stage, _) in enumerate(plan) if not getattr(stage, "export", False) and "video" in getattr(stage, "transitions", {}).values()), default=None)
+        cut = _cut_index(plan)
         old = current.output.path if isinstance(current.output, VideoData) else None
         if cut is None or resume > cut or not old or not os.path.isfile(old):
             return
@@ -265,6 +271,11 @@ class PassRunner:
         for step in (s for s in steps if s.enabled):
             stage = self._registry.get(step.key)
             plan.append((step, stage, build_settings(stage, {**step.settings, **current.overrides.get(step.key, {})})))
+        restore = bool(current.overrides.get(ROLLBACK, {}).get("previous_cut"))  # read before the one-run flags are cleared
+        cut = _cut_index(plan)
+        if restore and (not resume or cut is None or resume > cut):
+            raise StageError("A rollback runs from Apply my trims or a stage before the cut")
+        restored = None
         if any(name in setting for setting in current.overrides.values() for name in _ONE_RUN):  # a send again or a chosen version is for this run only
             kept = {stage: {name: value for name, value in setting.items() if name not in _ONE_RUN} for stage, setting in current.overrides.items()}
             self._passes.update(current.id, overrides={stage: setting for stage, setting in kept.items() if setting})
@@ -279,6 +290,12 @@ class PassRunner:
                 raise StageError(problem)
             data = kept[-1].output if kept[-1].output is not None else kept[-1].video
             stages = [row.model_dump(mode="json") for row in kept]
+            if restore:  # copied out before the current cut moves aside, which replaces the previous version
+                previous = previous_cut_path(ctx.output_dir)
+                if previous is None:
+                    raise StageError("There is no previous cut to restore")
+                restored = os.path.join(ctx.work_dir, "restored-cut" + os.path.splitext(previous)[1])
+                shutil.copy2(previous, restored)
             self._keep_previous_cut(current, plan, resume, ctx.output_dir)
             self._drop_stage_files(ctx.output_dir, resume)
             ctx.log(f"Running again from {plan[resume][1].title}")
@@ -295,7 +312,11 @@ class PassRunner:
             before = data
             ctx.stage_report.clear()
             try:
-                data = stage.run(data, settings, ctx)
+                if restore and index == cut:  # the rollback uses the previous cut in place of the cut stage's output
+                    ctx.log("Restoring the previous cut")
+                    data = VideoData(path=restored, duration=current.output.duration if isinstance(current.output, VideoData) else 0, size_bytes=os.path.getsize(restored))
+                else:
+                    data = stage.run(data, settings, ctx)
             except BlockedError:
                 stages[-1].update(status="blocked", finished_at=self._now())
                 self._passes.update(current.id, stages=stages)

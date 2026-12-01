@@ -563,3 +563,34 @@ def test_a_repost_keeps_the_previous_cut_for_a_rollback(sent):
     assert sent.run().status == "approved"
     assert _read(_previous(sent)) == b"joined-1"
     assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-2"
+
+
+def test_a_rollback_reposts_the_previous_cut_through_the_repost_path(sent):
+    sent.run()  # the first cut, joined-1, is posted as media m1
+    _repost(sent)  # the second cut, joined-2, replaces it on the queued posts as media m2
+    assert sent.run().status == "approved"
+    sent.client.calls.clear()
+    sent.join.runs = 0  # the rollback must not cut the video again
+    uploaded = []
+    upload = sent.client.upload
+
+    def record_upload(path):
+        uploaded.append(_read(path))
+        return upload(path)
+
+    sent.client.upload = record_upload
+    with pytest.raises(StateError, match="replaces the video on"):
+        sent.service.rerun_from(sent.card.id, 2, confirm=False, previous_cut=True)
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.run().status == "approved"
+    assert sent.join.runs == 0
+    assert uploaded == [b"joined-1"]
+    assert [call[1:] for call in sent.client.calls if call[0] == "replace_media"] == [("p1", "m3"), ("p2", "m3")]
+    assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-1"
+    assert _read(_previous(sent)) == b"joined-2"  # the cut that was rolled back is now the previous version, so a repost can roll forward
+
+
+def test_a_rollback_needs_a_previous_cut(sent):
+    sent.run()
+    with pytest.raises(StateError, match="no previous cut"):
+        sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True)

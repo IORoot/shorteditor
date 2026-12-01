@@ -22,6 +22,7 @@ from .stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN
 from .repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from .stage_api import Stage, StageStep
 from . import stills
+from .runner import ROLLBACK, previous_cut_path
 from .stages import cut_versions
 from .start_points import start_points
 from .validation import build_settings
@@ -631,8 +632,9 @@ class ProductionService:
             channels = f"{count} channel{'' if count == 1 else 's'}" if count else "the card's channels"
         return f"This run replaces the video on {channels} queued in Postiz. Only the video changes"
 
-    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False) -> Pass:
-        """Run a card again from one stage. The stages before it keep their saved output and are not run again."""
+    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, previous_cut: bool = False) -> Pass:
+        """Run a card again from one stage. The stages before it keep their saved output and are not run again.
+        previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path."""
         with self._lock:
             card = self._need_pass(pass_id)
             self._need_newest(card)
@@ -648,6 +650,10 @@ class ProductionService:
                 raise StateError(needs)
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
             overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in card.overrides.items()}
+            if previous_cut:
+                if previous_cut_path(output_paths(batch, card.id, card.number)[0]) is None:
+                    raise StateError("There is no previous cut to restore yet")
+                overrides[ROLLBACK] = {"previous_cut": True}
             updated = self._passes.update(pass_id, only_if_status=card.status, status="queued", resume_at=stage_index, stage_index=stage_index, stage_key="",
                                           blocked_reason=None, blocked_choices=[], blocked_items=[], error=None, overrides=overrides,
                                           stages=[row.model_dump(mode="json") for row in card.stages[:stage_index]])
