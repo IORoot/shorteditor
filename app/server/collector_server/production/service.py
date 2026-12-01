@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from collections.abc import Callable
 
 from pydantic import ValidationError
@@ -25,7 +26,7 @@ from .stage_api import Stage, StageStep
 from . import stills
 from .runner import ROLLBACK, previous_cut_path, previous_cut_recipe
 from .stages import cut_versions
-from .stages.postiz_export import replaceable_posts
+from .stages.postiz_export import post_blocker, replaceable_posts
 from .start_points import start_points
 from .validation import build_settings
 from .thumbnail import first_clip, make_thumbnail
@@ -649,7 +650,13 @@ class ProductionService:
             found = client.group_posts(record.group_id)
         except PostizError:
             return None
-        return [post.channel.name or post.channel.identifier for post in replaceable_posts(record, found)]
+        now = datetime.now(timezone.utc)
+        posts = replaceable_posts(record, found)
+        for post in posts:  # a blocked post refuses the repost here, before anything changes, and names its channel
+            blocker = post_blocker(post, now)
+            if blocker:
+                raise StateError(blocker)
+        return [post.channel.name or post.channel.identifier for post in posts]
 
     def source_choices(self, pass_id: int) -> dict:
         """The videos a card can use as its source: the video names in its folder, and the one chosen now ('' for every video)."""

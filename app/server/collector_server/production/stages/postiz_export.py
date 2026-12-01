@@ -243,11 +243,9 @@ class PostizExport:
         remaining: list[GroupPost] = [by_id[post_id] for post_id in wanted if post_id not in done]
         now = datetime.now(timezone.utc)
         for post in remaining:
-            name = _name(post)
-            if post.state not in ("QUEUE", "DRAFT"):
-                raise BlockedError(f"{name} is {post.state.lower() or 'not waiting'} in Postiz, so nothing was replaced. Nothing was sent", [])
-            if post.state == "QUEUE" and _passed(post.publish_date, now):
-                raise BlockedError(f"The time for {name} has passed, so nothing was replaced. Nothing was sent", [])
+            blocker = post_blocker(post, now)
+            if blocker:
+                raise BlockedError(blocker, [])
 
         post_ids = [{"id": post_id, "integration": by_id[post_id].channel.id} for post_id in wanted]
         record = exports.start(ctx.card_id, sha, earlier.caption, kind="replace", replaces_id=earlier.id)
@@ -291,13 +289,23 @@ class PostizExport:
 
 
 def replaceable_posts(record, found: list[GroupPost]) -> list[GroupPost]:  # noqa: ANN001
-    """The posts a replace of this record would change, by the replace path's own rules: one of the record's posts, on the record's original video, and still QUEUE or DRAFT.
+    """The posts a replace of this record acts on: one of the record's posts that is on the record's original video.
 
-    The new video is not known until it is rendered, so the original video is found without it.
+    The new video is not known until it is rendered, so the original video is found without it. Whether each one may be replaced is post_blocker's rule.
     """
     wanted = {post.id for post in record.post_ids} or {post.id for post in found}
     original = _original_media(record, "")
-    return [post for post in found if post.id in wanted and any(media.id == original for media in post.image) and post.state in ("QUEUE", "DRAFT")]
+    return [post for post in found if post.id in wanted and any(media.id == original for media in post.image)]
+
+
+def post_blocker(post: GroupPost, now: datetime) -> str | None:
+    """Why a post on the original video cannot be replaced, or None. The one rule the replace path and the confirm before a repost both use."""
+    name = _name(post)
+    if post.state not in ("QUEUE", "DRAFT"):
+        return f"{name} is {post.state.lower() or 'not waiting'} in Postiz, so nothing was replaced. Nothing was sent"
+    if post.state == "QUEUE" and _passed(post.publish_date, now):
+        return f"The time for {name} has passed, so nothing was replaced. Nothing was sent"
+    return None
 
 
 def _name(post: GroupPost) -> str:

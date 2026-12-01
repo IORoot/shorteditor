@@ -25,7 +25,7 @@ from collector_server.production.worker import LocalWorker
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.errors import InvalidInputError
 from tests.production.helpers import FakePipelines, FakeStage
-from tests.production.test_postiz_export import ELSEWHERE, INSTAGRAM, INSTAGRAM_POST, YOUTUBE, YOUTUBE_POST, FakeClient
+from tests.production.test_postiz_export import ELSEWHERE, INSTAGRAM, INSTAGRAM_POST, PAST, YOUTUBE, YOUTUBE_POST, FakeClient
 
 NOW = "2026-11-22T10:00:00+00:00"
 
@@ -371,11 +371,15 @@ def test_the_confirm_lists_only_the_channels_whose_waiting_posts_are_on_the_orig
     assert "Studio" not in str(refused.value)
 
 
-def test_a_published_post_is_not_listed_in_the_confirm(listing):
-    listing.client.posts = [INSTAGRAM_POST, replace(YOUTUBE_POST, state="PUBLISHED")]
-    with pytest.raises(StateError, match="replaces the video on London Parkour queued in Postiz") as refused:
-        listing.service.rerun_from(listing.card.id, 1)
-    assert "Studio" not in str(refused.value)
+@pytest.mark.parametrize("post", [replace(YOUTUBE_POST, state="PUBLISHED"), replace(YOUTUBE_POST, publish_date=PAST)])
+def test_a_published_or_past_time_post_on_the_original_video_blocks_the_repost_naming_the_channel_and_changes_nothing(listing, post):
+    listing.client.posts = [INSTAGRAM_POST, post]
+    for confirm in (False, True):
+        with pytest.raises(StateError, match="Studio") as refused:
+            listing.service.rerun_from(listing.card.id, 1, confirm=confirm)
+        assert "London Parkour" not in str(refused.value)
+    assert listing.passes.get(listing.card.id).status == "approved"
+    assert "replace_media" not in listing.client.names and "upload" not in listing.client.names
 
 
 def test_no_post_on_the_original_video_needs_no_confirm(listing):
