@@ -27,6 +27,16 @@ _FFMPEG_BATCH = 50
 _FFMPEG_LINES_KEPT = 3000
 OWNER_MARKER = ".short-editor-pass"  # written into a pass's result folder: which pass made it
 STAGE_FILES = ".stage-files"  # hidden folder in the result folder: videos a later stage reads, kept for the latest run only
+PREVIOUS_CUT = "previous-cut"  # the one earlier cut a card keeps, in the same folder; a re-cut replaces it, so a repost of it is a rollback
+
+
+def previous_cut_path(output_dir: str) -> str | None:
+    """The card's previous cut version, or None when a re-cut has not replaced one yet."""
+    folder = os.path.join(output_dir, STAGE_FILES)
+    if not os.path.isdir(folder):
+        return None
+    name = next((n for n in sorted(os.listdir(folder)) if n.startswith(PREVIOUS_CUT + ".")), None)
+    return os.path.join(folder, name) if name else None
 
 
 def _read_owner(folder: str) -> str | None:
@@ -214,6 +224,24 @@ class PassRunner:
                 os.remove(os.path.join(folder, name))
 
     @staticmethod
+    def _keep_previous_cut(current: Pass, plan: list, resume: int, output_dir: str) -> None:
+        """A run from a stage at or before the cut makes a new cut, so the old one moves aside as the previous version.
+        Any older previous version is dropped. A run from after the cut leaves the cut and its previous version alone."""
+        # the cut is made by the last stage that outputs a video and is not an export; rerun_from has already dropped the saved rows after the start point, so read the plan
+        cut = max((index for index, (_, stage, _) in enumerate(plan) if not getattr(stage, "export", False) and "video" in getattr(stage, "transitions", {}).values()), default=None)
+        old = current.output.path if isinstance(current.output, VideoData) else None
+        if cut is None or resume > cut or not old or not os.path.isfile(old):
+            return
+        if not os.path.abspath(old).startswith(os.path.abspath(output_dir) + os.sep):
+            return  # only a cut this card made is kept
+        folder = os.path.join(output_dir, STAGE_FILES)
+        os.makedirs(folder, exist_ok=True)
+        for name in os.listdir(folder):
+            if name.startswith(PREVIOUS_CUT + "."):
+                os.remove(os.path.join(folder, name))
+        os.replace(old, os.path.join(folder, PREVIOUS_CUT + os.path.splitext(old)[1]))
+
+    @staticmethod
     def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:
         """A video left in the work folder is moved to the hidden stage-files folder, because the work folder is removed at the end of the run."""
         if os.path.dirname(os.path.abspath(video.path)) != os.path.abspath(work_dir):
@@ -251,6 +279,7 @@ class PassRunner:
                 raise StageError(problem)
             data = kept[-1].output if kept[-1].output is not None else kept[-1].video
             stages = [row.model_dump(mode="json") for row in kept]
+            self._keep_previous_cut(current, plan, resume, ctx.output_dir)
             self._drop_stage_files(ctx.output_dir, resume)
             ctx.log(f"Running again from {plan[resume][1].title}")
         for index, (step, stage, settings) in enumerate(plan):  # the index counts enabled stages only

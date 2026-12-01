@@ -6,8 +6,9 @@ import pytest
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.registry import StageRegistry
+from collector_server.production.output_paths import output_paths
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
-from collector_server.production.runner import PassRunner
+from collector_server.production.runner import PassRunner, previous_cut_path
 from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageError, StageStep
@@ -66,7 +67,7 @@ class Join(FakeStage):
         self.strengths.append(settings.strength)
         path = os.path.join(ctx.work_dir, "joined.mp4")
         with open(path, "wb") as video:
-            video.write(b"joined")
+            video.write(f"joined-{self.runs}".encode())  # each run's cut has its own content, so a rollback can be told apart
         return VideoData(path=path, duration=1, size_bytes=6)
 
 
@@ -96,7 +97,7 @@ def _environment(db, tmp_path, stages, keys):
     inbox.mkdir()
     batch = batches.create("B", str(inbox), None, [StageStep(key=k) for k in keys], "any", str(tmp_path / "out"), NOW)
     card = passes.create(batch.id, NOW)
-    e = SimpleNamespace(passes=passes, logs=logs, service=service, card=card, runner=runner, out=str(tmp_path / "out"))
+    e = SimpleNamespace(passes=passes, batches=batches, logs=logs, service=service, card=card, runner=runner, out=str(tmp_path / "out"))
     e.run = lambda: (runner.run(card.id, LocalWorker()), passes.get(card.id))[1]
     return e
 
@@ -380,3 +381,59 @@ def test_a_stale_post_iz_choice_is_cleared_when_the_card_is_run_from_a_stage(rep
     replaceable.passes.update(replaceable.card.id, overrides={"postiz_export": {"choice": POST_AS_NEW}})
     replaceable.service.rerun_from(replaceable.card.id, 1, confirm=True)
     assert "choice" not in replaceable.passes.get(replaceable.card.id).overrides.get("postiz_export", {})
+
+
+# ---- one previous cut version, kept for a rollback by reposting it
+
+
+def _output_dir(env):
+    card = env.passes.get(env.card.id)
+    return output_paths(env.batches.get(card.batch_id), card.id, card.number)[0]
+
+
+def _previous(env):
+    return previous_cut_path(_output_dir(env))
+
+
+def _read(path):
+    with open(path, "rb") as video:
+        return video.read()
+
+
+def test_there_is_no_previous_cut_before_the_first_re_cut(chain):
+    chain.post.fail = False
+    assert chain.run().status == "approved"
+    assert _previous(chain) is None
+
+
+def test_a_re_cut_keeps_the_last_cut_as_the_previous_version(chain):
+    chain.post.fail = False
+    chain.run()
+    chain.service.rerun_from(chain.card.id, 2)
+    done = chain.run()
+    assert done.status == "approved"
+    assert os.path.basename(_previous(chain)) == "previous-cut.mp4"
+    assert _read(_previous(chain)) == b"joined-1"
+    assert _read(done.output.path) == b"joined-2"
+
+
+def test_a_second_re_cut_drops_the_older_previous_version(chain):
+    chain.post.fail = False
+    chain.run()
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.run()
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.run()
+    kept = os.listdir(os.path.dirname(_previous(chain)))
+    assert [name for name in kept if name.startswith("previous-cut.")] == ["previous-cut.mp4"]
+    assert _read(_previous(chain)) == b"joined-2"
+
+
+def test_a_run_from_after_the_cut_leaves_the_previous_version_alone(chain):
+    chain.post.fail = False
+    chain.run()
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.run()
+    chain.service.rerun_from(chain.card.id, 3)
+    assert chain.run().status == "approved"
+    assert _read(_previous(chain)) == b"joined-1"
