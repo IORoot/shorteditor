@@ -194,6 +194,7 @@ def test_unknown_stage_fails_plainly(db, tmp_path):
     assert failed.status == "failed" and "gone" in failed.error
 
 
+@requires_ffmpeg
 def test_pipeline_that_does_not_end_in_a_video_fails_plainly(db, tmp_path):
     env = Env(db, tmp_path)
     make_clip(env.inbox / "a.mp4")
