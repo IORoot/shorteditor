@@ -6,7 +6,7 @@ import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
 import { clipRows } from '../../lib/clips';
 import type { ActionName, BatchCard, ExportRecord, Pass, PipelineChoice } from '../../lib/types';
-import { ClipEditor } from './ClipEditor';
+import { ClipPlayer, ClipSettings, useClipEditor } from './ClipEditor';
 import { ClipLibrary } from './ClipLibrary';
 import { PassConsole } from './PassConsole';
 import { PassFlow } from './PassFlow';
@@ -161,6 +161,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
         : undefined,
     }
     : undefined;
+  // the open clip's parts and selection, held here so its player (top panel) and its settings (right column) can sit apart
+  const editor = useClipEditor({ api, passId: card?.passId ?? cardId, row: editing, running: card?.status === 'running', onSaved: live.reload, seek });
 
   if (!card) {
     return (
@@ -225,9 +227,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       )}
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
       clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />}
-      editor={editing ? (
-        <ClipEditor api={api} passId={card.passId} row={editing} seek={seek} running={card.status === 'running'} onSaved={live.reload} onClose={() => setOpenClip(null)} repost={repost} />
-      ) : undefined}
+      editor={editing ? <ClipPlayer api={api} passId={card.passId} row={editing} editor={editor} /> : undefined}
+      editorSettings={editing ? <ClipSettings row={editing} running={card.status === 'running'} editor={editor} onClose={() => setOpenClip(null)} repost={repost} /> : undefined}
       console={<PassConsole api={api} card={card} now={live.now} />}
     />
   );

@@ -159,12 +159,17 @@ describe('ReviewRoute', () => {
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
     // the clip list row (inside its list item), not the timeline's bar for the same video
     fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li')) as HTMLElement);
-    expect(await screen.findByRole('region', { name: 'Clip editor' })).toHaveTextContent('class_01.mp4');
-    // the editor takes the full width, so it is not in the output column beside the clips
-    expect(screen.queryByRole('complementary')).toBeNull();
+    // the open clip takes the top panel, and the output is hidden while it is open
+    const top = screen.getByRole('region', { name: 'Top panel' });
+    expect(await within(top).findByRole('region', { name: 'Clip player' })).toHaveTextContent('class_01.mp4');
+    expect(document.querySelectorAll('video')).toHaveLength(1);
+    expect(top.querySelector('video')?.getAttribute('src')).toContain('/clip?clip=');
+    // its settings are in the right column
+    expect(screen.getByRole('complementary', { name: 'Output' })).toContainElement(screen.getByRole('region', { name: 'Clip settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to output' }));
-    expect(screen.queryByRole('region', { name: 'Clip editor' })).toBeNull();
-    expect(screen.getByRole('complementary', { name: 'Output' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Clip player' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Top panel' }).querySelector('video')).toHaveAttribute('src', '/api/production/passes/11/output');
+    expect(screen.getByRole('complementary', { name: 'Output' })).not.toContainElement(screen.queryByRole('region', { name: 'Clip settings' }) as HTMLElement);
   });
 
   it('keeps Repost disabled while the trims and source match the last queued record', async () => {
