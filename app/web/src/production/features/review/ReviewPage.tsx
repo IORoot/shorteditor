@@ -31,10 +31,12 @@ export interface ReviewPageProps {
   flow?: ReactNode;
   /** The render timeline, full width under the pipeline. */
   timeline?: ReactNode;
-  /** The card's clips, on the left under the timeline. */
+  /** The card's clips, full width under the timeline. */
   clips?: ReactNode;
-  /** The editor of the clip open in the sidebar. When given, it replaces the output panel there. */
+  /** The player of the clip open in the editor. When given, it replaces the output in the top panel. */
   editor?: ReactNode;
+  /** The settings of the clip open in the editor, at the foot of the right-hand column. */
+  editorSettings?: ReactNode;
   /** The two logs of the pass, along the bottom. */
   console?: ReactNode;
   /** Pause, resume, stop, run this card again or delete it. Hidden when the page cannot act. */
@@ -88,7 +90,15 @@ function progress(card: BatchCard): string {
   return card.stageTitle ? `${card.stageTitle} · stage ${card.stagePosition} of ${card.stageCount}` : 'Starting';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
+/** What the top panel says while the card has no output: its progress, or why it stopped. */
+function statusText(card: BatchCard): string {
+  if (card.status === 'running' || card.status === 'queued') return progress(card);
+  if (card.status === 'blocked') return card.blockedReason || 'Blocked';
+  if (card.status === 'failed') return card.error || 'Failed';
+  return 'No output yet';
+}
+
+export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -124,26 +134,23 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
 
       {error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
       {flow}
-      {timeline ? <div className="min-w-0">{timeline}</div> : null}
 
-      {editor ? <div className="min-w-0">{editor}</div> : null}
-
-      <div className={editor ? 'grid min-w-0 gap-4' : 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]'}>
-        <div className="min-w-0">{clips}</div>
-        {editor ? null : (
-        <aside aria-label="Output" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5">
-            <>
-          {card.status === 'running' || card.status === 'queued' ? <p className="text-small text-text-2">{progress(card)}</p> : null}
-          {finished && card.output ? (
-            <>
-              <VideoPlayer src={outputUrl} />
-              <OutputMeta output={card.output} />
-            </>
-          ) : null}
+      {/* Wide screens: the top panel, the timeline and the clips in the left column, the right column beside them, and the clips full width under the timeline. Narrow screens: this order, top to bottom. */}
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
+        <section aria-label="Top panel" className="min-w-0 lg:col-start-1 lg:row-start-1">
+          {editor ?? (finished && card.output ? <VideoPlayer src={outputUrl} /> : (
+            <div className="flex h-[min(70vh,640px)] w-full items-center justify-center rounded-xl bg-fill-2 px-6 text-center text-body text-text-2">
+              <p className="break-words">{statusText(card)}</p>
+            </div>
+          ))}
+        </section>
+        {timeline ? <div className="min-w-0 lg:col-start-1 lg:row-start-2">{timeline}</div> : null}
+        <div className="min-w-0 lg:col-span-2 lg:row-start-3">{clips}</div>
+        <aside aria-label="Output" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          {finished && card.output ? <OutputMeta output={card.output} /> : null}
           {exportRecord ? <ExportMeta record={exportRecord} downloadUrl={finished && card.output ? outputUrl : undefined} /> : null}
           {card.status === 'blocked' ? (
             <>
-              <p className="break-words text-small text-text-2">{card.blockedReason}</p>
               {card.blockedChoices.length > 0 ? (
                 <BlockedChoices choices={card.blockedChoices} items={card.blockedItems} busy={busy} onChoose={onResolve} />
               ) : (
@@ -151,7 +158,6 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
               )}
             </>
           ) : null}
-          {card.status === 'failed' && !flow ? <p className="break-words text-small text-bad">{card.error}</p> : null}
           {card.status === 'review' ? (
             <div className="flex flex-col gap-4">
               {card.output ? <Button variant="primary" disabled={busy} onClick={onApprove}>Approve</Button> : null}
@@ -163,9 +169,8 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
               <RunAgain currentPipelineId={card.pipelineId} pipelines={pipelines} busy={busy} onRunAgain={onRunAgain} />
             </div>
           ) : null}
-            </>
+          {editorSettings}
         </aside>
-        )}
       </div>
 
       {logs ? <div className="min-w-0">{logs}</div> : null}

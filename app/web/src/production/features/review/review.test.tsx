@@ -156,3 +156,60 @@ describe('ReviewPage', () => {
     expect(screen.getByText('Posted')).toBeInTheDocument();
   });
 });
+
+describe('ReviewPage layout', () => {
+  const timeline = <div role="region" aria-label="Render timeline">timeline</div>;
+  const clips = <div role="region" aria-label="Clip list">clips</div>;
+  const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING;
+
+  it('shows the finished output large in the top panel, then the timeline, then the clip list, with the right column last', () => {
+    const { container } = drawer({ timeline, clips });
+    const top = screen.getByRole('region', { name: 'Top panel' });
+    const video = top.querySelector('video');
+    expect(video).toHaveAttribute('src', '/api/production/passes/9/output');
+    expect(video).toHaveClass('h-[min(70vh,640px)]');
+    const line = screen.getByRole('region', { name: 'Render timeline' });
+    const list = screen.getByRole('region', { name: 'Clip list' });
+    const aside = screen.getByRole('complementary', { name: 'Output' });
+    expect(top.compareDocumentPosition(line) & FOLLOWS).toBeTruthy();
+    expect(line.compareDocumentPosition(list) & FOLLOWS).toBeTruthy();
+    expect(list.compareDocumentPosition(aside) & FOLLOWS).toBeTruthy();
+    // the clip list is full width, not beside the right column; the output is not in the right column
+    expect(aside).not.toContainElement(list);
+    expect(aside).not.toContainElement(video as HTMLElement);
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+  });
+
+  it('shows the open clip in the top panel, hides the output, and puts the clip settings in the right column', () => {
+    const { container } = drawer({
+      timeline,
+      clips,
+      editor: <div role="region" aria-label="Clip player"><video src="/clip?clip=a.mp4" /></div>,
+      editorSettings: <div role="region" aria-label="Clip settings">settings</div>,
+    });
+    const top = screen.getByRole('region', { name: 'Top panel' });
+    expect(top).toContainElement(screen.getByRole('region', { name: 'Clip player' }));
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(container.querySelector('video')).toHaveAttribute('src', '/clip?clip=a.mp4');
+    expect(screen.getByRole('complementary', { name: 'Output' })).toContainElement(screen.getByRole('region', { name: 'Clip settings' }));
+  });
+
+  it('keeps the top panel at the same height with the progress in it while the output is not ready', () => {
+    drawer({ timeline }, makeCard({ status: 'running', stageTitle: 'Join in order', stagePosition: 4, stageCount: 5, output: null }));
+    const top = screen.getByRole('region', { name: 'Top panel' });
+    expect(top).toHaveTextContent('Join in order · stage 4 of 5');
+    expect(top.querySelector('video')).toBeNull();
+    expect(top.firstElementChild).toHaveClass('h-[min(70vh,640px)]');
+  });
+
+  it('shows the blocked reason in the top panel, where the output would be', () => {
+    drawer({ timeline }, makeCard({ status: 'blocked', blockedReason: 'Too long to post', blockedChoices: ['keep_first'] }));
+    expect(screen.getByRole('region', { name: 'Top panel' })).toHaveTextContent('Too long to post');
+    expect(screen.getByRole('region', { name: 'Top panel' }).firstElementChild).toHaveClass('h-[min(70vh,640px)]');
+  });
+
+  it('shows the failed reason in the top panel, where the output would be', () => {
+    drawer({ timeline }, makeCard({ status: 'failed', error: 'No clips found in /clips/x' }));
+    expect(screen.getByRole('region', { name: 'Top panel' })).toHaveTextContent('No clips found in /clips/x');
+  });
+});

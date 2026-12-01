@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import type { ProductionApi } from '../../lib/api';
 import type { ClipRow } from '../../lib/clips';
@@ -9,21 +9,6 @@ import { TrimTimeline } from './TrimTimeline';
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
 type Basis = 'ai' | 'mine' | 'whole';
 
-export interface ClipEditorProps {
-  api: Pick<ProductionApi, 'saveTrims' | 'resetTrims' | 'clipUrl'>;
-  passId: number;
-  row: ClipRow;
-  /** The card is running: its trims cannot change until it stops. */
-  running: boolean;
-  /** Called after a save or reset, so the card's data is read again. */
-  onSaved: () => void;
-  onClose: () => void;
-  /** Move the video to this time, in seconds, when `key` changes. */
-  seek?: { at: number; key: number } | null;
-  /** On a sent card: whether the saved trims or the source changed since the last run, and what Repost does. */
-  repost?: { changed: boolean; onRepost: () => void; onRollBack?: () => void; source?: SourcePick };
-}
-
 /** The card's source video: the videos its folder offers, the one it uses now, and the one picked here (null: not changed). */
 export interface SourcePick {
   current: string;
@@ -32,31 +17,80 @@ export interface SourcePick {
   onPick: (name: string) => void;
 }
 
+/** On a sent card: whether the saved trims or the source changed since the last run, and what Repost does. */
+export interface RepostPick {
+  changed: boolean;
+  onRepost: () => void;
+  onRollBack?: () => void;
+  source?: SourcePick;
+}
+
+export interface ClipEditorOptions {
+  api: Pick<ProductionApi, 'saveTrims' | 'resetTrims'>;
+  passId: number;
+  /** The clip open in the editor, or null when none is open. */
+  row: ClipRow | null;
+  /** The card is running: its trims cannot change until it stops. */
+  running: boolean;
+  /** Called after a save or reset, so the card's data is read again. */
+  onSaved: () => void;
+  /** Move the video to this time, in seconds, when `key` changes. */
+  seek?: { at: number; key: number } | null;
+}
+
+/** Everything the open clip's player and settings share: its parts, its selection, and saving or resetting them. */
+export interface ClipEditorState {
+  video: RefObject<HTMLVideoElement | null>;
+  basis: Basis;
+  draft: Range[];
+  selected: number | null;
+  setSelected: (index: number | null) => void;
+  pending: number | null;
+  error: string | null;
+  setError: (message: string | null) => void;
+  locked: boolean;
+  unchanged: boolean;
+  choose: (next: Basis) => void;
+  scrub: (at: number) => void;
+  setDraft: (next: Range[]) => void;
+  setEdge: (index: number, edge: 'start' | 'end', value: number) => void;
+  removePart: (index: number) => void;
+  stepFrames: (event: KeyboardEvent<HTMLDivElement>) => void;
+  markStart: () => void;
+  markEnd: () => void;
+  save: () => Promise<void>;
+  reset: () => Promise<void>;
+}
+
 const basisParts = (row: ClipRow, basis: Basis): Range[] => (basis === 'ai' ? row.parts : basis === 'mine' ? row.trims : [{ start: 0, end: row.length }]);
 
-/** The editor for one clip: its video, its timeline, its parts, and saving or resetting its trims. */
-export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, repost }: ClipEditorProps) {
-  const [basis, setBasis] = useState<Basis>(row.trims.length > 0 ? 'mine' : 'ai');
-  const [draft, setDraft] = useState<Range[]>(() => basisParts(row, basis));
+// Stands in for no open clip, so the hook always has a row; nothing is drawn from it while no clip is open.
+const NO_CLIP: ClipRow = { name: '', length: 0, fps: null, parts: [], trims: [], stillAt: 0, found: 'none' };
+
+/** The state of the open clip's editor. It is held by the page, so the player and the settings can sit in different places. */
+export function useClipEditor({ api, passId, row, running, onSaved, seek }: ClipEditorOptions): ClipEditorState {
+  const r = row ?? NO_CLIP;
+  const [basis, setBasis] = useState<Basis>(r.trims.length > 0 ? 'mine' : 'ai');
+  const [draft, setDraft] = useState<Range[]>(() => basisParts(r, basis));
   const [selected, setSelected] = useState<number | null>(null);
   const [pending, setPending] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
 
-  // another clip was opened: start its editor from its own parts
+  // another clip was opened, or this one was closed: start the editor from its own parts
   useEffect(() => {
-    setBasis(row.trims.length > 0 ? 'mine' : 'ai');
-    setDraft(basisParts(row, row.trims.length > 0 ? 'mine' : 'ai'));
+    setBasis(r.trims.length > 0 ? 'mine' : 'ai');
+    setDraft(basisParts(r, r.trims.length > 0 ? 'mine' : 'ai'));
     setSelected(null);
     setPending(null);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [row.name]);
+  }, [r.name]);
 
   const choose = (next: Basis) => {
     setBasis(next);
-    setDraft(basisParts(row, next));
+    setDraft(basisParts(r, next));
     setSelected(null);
     setError(null);
   };
@@ -71,20 +105,20 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
     if (el.readyState >= 1) go();
     else el.addEventListener('loadedmetadata', go, { once: true });
     return () => el.removeEventListener('loadedmetadata', go);
-  }, [seek?.key, row.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [seek?.key, r.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scrub = (at: number) => {
     if (video.current) video.current.currentTime = at;
   };
 
-  const playhead = () => snapToFrame(video.current?.currentTime ?? 0, row.fps, row.length);
+  const playhead = () => snapToFrame(video.current?.currentTime ?? 0, r.fps, r.length);
 
   const stepFrames = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (row.fps === null || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    if (r.fps === null || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
     const el = video.current;
     if (!el) return;
     event.preventDefault();
-    el.currentTime = stepFrame(el.currentTime, event.key === 'ArrowRight' ? 1 : -1, row.fps, row.length);
+    el.currentTime = stepFrame(el.currentTime, event.key === 'ArrowRight' ? 1 : -1, r.fps, r.length);
   };
 
   const markStart = () => {
@@ -94,7 +128,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
 
   const markEnd = () => {
     if (pending === null) return;
-    const next = addRange(draft, pending, playhead(), row.length);
+    const next = addRange(draft, pending, playhead(), r.length);
     if (next) {
       setDraft(next);
       setPending(null);
@@ -112,9 +146,9 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
     setBusy(true);
     try {
       // a list the same as the AI's parts is not a trim of your own, so it is dropped
-      if (sameRanges(draft, row.parts)) await api.resetTrims(passId, row.name);
-      else await api.saveTrims(passId, row.name, draft);
-      setBasis(sameRanges(draft, row.parts) ? 'ai' : 'mine');
+      if (sameRanges(draft, r.parts)) await api.resetTrims(passId, r.name);
+      else await api.saveTrims(passId, r.name, draft);
+      setBasis(sameRanges(draft, r.parts) ? 'ai' : 'mine');
       onSaved();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The trims could not be saved.');
@@ -127,9 +161,9 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
     setError(null);
     setBusy(true);
     try {
-      await api.resetTrims(passId, row.name);
+      await api.resetTrims(passId, r.name);
       setBasis('ai');
-      setDraft(row.parts);
+      setDraft(r.parts);
       setSelected(null);
       onSaved();
     } catch (failure) {
@@ -140,43 +174,61 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
   };
 
   const setEdge = (index: number, edge: 'start' | 'end', value: number) => {
-    if (Number.isFinite(value)) setDraft(dragEdge(draft, index, edge, value, row.length));
+    if (Number.isFinite(value)) setDraft(dragEdge(draft, index, edge, value, r.length));
+  };
+
+  const removePart = (index: number) => {
+    setDraft(removeRange(draft, index));
+    setSelected(null);
   };
 
   const locked = running || busy;
   // nothing to save when the parts are the ones already saved (or the AI's, when none are saved)
-  const unchanged = sameRanges(draft, row.trims.length > 0 ? row.trims : row.parts);
+  const unchanged = sameRanges(draft, r.trims.length > 0 ? r.trims : r.parts);
 
+  return {
+    video, basis, draft, selected, setSelected, pending, error, setError, locked, unchanged,
+    choose, scrub, setDraft, setEdge, removePart, stepFrames, markStart, markEnd, save, reset,
+  };
+}
+
+/** The open clip's video, its timeline and its notes: the top panel while a clip is open. */
+export function ClipPlayer({ api, passId, row, editor }: { api: Pick<ProductionApi, 'clipUrl'>; passId: number; row: ClipRow; editor: ClipEditorState }): ReactNode {
   return (
-    <section aria-label="Clip editor" className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div role="region" aria-label="Clip player" onKeyDown={stepFrames} className="flex min-w-0 flex-col gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 title={row.name} className="truncate text-body font-semibold">{row.name}</h2>
-          <p className="text-caption text-text-2">{seconds(row.length)} long · {draft.length} {draft.length === 1 ? 'part' : 'parts'} in the render</p>
-        </div>
-
-        <video ref={video} controls preload="metadata" src={api.clipUrl(passId, row.name)} className="h-[min(70vh,640px)] w-full rounded-xl bg-black" />
-
-        <TrimTimeline
-          length={row.length}
-          fps={row.fps}
-          aiParts={row.parts}
-          draft={draft}
-          selected={selected}
-          disabled={locked}
-          onChange={setDraft}
-          onSelect={setSelected}
-          onRefused={setError}
-          onScrub={scrub}
-        />
-        {row.fps === null ? <p className="text-caption text-warn">The frame rate is not known for this clip, so the handles do not snap to frames and the arrow keys do not step frames.</p> : null}
-        <p className="text-caption text-text-3">Drag across empty space to add a part. Drag a blue box's ends to move them. Select a part and press Delete to remove it. Dashed outlines are the AI's parts.</p>
+    <div role="region" aria-label="Clip player" onKeyDown={editor.stepFrames} className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 title={row.name} className="truncate text-body font-semibold">{row.name}</h2>
+        <p className="text-caption text-text-2">{seconds(row.length)} long · {editor.draft.length} {editor.draft.length === 1 ? 'part' : 'parts'} in the render</p>
       </div>
 
-      <div role="region" aria-label="Clip settings" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5">
-        <div className="flex justify-end">
-          <Button onClick={onClose}>Back to output</Button>
-        </div>
+      <video ref={editor.video} controls preload="metadata" src={api.clipUrl(passId, row.name)} className="h-[min(70vh,640px)] w-full rounded-xl bg-black" />
+
+      <TrimTimeline
+        length={row.length}
+        fps={row.fps}
+        aiParts={row.parts}
+        draft={editor.draft}
+        selected={editor.selected}
+        disabled={editor.locked}
+        onChange={editor.setDraft}
+        onSelect={editor.setSelected}
+        onRefused={editor.setError}
+        onScrub={editor.scrub}
+      />
+      {row.fps === null ? <p className="text-caption text-warn">The frame rate is not known for this clip, so the handles do not snap to frames and the arrow keys do not step frames.</p> : null}
+      <p className="text-caption text-text-3">Drag across empty space to add a part. Drag a blue box's ends to move them. Select a part and press Delete to remove it. Dashed outlines are the AI's parts.</p>
+    </div>
+  );
+}
+
+/** The open clip's settings: its parts, saving or resetting them, and on a sent card the repost. The right column while a clip is open. */
+export function ClipSettings({ row, running, editor, onClose, repost }: { row: ClipRow; running: boolean; editor: ClipEditorState; onClose: () => void; repost?: RepostPick }): ReactNode {
+  const { basis, draft, pending, error, locked, unchanged } = editor;
+  return (
+    <div role="region" aria-label="Clip settings" className="flex min-w-0 flex-col gap-4 border-t border-fill-2 pt-4">
+      <div className="flex justify-end">
+        <Button onClick={onClose}>Back to output</Button>
+      </div>
 
       <div role="group" aria-label="Parts shown" className="flex flex-wrap gap-1.5">
         {([['ai', 'AI parts'], ['mine', 'My trims'], ['whole', 'Whole clip']] as [Basis, string][]).map(([value, label]) => (
@@ -185,7 +237,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
             type="button"
             aria-pressed={basis === value}
             disabled={locked}
-            onClick={() => choose(value)}
+            onClick={() => editor.choose(value)}
             className={`rounded-full px-3 py-1 text-caption font-semibold ${basis === value ? 'bg-primary text-on-accent' : 'bg-fill-2 text-text-2 hover:bg-fill-3'} disabled:opacity-50`}
           >
             {label}
@@ -194,8 +246,8 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <Button disabled={locked} onClick={markStart}>Start at playhead</Button>
-        <Button disabled={locked || pending === null} onClick={markEnd}>End at playhead</Button>
+        <Button disabled={locked} onClick={editor.markStart}>Start at playhead</Button>
+        <Button disabled={locked || pending === null} onClick={editor.markEnd}>End at playhead</Button>
         {pending !== null ? <span className="self-center text-caption text-text-2">Starts at {seconds(pending)}</span> : null}
       </div>
 
@@ -216,7 +268,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
                   disabled={locked}
                   aria-label={`Start of part ${index + 1}`}
                   value={Number(part.start.toFixed(2))}
-                  onChange={(event) => setEdge(index, 'start', Number(event.target.value))}
+                  onChange={(event) => editor.setEdge(index, 'start', Number(event.target.value))}
                   className="w-20 rounded-md bg-surface px-2 py-1 tabular-nums"
                 />
               </label>
@@ -230,7 +282,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
                   disabled={locked}
                   aria-label={`End of part ${index + 1}`}
                   value={Number(part.end.toFixed(2))}
-                  onChange={(event) => setEdge(index, 'end', Number(event.target.value))}
+                  onChange={(event) => editor.setEdge(index, 'end', Number(event.target.value))}
                   className="w-20 rounded-md bg-surface px-2 py-1 tabular-nums"
                 />
               </label>
@@ -239,10 +291,7 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
                 type="button"
                 disabled={locked}
                 aria-label={`Delete part ${index + 1}`}
-                onClick={() => {
-                  setDraft(removeRange(draft, index));
-                  setSelected(null);
-                }}
+                onClick={() => editor.removePart(index)}
                 className="rounded-full px-2 py-0.5 text-text-2 hover:bg-surface disabled:opacity-50"
               >
                 Delete
@@ -256,10 +305,10 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
       {error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
 
       <div className="flex flex-wrap gap-2.5 pt-1">
-        <Button variant="primary" disabled={locked || unchanged} onClick={save}>
+        <Button variant="primary" disabled={locked || unchanged} onClick={editor.save}>
           Save trims
         </Button>
-        <Button disabled={locked || row.trims.length === 0} onClick={reset}>Reset to AI</Button>
+        <Button disabled={locked || row.trims.length === 0} onClick={editor.reset}>Reset to AI</Button>
       </div>
 
       {repost ? (
@@ -284,7 +333,6 @@ export function ClipEditor({ api, passId, row, running, onSaved, onClose, seek, 
           {repost.onRollBack ? <Button disabled={running} onClick={repost.onRollBack}>Roll back to the previous cut</Button> : null}
         </div>
       ) : null}
-      </div>
-    </section>
+    </div>
   );
 }
