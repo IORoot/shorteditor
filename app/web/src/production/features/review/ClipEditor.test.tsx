@@ -104,11 +104,30 @@ describe('ClipEditor', () => {
     expect(screen.getByLabelText('End of part 1')).toHaveValue(10);
   });
 
+  it('shows the refusal when a trim is saved on a card that is not its newest run', async () => {
+    const { api } = setup();
+    api.saveTrims.mockRejectedValueOnce(new Error('A newer run exists for this batch. Act on the newest run'));
+    fireEvent.click(screen.getByRole('button', { name: 'Whole clip' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save trims' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('A newer run exists for this batch. Act on the newest run');
+  });
+
   it('locks the editing while the card runs', () => {
     setup({}, true);
     expect(screen.getByRole('button', { name: 'Save trims' })).toBeDisabled();
     expect(screen.getByLabelText('Start of part 1')).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('The card is running');
+  });
+
+  it('unlocks the editing when the run finishes', () => {
+    const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
+    const props = { api, passId: 9, row, onSaved: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(<ClipEditor {...props} running />);
+    expect(screen.getByRole('status')).toHaveTextContent('The card is running');
+    rerender(<ClipEditor {...props} running={false} />);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByLabelText('Start of part 1')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start at playhead' })).toBeEnabled();
   });
 
   it('goes back to the output', () => {

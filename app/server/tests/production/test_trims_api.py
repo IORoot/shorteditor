@@ -7,7 +7,7 @@ from collector_server.production.builtin import build_registry
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.models import StageRun
 from collector_server.production.pieces import Piece, PiecesData
-from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
+from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService
 from collector_server.production.stages.apply_trims import TrimSettings
@@ -71,6 +71,14 @@ def test_trims_cannot_change_while_the_card_runs(card):
     client, passes, pass_id = card
     passes.update(pass_id, status="running")
     assert put(client, pass_id, "a.mp4", [{"start": 0, "end": 1}]).status_code == 409
+
+
+def test_a_trim_on_a_card_that_is_not_the_newest_run_is_refused_with_a_message(card, db):
+    client, passes, pass_id = card
+    RunRepository(db).create(passes.get(pass_id).batch_id, NOW)  # a newer run now holds the batch's newest card
+    response = put(client, pass_id, "a.mp4", [{"start": 0, "end": 1}])
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A newer run exists for this batch. Act on the newest run"
 
 
 def test_reset_removes_one_clip_and_keeps_the_others(card):
