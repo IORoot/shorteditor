@@ -2,7 +2,9 @@
 
 Status: ready-for-agent
 
-Depends on: `.scratch/card-stage-settings-and-postiz-replace/spec.md`. That spec adds the Postiz replace path, the stage modal and running from a stage. This spec reuses them and does not change their behavior beyond what is listed here.
+Depends on: `.scratch/card-stage-settings-and-postiz-replace/spec.md`. Its code is already committed on this branch: running from any stage, the stage settings modal, the Postiz replace path and the confirm before replace. This spec reuses them and changes them only where listed in Implementation Decisions.
+
+The one external dependency is the Postiz fork changes described in that spec (the group route and the attachments route). They must be deployed to the Postiz server before a repost can replace anything.
 
 ## Problem Statement
 
@@ -64,11 +66,12 @@ The editor gets a larger layout. The player sits at the top, filling most of the
 
 ## Implementation Decisions
 
-- **Repost** is a new action on a card. It uses the existing run-from-stage behavior, starting at the apply-trims stage. It runs the render, the upload of the new cut to the Postiz media library, and the swap of the attachments on the card's posts. The render and upload happen before the swap, so a failed render never changes a live post.
-- **Which posts change.** A repost changes only the card's posts that are still queued or draft and whose current attachment is the card's original video, identified by the media ID stored when the card was last posted. Other posts are not touched.
-- **Published or claimed posts are refused.** A post that has been published, or whose queue item is publishing, is refused by Postiz. The repost records it as not changed and reports it. Nothing about a published post is deleted or recreated.
-- **Attachments.** Each post's attachment list is replaced with the single new video. The old video stays in the Postiz media library. Captions, channels, the queue slot and the post type are not sent.
-- **Confirmation.** Before the swap, the repost asks the user to confirm. The confirmation lists the four channels and the new file name. This reuses the existing replace confirmation.
+- **Repost is a UI action over existing behavior.** It is "Run from here" at the apply-trims stage, which already exists. The run renders the new cut, uploads it to the Postiz media library, and then runs the existing Post-iz replace path. The render and upload happen before any post changes, so a failed render never changes a live post.
+- **Which posts change (new).** The existing replace path changes every post in the card's group. A repost must change only the posts whose current attachment is the card's original video, identified by the media ID stored on the card's last queued record. Each post's current attachments come from the group read that already happens. Posts on other media are left alone and reported as skipped.
+- **All or nothing before any change (existing).** Before anything is changed, every post to be replaced is checked. If any is published, claimed, or past its time, nothing is changed and the card shows which channel blocked it. This is existing behavior and is kept as it is.
+- **Partial failure (existing).** If a post fails after the swap has started, the card stops in Blocked and lists each channel as replaced or not. Try again replaces only the rest. This is existing behavior.
+- **Attachments.** Each changed post's attachment list is replaced with the single new video. The old video stays in the Postiz media library. Captions, channels, the queue slot and the post type are not sent. This is existing behavior.
+- **Confirmation.** Before any post changes, the repost asks the user to confirm. The confirmation lists the channels that will change, the skipped posts, and the new file name. This extends the existing replace confirmation.
 - **Automatic upload.** After a re-run from apply trims, the upload runs as the last step of that re-run, without a separate click.
 - **Previous version.** The card keeps one previous version of its cut, so a repost of the previous cut is a rollback. Older versions are dropped.
 - **Card output.** After a repost, the card shows a download link to the new cut and the Postiz media ID with a copy button.
@@ -78,7 +81,8 @@ The editor gets a larger layout. The player sits at the top, filling most of the
 - **Frame-accurate timeline.** The start and end handles snap to whole frames, computed from the video's frame rate. While a handle is dragged, the player seeks to that frame and shows it. Arrow keys step one frame at a time.
 - **Player.** Keep the current plain video element and build the controls around it in the UI. Add no new video or timeline libraries.
 - **Trim rules.** The existing trim rules still apply: a minimum clip length, and cut points inside the clip's length. The server remains the source of truth for these checks.
-- **Shape of the change.** The change goes into the existing trims module, the existing review components (the clip editor, the trim timeline, the video player, the review route and page), and the existing Postiz replace path. No new pipeline stage is added. The run-from-stage and replace behavior come from the existing spec and are reused.
+- **Shape of the change.** The change goes into the existing trims module, the existing review components (the clip editor, the trim timeline, the video player, the review route and page), and the existing Post-iz replace path, which gets one new filter (original media only). No new pipeline stage is added.
+- **New work, not yet in the code.** The keep-one-previous-cut behavior, the repost action and its disabled state, the download link and media ID on the card, the frame-accurate timeline, and the larger layout. Whether a locked-editor message already exists is to be checked in ticket 3 before it is built.
 
 ## Testing Decisions
 
@@ -103,4 +107,5 @@ What makes a good test here: test what the user sees and what gets sent, not how
 
 - The data behind the design: the Postiz snapshot showed 204 queued posts across 51 queue items, all replaceable right now, and 4 published posts from one queue item that are not replaceable.
 - Most reviewed posts have already gone out, so most reposts will be refused for published posts. The confirmation and report must make that clear before any change is made.
-- The existing in-flight spec covers the replace path and the stage modal. Build this spec on top of it once that work lands, or make the shared pieces explicit at the start of the work to avoid two changes to the replace stage.
+- Ticket impact. Ticket 5 (render and upload) is mostly the existing run-from-apply-trims path, so it adds only the new-cut version handling. Ticket 6 (swap on queued posts) is the existing replace path with the original-media filter and reporting added, not a new swap.
+- The GitHub issues #9 to #17 were written before this rewrite. Ticket 5 and 6 wording there still describes the swap as new work, so they need updating to match this spec.
