@@ -82,7 +82,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     workers = {"local": LocalWorker("local")}
     labels = {"local": "This computer"}
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
-    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports)
+    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz)
     converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
     if converted:
         logging.getLogger(__name__).info("converted %s watches into watching batches", converted)

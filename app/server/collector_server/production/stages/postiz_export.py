@@ -286,6 +286,16 @@ class PostizExport:
         return data
 
 
+def replaceable_posts(record, found: list[GroupPost]) -> list[GroupPost]:  # noqa: ANN001
+    """The posts a replace of this record would change, by the replace path's own rules: one of the record's posts, on the record's original video, and still QUEUE or DRAFT.
+
+    The new video is not known until it is rendered, so the original video is found without it.
+    """
+    wanted = {post.id for post in record.post_ids} or {post.id for post in found}
+    original = _original_media(record, "")
+    return [post for post in found if post.id in wanted and any(media.id == original for media in post.image) and post.state in ("QUEUE", "DRAFT")]
+
+
 def _name(post: GroupPost) -> str:
     return post.channel.name or post.channel.identifier
 

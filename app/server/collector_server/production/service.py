@@ -15,6 +15,7 @@ from collector_server.shared.pipeline import PipelineRef, PipelineSource
 from .catalog import StageLibrary
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
 from .folder_scan import Candidate, scan_parent
+from .postiz_client import PostizClient, PostizError
 from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
 from .export_repository import ExportRepository
@@ -24,6 +25,7 @@ from .stage_api import Stage, StageStep
 from . import stills
 from .runner import ROLLBACK, previous_cut_path
 from .stages import cut_versions
+from .stages.postiz_export import replaceable_posts
 from .start_points import start_points
 from .validation import build_settings
 from .thumbnail import first_clip, make_thumbnail
@@ -81,8 +83,10 @@ def _inherited(overrides: dict[str, dict]) -> dict[str, dict]:
 class ProductionService:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, library: StageLibrary, pipelines: PipelineSource,
                  now: Callable[[], str], default_output_root: str, worker_ids: list[str], worker_labels: dict[str, str] | None = None,
-                 runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time) -> None:
+                 runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time,
+                 postiz: Callable[[], PostizClient | None] = lambda: None) -> None:
         self._clock = clock  # epoch seconds, for how long a new folder has been quiet
+        self._postiz = postiz  # the Postiz connection from Settings, read when a repost's confirmation is built
         self._batches, self._passes, self._logs, self._library, self._pipelines, self._now = batches, passes, logs, library, pipelines, now
         self._runs = runs or RunRepository(passes.db)
         self._exports = exports or ExportRepository(passes.db, now)
@@ -628,14 +632,24 @@ class ProductionService:
         settings = build_settings(stage, {**active[post].settings, **card.overrides.get("postiz_export", {})})
         if post > start and getattr(stage, "holds_for_approval", lambda _: False)(settings):
             return None
-        count = len(record.post_ids)
-        names = {channel.id: channel.name or channel.identifier for channel in getattr(settings, "channels", [])}
-        listed = [names[post_info.integration] for post_info in record.post_ids if post_info.integration in names]
-        if count and len(listed) == count:  # every channel is known by name: the confirm lists them
-            channels = listed[0] if count == 1 else f"{', '.join(listed[:-1])} and {listed[-1]}"
-        else:
-            channels = f"{count} channel{'' if count == 1 else 's'}" if count else "the card's channels"
+        names = self._channels_to_replace(record)
+        if names is None:  # never a guess at the channels
+            return "This run replaces the video on the queued posts in Postiz, but Postiz could not be checked, so the channels are not listed. Only the video changes"
+        if not names:  # no post is on the original video: the replace sends nothing, so there is nothing to confirm
+            return None
+        channels = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
         return f"This run replaces the video on {channels} queued in Postiz. Only the video changes"
+
+    def _channels_to_replace(self, record: ExportRecord) -> list[str] | None:
+        """The channels whose posts a replace of this record would change, read from the record's Postiz group. None when Postiz cannot be read."""
+        client = self._postiz()
+        if client is None or record.group_id is None:
+            return None
+        try:
+            found = client.group_posts(record.group_id)
+        except PostizError:
+            return None
+        return [post.channel.name or post.channel.identifier for post in replaceable_posts(record, found)]
 
     def source_choices(self, pass_id: int) -> dict:
         """The videos a card can use as its source: the video names in its folder, and the one chosen now ('' for every video)."""

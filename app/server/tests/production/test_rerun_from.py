@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +15,7 @@ from collector_server.production.output_paths import output_paths
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.runner import PassRunner, previous_cut_path
 from collector_server.production.schema import ensure_schema
+from collector_server.production.postiz_client import PostizError
 from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageError, StageStep
 from collector_server.production.stages import cut_versions
@@ -23,7 +25,7 @@ from collector_server.production.worker import LocalWorker
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.errors import InvalidInputError
 from tests.production.helpers import FakePipelines, FakeStage
-from tests.production.test_postiz_export import INSTAGRAM, YOUTUBE, FakeClient
+from tests.production.test_postiz_export import ELSEWHERE, INSTAGRAM, INSTAGRAM_POST, YOUTUBE, YOUTUBE_POST, FakeClient
 
 NOW = "2026-11-22T10:00:00+00:00"
 
@@ -92,14 +94,14 @@ class Post(FakeStage):
         return data
 
 
-def _environment(db, tmp_path, stages, keys):
+def _environment(db, tmp_path, stages, keys, postiz=None):
     ensure_schema(db)
     registry = StageRegistry()
     for stage in stages:
         registry.register(stage)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW)
-    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], postiz=postiz or (lambda: None))
     inbox = tmp_path / "in"
     inbox.mkdir()
     batch = batches.create("B", str(inbox), None, [StageStep(key=k) for k in keys], "any", str(tmp_path / "out"), NOW)
@@ -338,20 +340,55 @@ def replaceable(db, tmp_path):
     return e
 
 
-def test_a_run_that_would_replace_a_queued_post_is_refused_without_confirm_and_names_the_channels(replaceable):
-    with pytest.raises(StateError, match="2 channels"):
-        replaceable.service.rerun_from(replaceable.card.id, 1)
-    assert replaceable.passes.get(replaceable.card.id).status == "approved"
-    assert replaceable.service.rerun_from(replaceable.card.id, 1, confirm=True).status == "queued"
+@pytest.fixture
+def listing(db, tmp_path):
+    """A card approved with a queued record in Postiz group g1, and a Postiz client that lists the group's posts."""
+    from collector_server.production.export_repository import ExportRepository
+
+    make, post = Make(), Post()
+    post.key, post.fail = "postiz_export", False
+    client = FakeClient()
+    e = _environment(db, tmp_path, [make, post], ["make", "postiz_export"], postiz=lambda: client)
+    e.make, e.post, e.client = make, post, client
+    assert e.run().status == "approved"
+    e.exports = ExportRepository(e.passes.db, lambda: NOW)
+    e.exports.update(e.exports.start(e.card.id, "abc", "caption"), status="queued", queue_id="q1", group_id="g1", media_id="m1",
+                     post_ids=[{"id": "p1", "integration": "c1"}, {"id": "p2", "integration": "c2"}])
+    return e
 
 
-def test_the_confirm_names_the_channels_that_will_change_not_only_a_count(replaceable):
-    from collector_server.production.stages.postiz_export import PostizSettings
-    replaceable.post.settings_model = PostizSettings
-    replaceable.passes.update(replaceable.card.id, overrides={"postiz_export": {"channels": [
-        {"id": "c1", "identifier": "instagram", "name": "Studio"}, {"id": "c2", "identifier": "youtube", "name": "Shorts"}]}})
-    with pytest.raises(StateError, match="replaces the video on Studio and Shorts queued in Postiz"):
-        replaceable.service.rerun_from(replaceable.card.id, 1)
+def test_a_run_that_would_replace_a_queued_post_is_refused_without_confirm_and_names_the_channels(listing):
+    with pytest.raises(StateError, match="replaces the video on London Parkour and Studio queued in Postiz"):
+        listing.service.rerun_from(listing.card.id, 1)
+    assert listing.passes.get(listing.card.id).status == "approved"
+    assert listing.service.rerun_from(listing.card.id, 1, confirm=True).status == "queued"
+
+
+def test_the_confirm_lists_only_the_channels_whose_waiting_posts_are_on_the_original_video(listing):
+    listing.client.posts = [INSTAGRAM_POST, replace(YOUTUBE_POST, image=[ELSEWHERE])]  # the YouTube post was moved to another video
+    with pytest.raises(StateError, match="replaces the video on London Parkour queued in Postiz") as refused:
+        listing.service.rerun_from(listing.card.id, 1)
+    assert "Studio" not in str(refused.value)
+
+
+def test_a_published_post_is_not_listed_in_the_confirm(listing):
+    listing.client.posts = [INSTAGRAM_POST, replace(YOUTUBE_POST, state="PUBLISHED")]
+    with pytest.raises(StateError, match="replaces the video on London Parkour queued in Postiz") as refused:
+        listing.service.rerun_from(listing.card.id, 1)
+    assert "Studio" not in str(refused.value)
+
+
+def test_no_post_on_the_original_video_needs_no_confirm(listing):
+    listing.client.posts = [replace(INSTAGRAM_POST, image=[ELSEWHERE]), replace(YOUTUBE_POST, image=[ELSEWHERE])]
+    assert listing.service.rerun_from(listing.card.id, 1).status == "queued"
+
+
+def test_a_failed_postiz_read_says_the_channels_could_not_be_checked_and_changes_nothing(listing):
+    listing.client.group_error = PostizError("Postiz is not answering")
+    with pytest.raises(StateError, match="Postiz could not be checked, so the channels are not listed") as refused:
+        listing.service.rerun_from(listing.card.id, 1)
+    assert "replaces the video on" in str(refused.value)
+    assert listing.passes.get(listing.card.id).status == "approved"
 
 
 def test_a_run_that_stops_in_review_before_post_iz_needs_no_confirm(replaceable):
@@ -359,16 +396,16 @@ def test_a_run_that_stops_in_review_before_post_iz_needs_no_confirm(replaceable)
     assert replaceable.service.rerun_from(replaceable.card.id, 0).status == "queued"
 
 
-def test_manual_approval_holds_the_replace_until_approved_and_approving_needs_confirm(replaceable):
-    replaceable.post.holds_for_approval = staticmethod(lambda settings: True)
-    replaceable.service.rerun_from(replaceable.card.id, 0)
-    seen = len(replaceable.post.seen)
-    held = replaceable.run()
-    assert held.status == "review" and len(replaceable.post.seen) == seen
-    with pytest.raises(StateError, match="2 channels"):
-        replaceable.service.approve(replaceable.card.id)
-    replaceable.service.approve(replaceable.card.id, confirm=True)
-    assert replaceable.run().status == "approved" and len(replaceable.post.seen) == seen + 1
+def test_manual_approval_holds_the_replace_until_approved_and_approving_needs_confirm(listing):
+    listing.post.holds_for_approval = staticmethod(lambda settings: True)
+    listing.service.rerun_from(listing.card.id, 0)
+    seen = len(listing.post.seen)
+    held = listing.run()
+    assert held.status == "review" and len(listing.post.seen) == seen
+    with pytest.raises(StateError, match="replaces the video on London Parkour and Studio queued in Postiz"):
+        listing.service.approve(listing.card.id)
+    listing.service.approve(listing.card.id, confirm=True)
+    assert listing.run().status == "approved" and len(listing.post.seen) == seen + 1
 
 
 def test_a_run_from_before_a_manual_post_iz_stops_in_review_and_does_not_replace(db, tmp_path):
