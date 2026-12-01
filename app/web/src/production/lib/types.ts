@@ -57,6 +57,8 @@ export interface BatchCard {
   canResumeFrom: boolean[];
   /** Per stage: why a run cannot start there, or null when it can. */
   startReasons: (string | null)[];
+  /** The card's newest Postiz record, for the board's Posted badge. Absent or null when the card was never sent. */
+  lastExport?: ExportRecord | null;
 }
 
 export interface WorkerInfo {

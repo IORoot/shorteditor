@@ -875,7 +875,7 @@ class ProductionService:
                     stage_count=len(titles), pass_number=latest.number,
                     queue_position=waiting.index(latest.id) if latest.id in waiting else None,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
-                    can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed,
+                    can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
                 ))
         return cards
 

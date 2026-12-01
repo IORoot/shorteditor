@@ -140,7 +140,7 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
               <OutputMeta output={card.output} />
             </>
           ) : null}
-          {exportRecord ? <ExportMeta record={exportRecord} /> : null}
+          {exportRecord ? <ExportMeta record={exportRecord} downloadUrl={finished && card.output ? outputUrl : undefined} /> : null}
           {card.status === 'blocked' ? (
             <>
               <p className="break-words text-small text-text-2">{card.blockedReason}</p>

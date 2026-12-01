@@ -6,7 +6,7 @@ from collector_server.production.api import build_router
 from collector_server.production.builtin import build_registry
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.export_repository import ExportRepository
-from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
+from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService
 from tests.production.helpers import FakePipelines
@@ -173,3 +173,15 @@ def test_export_endpoint_gives_the_cards_newest_record(world):
     body = world.client.get(f"/api/production/passes/{world.card.id}/export").json()
     assert (body["id"], body["kind"], body["replacesId"], body["replacedMediaId"], body["mediaId"]) == (replace, "replace", first, "m1", "m2")
     assert world.client.get("/api/production/passes/9999/export").status_code == 404
+
+
+def test_a_board_card_carries_its_newest_export_record(world, db):
+    run = RunRepository(db).create(world.batch.id, NOW)
+    sent = world.passes.create(world.batch.id, NOW, run_id=run.id, folder="/in/sent")
+    unsent = world.passes.create(world.batch.id, NOW, run_id=run.id, folder="/in/unsent")
+    record_id = world.exports.start(sent.id, "abc", "Hello")
+    world.exports.update(record_id, status="queued", media_id="m1")
+    by_pass = {card["passId"]: card for card in world.client.get("/api/production/batches").json()}
+    assert by_pass[sent.id]["lastExport"]["mediaId"] == "m1"
+    assert by_pass[sent.id]["lastExport"]["status"] == "queued"
+    assert by_pass[unsent.id]["lastExport"] is None

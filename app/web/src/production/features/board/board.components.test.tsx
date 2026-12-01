@@ -23,6 +23,17 @@ describe('BatchCard', () => {
     expect(within(card).getAllByTestId('stage-segment').map((el) => el.getAttribute('data-state'))).toEqual(['done', 'done', 'done', 'run', 'todo']);
   });
 
+  it('marks a sent card as Posted with its last export status, and opens it on click', { tags: ['full'] }, () => {
+    const onOpen = vi.fn();
+    const lastExport = { id: 1, kind: 'post', status: 'queued', mediaId: 'm1' } as unknown as NonNullable<Parameters<typeof makeCard>[0]>['lastExport'];
+    render(<BatchCard card={makeCard({ status: 'approved', lastExport })} selected={false} onOpen={onOpen} />);
+    const card = screen.getByRole('button');
+    expect(within(card).getByText('Posted')).toBeInTheDocument();
+    expect(within(card).getByText('Queued')).toBeInTheDocument();
+    fireEvent.click(card);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
   it('says when a queued batch will start', { tags: ['full'] }, () => {
     const { rerender } = render(<BatchCard card={makeCard({ status: 'queued', queuePosition: 0 })} selected={false} onOpen={() => undefined} />);
     expect(screen.getByText('Next')).toBeInTheDocument();

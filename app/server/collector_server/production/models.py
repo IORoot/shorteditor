@@ -199,6 +199,7 @@ class BatchCard(CamelModel):
     can_resume_from: list[bool] = []  # per stage of `pipeline`: whether a run can start there, using the output kept from the stage before
     start_reasons: list[str | None] = []  # per stage: why a run can't start there, or None
     changed: list[bool] = []  # per stage: its settings or cut-point choice changed since its last run
+    last_export: ExportRecord | None = None  # the card's newest Postiz record, for the board's Posted badge
 
 
 class BatchDetail(CamelModel):

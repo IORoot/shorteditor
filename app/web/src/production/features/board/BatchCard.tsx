@@ -18,6 +18,11 @@ export interface BatchCardProps {
   picking?: Picking;
 }
 
+/** The last export status as the board words it: the record's own status, capitalised. */
+function exportStatus(status: string): string {
+  return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
 function caption(card: Card): string {
   switch (card.status) {
     case 'running':
@@ -77,7 +82,15 @@ export function BatchCard({ card, selected, onOpen, picking }: BatchCardProps) {
         <StageStrip segments={stageSegments(card)} />
         <span className="flex min-w-0 items-center justify-between gap-2">
           <span title={text} className="truncate text-caption text-text-2">{text}</span>
-          <span className="shrink-0"><StatusChip tone={toneOf(card)}>{label}</StatusChip></span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {card.lastExport ? (
+              <>
+                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-caption font-semibold text-primary">Posted</span>
+                <span className="text-caption text-text-2">{exportStatus(card.lastExport.status)}</span>
+              </>
+            ) : null}
+            <StatusChip tone={toneOf(card)}>{label}</StatusChip>
+          </span>
         </span>
       </span>
     </button>
