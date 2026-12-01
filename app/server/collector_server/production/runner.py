@@ -314,7 +314,7 @@ class PassRunner:
             try:
                 if restore and index == cut:  # the rollback uses the previous cut in place of the cut stage's output
                     ctx.log("Restoring the previous cut")
-                    data = VideoData(path=restored, duration=current.output.duration if isinstance(current.output, VideoData) else 0, size_bytes=os.path.getsize(restored))
+                    data = VideoData(path=restored, duration=ctx.ffmpeg.duration(restored), size_bytes=os.path.getsize(restored))  # the restored file's own length, as other stages record it
                 else:
                     data = stage.run(data, settings, ctx)
             except BlockedError:

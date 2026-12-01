@@ -5,6 +5,7 @@ import pytest
 
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.export_repository import ExportRepository
+from collector_server.production.ffmpeg import FfmpegRunner
 from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
@@ -73,7 +74,7 @@ class Join(FakeStage):
         path = os.path.join(ctx.work_dir, "joined.mp4")
         with open(path, "wb") as video:
             video.write(f"joined-{self.runs}".encode())  # each run's cut has its own content, so a rollback can be told apart
-        return VideoData(path=path, duration=1, size_bytes=6)
+        return VideoData(path=path, duration=self.runs, size_bytes=6)  # and its own length: run 1 is 1 second, run 2 is 2 seconds
 
 
 class Post(FakeStage):
@@ -484,9 +485,10 @@ class RecordingJoin(Join):
 
 
 @pytest.fixture
-def sent(db, tmp_path):
+def sent(db, tmp_path, monkeypatch):
     """A card made through Make, Detect, Apply my trims, Join and the real Post-iz stage, and sent: its record is queued."""
     ensure_schema(db)
+    monkeypatch.setattr(FfmpegRunner, "duration", lambda self, path: float(_read(path)[-1:]))  # the fake cut's last digit is its length: joined-1 is 1 second, joined-2 is 2
     client = Sent()
     make, detect, join = Make(), Detect(), RecordingJoin(client)
     registry = StageRegistry()
@@ -588,6 +590,17 @@ def test_a_rollback_reposts_the_previous_cut_through_the_repost_path(sent):
     assert [call[1:] for call in sent.client.calls if call[0] == "replace_media"] == [("p1", "m3"), ("p2", "m3")]
     assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-1"
     assert _read(_previous(sent)) == b"joined-2"  # the cut that was rolled back is now the previous version, so a repost can roll forward
+
+
+def test_a_rollback_records_the_duration_of_the_restored_cut(sent):
+    sent.run()  # joined-1, 1 second
+    _repost(sent)  # joined-2, 2 seconds
+    assert sent.run().status == "approved"
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.run().status == "approved"
+    rolled_back = sent.passes.get(sent.card.id).output
+    assert _read(rolled_back.path) == b"joined-1"
+    assert rolled_back.duration == 1.0  # not the 2 seconds of the cut that was rolled back
 
 
 def test_a_rollback_needs_a_previous_cut(sent):
