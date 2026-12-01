@@ -115,7 +115,10 @@ class PassRunner:
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             output_dir, work_dir = output_paths(batch, pass_id, claimed.number)
+            held_cut = None if resume else self._hold_previous_cut(waiting, output_dir, work_dir)  # a run from the first stage clears the result folder, so the cut moves aside first
             self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", keep_output=bool(resume))
+            if held_cut:
+                self._place_previous_cut(held_cut, output_dir)
             made_dir = output_dir  # only now is the result folder this run's own
             ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
@@ -246,6 +249,27 @@ class PassRunner:
             if name.startswith(PREVIOUS_CUT + "."):
                 os.remove(os.path.join(folder, name))
         os.replace(old, os.path.join(folder, PREVIOUS_CUT + os.path.splitext(old)[1]))
+
+    @staticmethod
+    def _hold_previous_cut(before: Pass | None, output_dir: str, work_dir: str) -> str | None:
+        """A run from the first stage (a source change, for one) clears the result folder. The card's cut moves to the work folder
+        first, and _place_previous_cut puts it back as the previous version once the folder is ready."""
+        old = before.output.path if before is not None and isinstance(before.output, VideoData) else None
+        if not old or not os.path.isfile(old) or not os.path.abspath(old).startswith(os.path.abspath(output_dir) + os.sep):
+            return None
+        os.makedirs(work_dir, exist_ok=True)
+        held = os.path.join(work_dir, PREVIOUS_CUT + os.path.splitext(old)[1])
+        os.replace(old, held)
+        return held
+
+    @staticmethod
+    def _place_previous_cut(held: str, output_dir: str) -> None:
+        folder = os.path.join(output_dir, STAGE_FILES)
+        os.makedirs(folder, exist_ok=True)
+        for name in os.listdir(folder):
+            if name.startswith(PREVIOUS_CUT + "."):
+                os.remove(os.path.join(folder, name))
+        os.replace(held, os.path.join(folder, os.path.basename(held)))
 
     @staticmethod
     def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:

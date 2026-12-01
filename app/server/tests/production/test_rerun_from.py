@@ -568,6 +568,17 @@ def test_a_repost_keeps_the_previous_cut_for_a_rollback(sent):
     assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-2"
 
 
+def test_a_run_from_the_start_keeps_the_previous_cut_for_a_rollback(sent):
+    """A source change starts the run at the first stage, which is not a resumed run, so the previous cut must still be kept."""
+    sent.run()  # joined-1
+    assert sent.service.rerun_from(sent.card.id, 0, confirm=True).status == "queued"
+    assert sent.run().status == "approved"  # joined-2
+    assert _read(_previous(sent)) == b"joined-1"
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.run().status == "approved"
+    assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-1"
+
+
 def test_a_rollback_reposts_the_previous_cut_through_the_repost_path(sent):
     sent.run()  # the first cut, joined-1, is posted as media m1
     _repost(sent)  # the second cut, joined-2, replaces it on the queued posts as media m2
