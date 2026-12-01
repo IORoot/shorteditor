@@ -84,6 +84,10 @@ def build_router(service: ProductionService) -> APIRouter:
     def export(pass_id: Id) -> ExportRecord | None:
         return guarded(lambda: service.export_for_pass(pass_id))
 
+    @router.get("/passes/{pass_id}/queued-export", response_model=ExportRecord | None)
+    def queued_export(pass_id: Id) -> ExportRecord | None:
+        return guarded(lambda: service.queued_export_for_pass(pass_id))
+
     @router.get("/pipelines", response_model=list[PipelineChoice])
     def pipelines() -> list[PipelineChoice]:
         return service.pipelines_for_choice()

@@ -361,6 +361,27 @@ def test_an_upload_only_record_is_an_upload_with_no_post_ids(env):
     assert (record.status, record.kind, record.post_ids, record.queue_id) == ("uploaded", "upload", [], None)
 
 
+RUN_CUT = {"apply_trims": {"trims": {"clip-a": [{"start": 1.0, "end": 2.5}]}}, "scan_folder": {"source": "take-2.mp4"}}
+
+
+def test_a_queued_record_keeps_the_trims_and_source_the_run_used(env):
+    ctx = env.ctx()
+    ctx.overrides = RUN_CUT
+    STAGE.run(env.video, STAGE.settings_model(folderId="f1", pipelineId="p1", channels=[INSTAGRAM, YOUTUBE]), ctx)
+    record = env.exports.for_card(env.card.id)
+    assert (record.status, record.trims, record.source) == ("queued", {"clip-a": [{"start": 1.0, "end": 2.5}]}, "take-2.mp4")
+
+
+def test_a_repost_records_the_trims_and_source_of_the_new_cut(env):
+    env.run()
+    env.video_path.write_bytes(b"a new video")
+    ctx = env.ctx()
+    ctx.overrides = {"apply_trims": {"trims": {"clip-a": [{"start": 0.5, "end": 1.5}]}}}
+    STAGE.run(env.video, STAGE.settings_model(folderId="f1", pipelineId="p1", channels=[INSTAGRAM, YOUTUBE]), ctx)
+    record = env.exports.for_card(env.card.id)
+    assert (record.kind, record.trims, record.source) == ("replace", {"clip-a": [{"start": 0.5, "end": 1.5}]}, "")
+
+
 def queued_then_new_video(env):
     """The card was queued by an earlier run; the video is re-rendered, so the next run is a replace."""
     env.run()
@@ -679,3 +700,12 @@ def test_a_legacy_record_the_search_cannot_find_offers_post_as_new_and_skip(env)
         env.run()
     assert blocked.value.choices == [POST_AS_NEW, SKIP]
     assert env.client.names == ["posts_between"]
+
+
+def test_the_queued_baseline_skips_a_newer_upload_only_record(env):
+    env.run()
+    queued = env.exports.for_card(env.card.id)
+    newer = env.exports.start(env.card.id, "other", "Saturday class")
+    env.exports.update(newer, status="uploaded")
+    assert env.exports.for_card(env.card.id).id == newer
+    assert env.exports.for_card(env.card.id, queued=True).id == queued.id

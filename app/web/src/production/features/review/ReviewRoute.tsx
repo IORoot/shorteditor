@@ -5,7 +5,7 @@ import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
 import { clipRows } from '../../lib/clips';
-import type { ActionName, BatchCard, PipelineChoice } from '../../lib/types';
+import type { ActionName, BatchCard, ExportRecord, Pass, PipelineChoice } from '../../lib/types';
 import { ClipEditor } from './ClipEditor';
 import { ClipLibrary } from './ClipLibrary';
 import { PassConsole } from './PassConsole';
@@ -17,7 +17,7 @@ import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'exportRecord' | 'cards' | 'approve' | 'rerunFrom' | 'sourceChoices' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
+  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'sourceChoices' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -27,6 +27,22 @@ export interface ReviewRouteProps {
 }
 
 const NO_PIPELINES: PipelineChoice[] = [];
+
+// JSON with the keys sorted, so two cuts with the same values compare equal whatever order their keys came in
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, item) => (item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+    : item));
+}
+
+// Whether the card's trims and source video are the ones its queued record was sent with. A record with no cut saved never matches.
+function sameCut(overrides: Pass['overrides'], record: ExportRecord): boolean {
+  if (record.trims == null || record.source == null) return false;
+  const trims = (overrides.apply_trims as { trims?: unknown } | undefined)?.trims ?? {};
+  const source = (overrides.scan_folder as { source?: string } | undefined)?.source ?? '';
+  return canonical(trims) === canonical(record.trims) && source === record.source;
+}
+
 // the server's refusal of a run or an approval that would replace the video on queued Postiz posts names this
 const REPLACES = 'replaces the video on';
 
@@ -46,6 +62,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const card = cards.find((c) => c.passId === cardId) ?? null;
   // the card's newest Postiz record; async, so an api without it shows no record rather than failing the page
   const exported = useLoad(async () => api.exportRecord(cardId), [cardId, card?.status]);
+  // the newest record that queued posts: the cut a repost is compared against
+  const queued = useLoad(async () => api.queuedExport(cardId), [cardId, card?.status]);
   // the batch gives the middle crumb, and the pass gives the stages, the timeline and the clips
   const live = usePassLive(api, card);
   // the stage whose settings modal is open on this card
@@ -122,6 +140,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const scanIndex = card ? card.pipelineKeys.indexOf('scan_folder') : -1;
   const sourceChoices = sources.state.status === 'ready' ? sources.state.data : null;
   const pickedSource = sourceChoices && picked !== null && picked !== sourceChoices.current ? picked : null;
+  // undefined until the queued record is read; null when the card has none, which counts as changed
+  const baseline = queued.state.status === 'ready' ? queued.state.data : undefined;
+  const cutChanged = baseline !== undefined && live.pass ? baseline === null || !sameCut(live.pass.overrides, baseline) : false;
   // Roll back reposts the card's previous cut from Apply my trims, through the same confirmation and result path as a repost.
   const rollBack = async () => {
     if (!card) return;
@@ -132,7 +153,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   };
   const repost = sent && card && trimsIndex >= 0
     ? {
-      changed: (card.changed[trimsIndex] ?? false) || pickedSource !== null,
+      changed: cutChanged || pickedSource !== null,
       onRepost: () => void (pickedSource !== null ? runFrom(scanIndex, pickedSource) : runFrom(trimsIndex)),
       onRollBack: () => void rollBack(),
       source: sourceChoices && scanIndex >= 0 && sourceChoices.options.length > 1

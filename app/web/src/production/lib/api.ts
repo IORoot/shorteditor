@@ -42,6 +42,11 @@ export class ProductionApi extends HttpClient {
     return this.request<ExportRecord | null>(`${BASE}/passes/${passId}/export`);
   }
 
+  /** The newest Postiz record of a card that queued posts, or null when it has none: the cut a repost compares against. */
+  queuedExport(passId: number): Promise<ExportRecord | null> {
+    return this.request<ExportRecord | null>(`${BASE}/passes/${passId}/queued-export`);
+  }
+
   /** Runs a card again from one stage (counting enabled stages from 0), without making the video again. */
   /** confirm is needed when the run would replace the video on queued Postiz posts. source, when given, is the card's one source video. previousCut reposts the card's previous cut instead (a rollback). */
   rerunFrom(passId: number, stageIndex: number, confirm = false, source?: string, previousCut = false): Promise<Pass> {

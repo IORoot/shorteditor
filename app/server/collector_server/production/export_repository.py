@@ -7,8 +7,8 @@ from collector_server.shared.database import Database
 
 from .models import ExportPost, ExportPostState, ExportRecord
 
-_FIELDS = {"status", "media_id", "queue_id", "pipeline_id", "folder", "post_type", "caption", "message", "kind", "post_ids", "post_states", "group_id"}
-_JSON_FIELDS = {"post_ids", "post_states"}
+_FIELDS = {"status", "media_id", "queue_id", "pipeline_id", "folder", "post_type", "caption", "message", "kind", "post_ids", "post_states", "group_id", "trims", "source"}
+_JSON_FIELDS = {"post_ids", "post_states", "trims"}
 # A record with the record it replaced, found by the same SELECT, so the Output tab can show the old media ID.
 _SELECT = "SELECT e.*, r.media_id AS replaced_media_id FROM production_exports e LEFT JOIN production_exports r ON r.id = e.replaces_id"
 _FINISHED = ("uploaded", "queued")
@@ -51,11 +51,15 @@ class ExportRepository:
     def delete(self, record_id: int) -> None:
         self._db.execute("DELETE FROM production_exports WHERE id = ?", (record_id,))
 
-    def for_card(self, card_id: int) -> ExportRecord | None:
-        """The newest record of this card, or of an earlier card of the same batch and folder."""
+    def for_card(self, card_id: int, queued: bool = False) -> ExportRecord | None:
+        """The newest record of this card, or of an earlier card of the same batch and folder.
+
+        queued: only the newest record that queued posts, the baseline a repost compares its cut against.
+        """
+        only_queued = " AND e.status = 'queued'" if queued else ""
         rows = self._db.query(
-            f"{_SELECT} WHERE e.card_id = ? OR (e.batch_id, e.source_folder) = "
-            f"(SELECT c.batch_id, {_SOURCE} FROM production_cards c JOIN production_batches b ON b.id = c.batch_id WHERE c.id = ?) "
+            f"{_SELECT} WHERE (e.card_id = ? OR (e.batch_id, e.source_folder) = "
+            f"(SELECT c.batch_id, {_SOURCE} FROM production_cards c JOIN production_batches b ON b.id = c.batch_id WHERE c.id = ?)){only_queued} "
             "ORDER BY e.id DESC LIMIT 1",
             (card_id, card_id),
         )
@@ -84,4 +88,5 @@ def _record(row) -> ExportRecord:  # noqa: ANN001
         post_ids=[ExportPost(**post) for post in json.loads(row["post_ids"])], replaces_id=row["replaces_id"],
         replaced_media_id=row["replaced_media_id"], post_states=[ExportPostState(**state) for state in json.loads(row["post_states"])],
         group_id=row["group_id"],
+        trims=json.loads(row["trims"]) if row["trims"] is not None else None, source=row["source"],
     )

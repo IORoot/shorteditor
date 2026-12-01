@@ -97,6 +97,11 @@ class ProductionService:
         self._need_pass(pass_id)
         return self._exports.for_card(pass_id)
 
+    def queued_export_for_pass(self, pass_id: int) -> ExportRecord | None:
+        """The newest record of a card that queued posts: the cut a repost is compared against."""
+        self._need_pass(pass_id)
+        return self._exports.for_card(pass_id, queued=True)
+
     def defaults(self) -> Defaults:
         return Defaults(output_root=self._default_root, workers=[WorkerInfo(id=w, label=self._labels.get(w, w)) for w in self._workers])
 

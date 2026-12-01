@@ -115,6 +115,11 @@ def _passed(publish_date: str, now: datetime) -> bool:
     return when <= now
 
 
+def _cut(ctx: StageContext) -> dict:
+    """The cut a queued record keeps: this run's trims by clip, and its source video ('' for every video)."""
+    return {"trims": ctx.overrides.get("apply_trims", {}).get("trims", {}), "source": ctx.overrides.get("scan_folder", {}).get("source", "")}
+
+
 def _states(post_ids: list[str], done: set[str]) -> list[dict]:
     return [{"id": post_id, "replaced": post_id in done} for post_id in post_ids]
 
@@ -182,7 +187,7 @@ class PostizExport:
             if queues:
                 queued = postiz.enqueue(settings.pipeline_id, settings.post_type, caption, media, _posts(settings, caption))
                 exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id, group_id=queued.group,
-                               post_ids=[{"id": post.id, "integration": post.integration} for post in queued.posts])
+                               post_ids=[{"id": post.id, "integration": post.integration} for post in queued.posts], **_cut(ctx))
                 ctx.log(f"Queued as {queued.id} ({settings.post_type})")
             elif queue:
                 ctx.log("Queue skipped: no Postiz pipeline ID or no channels are set")
@@ -243,7 +248,7 @@ class PostizExport:
         post_ids = [{"id": post_id, "integration": by_id[post_id].channel.id} for post_id in wanted]
         record = exports.start(ctx.card_id, sha, earlier.caption, kind="replace", replaces_id=earlier.id)
         exports.update(record, status="queued", queue_id=earlier.queue_id, pipeline_id=earlier.pipeline_id, group_id=group, folder=settings.folder_id,
-                       post_type=earlier.post_type, post_ids=post_ids, post_states=_states(wanted, done))
+                       post_type=earlier.post_type, post_ids=post_ids, post_states=_states(wanted, done), **_cut(ctx))
         try:
             ctx.log("Uploading the video to Postiz")
             media: Media = postiz.upload(data.path)

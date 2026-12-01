@@ -242,6 +242,10 @@ export interface ExportRecord {
   replacesId: number | null;
   replacedMediaId: string | null;
   postStates: { id: string; replaced: boolean }[];
+  /** The run's trims by clip, as the queued posts show them; null on records from before they were saved. */
+  trims?: Record<string, { start: number; end: number }[]> | null;
+  /** The run's source video, '' for every video; null on records from before it was saved. */
+  source?: string | null;
 }
 
 export interface Pass {

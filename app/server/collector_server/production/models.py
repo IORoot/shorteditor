@@ -316,6 +316,8 @@ class ExportRecord(CamelModel):
     replaced_media_id: str | None = None  # that record's media ID, for the Output tab
     post_states: list[ExportPostState] = []  # for a replace: whether each post now has the new video
     group_id: str | None = None  # the Postiz group of the queued posts, for the group lookup; None on records from before it was saved
+    trims: dict | None = None  # the cut of the video the queued posts show: the run's trims by clip; None on records from before they were saved
+    source: str | None = None  # the source video the queued posts were cut from, '' for every video; None on records from before it was saved
 
 
 class TrimBody(CamelModel):
