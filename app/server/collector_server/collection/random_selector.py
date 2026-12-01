@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import time
 from collections.abc import Sequence
 from typing import TypeVar
 
@@ -17,6 +18,9 @@ class RandomSelector:
             if config.mode == "percent" and config.value > 100:
                 raise ValueError("Random selection percent can't be more than 100")
         self._config = config
+        # Seed 0 means a new sample every run: the current time in milliseconds is the seed. The seed is taken once per
+        # selector, and a selector is built once per planning run, so every folder in that run shares it.
+        self._seed = config.seed or time.time_ns() // 1_000_000
 
     @property
     def enabled(self) -> bool:
@@ -40,5 +44,5 @@ class RandomSelector:
     def pick(self, items: Sequence[T], salt: str) -> list[T]:
         if not self._config.enabled or not items:
             return list(items)
-        chosen = set(random.Random(f"{self._config.seed}:{salt}").sample(range(len(items)), self.count_for(len(items))))
+        chosen = set(random.Random(f"{self._seed}:{salt}").sample(range(len(items)), self.count_for(len(items))))
         return [item for index, item in enumerate(items) if index in chosen]

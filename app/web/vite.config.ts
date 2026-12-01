@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+/// <reference types="node" />
 import os from 'node:os';
 import path from 'node:path';
 import { defineConfig } from 'vite';

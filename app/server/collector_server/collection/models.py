@@ -54,7 +54,7 @@ class RandomSelection(CamelModel):
     mode: Literal["count", "percent"] = "percent"
     value: int = 10
     scope: Literal["overall", "folder"] = "overall"
-    seed: int = 1
+    seed: int = 0  # 0 = a new random sample every run; any other number always gives the same sample
 
 
 class FilterRule(CamelModel):

@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from collector_server.collection.models import RandomSelection
@@ -39,6 +41,17 @@ def test_the_same_seed_gives_the_same_picks_and_other_seeds_differ():
     a = selector(mode="count", value=5, seed=42).pick(ITEMS, "overall")
     assert a == selector(mode="count", value=5, seed=42).pick(ITEMS, "overall")
     assert a != selector(mode="count", value=5, seed=43).pick(ITEMS, "overall")
+
+
+@pytest.mark.full
+def test_seed_zero_picks_a_new_sample_each_run_but_is_stable_within_a_run():
+    runs = []
+    for _ in range(5):
+        runs.append(selector(mode="count", value=5, seed=0).pick(ITEMS, "overall"))
+        time.sleep(0.002)  # the seed is the time in ms, so runs need to be a few ms apart
+    assert len({tuple(run) for run in runs}) > 1
+    sel = selector(mode="count", value=5, seed=0)
+    assert sel.pick(ITEMS, "folder-a") == sel.pick(ITEMS, "folder-a")
 
 
 @pytest.mark.full

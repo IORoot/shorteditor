@@ -40,8 +40,8 @@ export function newGroup(): FilterGroup {
   return { rules: [newRule()] };
 }
 
-/** Matches the backend default for a random rule: 10% of the clips the rules before it matched. */
-export const defaultRandom: RandomSelection = { enabled: true, mode: 'percent', value: 10, scope: 'overall', seed: 42 };
+/** Matches the backend default for a random rule: 10% of the clips the rules before it matched, a new sample every run (seed 0). */
+export const defaultRandom: RandomSelection = { enabled: true, mode: 'percent', value: 10, scope: 'overall', seed: 0 };
 
 export function replaceAt<T>(items: T[], index: number, item: T): T[] {
   return items.map((existing, i) => (i === index ? item : existing));
