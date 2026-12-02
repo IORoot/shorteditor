@@ -6,15 +6,15 @@ import { ClipPlayer, ClipSettings, useClipEditor, type RepostPick } from './Clip
 import { TrimTimeline } from './TrimTimeline';
 
 // The player and the settings sit in different places on the page, so the test holds their shared state the way the page does.
-function Editor({ api, passId, row, running = false, onSaved = vi.fn(), onClose = vi.fn(), repost }: {
+function Editor({ api, passId, row, running = false, onSaved = vi.fn(), repost }: {
   api: Pick<ProductionApi, 'saveTrims' | 'resetTrims' | 'clipUrl'>; passId: number; row: ClipRow; running?: boolean;
-  onSaved?: () => void; onClose?: () => void; repost?: RepostPick;
+  onSaved?: () => void; repost?: RepostPick;
 }) {
   const editor = useClipEditor({ api, passId, row, running, onSaved });
   return (
     <>
       <ClipPlayer api={api} passId={passId} row={row} editor={editor} />
-      <ClipSettings row={row} running={running} editor={editor} onClose={onClose} repost={repost} />
+      <ClipSettings row={row} running={running} editor={editor} repost={repost} />
     </>
   );
 }
@@ -28,9 +28,8 @@ function setup(over: Partial<ClipRow> = {}, running = false) {
     clipUrl: (passId: number, clip: string) => `/api/production/passes/${passId}/clip?clip=${clip}`,
   };
   const onSaved = vi.fn();
-  const onClose = vi.fn();
-  render(<Editor api={api} passId={9} row={{ ...row, ...over }} running={running} onSaved={onSaved} onClose={onClose} />);
-  return { api, onSaved, onClose };
+  render(<Editor api={api} passId={9} row={{ ...row, ...over }} running={running} onSaved={onSaved} />);
+  return { api, onSaved };
 }
 
 describe('ClipEditor', () => {
@@ -136,7 +135,7 @@ describe('ClipEditor', () => {
 
   it('unlocks the editing when the run finishes', () => {
     const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
-    const props = { api, passId: 9, row, onSaved: vi.fn(), onClose: vi.fn() };
+    const props = { api, passId: 9, row, onSaved: vi.fn() };
     const { rerender } = render(<Editor {...props} running />);
     expect(screen.getByRole('status')).toHaveTextContent('The card is running');
     rerender(<Editor {...props} running={false} />);
@@ -144,19 +143,13 @@ describe('ClipEditor', () => {
     expect(screen.getByLabelText('Start of part 1')).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Start at playhead' })).toBeEnabled();
   });
-
-  it('goes back to the output', () => {
-    const { onClose } = setup();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to output' }));
-    expect(onClose).toHaveBeenCalled();
-  });
 });
 
 describe('ClipEditor repost', () => {
   function repostSetup(changed: boolean, running = false) {
     const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
     const onRepost = vi.fn();
-    render(<Editor api={api} passId={9} row={row} running={running} onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed, onRepost }} />);
+    render(<Editor api={api} passId={9} row={row} running={running} onSaved={vi.fn()} repost={{ changed, onRepost }} />);
     return { onRepost };
   }
 
@@ -174,7 +167,7 @@ describe('ClipEditor repost', () => {
   it('offers a roll back to the previous cut, which is not held back by an unchanged cut', () => {
     const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
     const onRollBack = vi.fn();
-    render(<Editor api={api} passId={9} row={row} running={false} onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed: false, onRepost: vi.fn(), onRollBack }} />);
+    render(<Editor api={api} passId={9} row={row} running={false} onSaved={vi.fn()} repost={{ changed: false, onRepost: vi.fn(), onRollBack }} />);
     const rollBack = screen.getByRole('button', { name: 'Roll back to the previous cut' });
     expect(rollBack).toBeEnabled();
     fireEvent.click(rollBack);
@@ -183,7 +176,7 @@ describe('ClipEditor repost', () => {
 
   it('keeps the roll back disabled while the card runs', () => {
     const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
-    render(<Editor api={api} passId={9} row={row} running onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed: true, onRepost: vi.fn(), onRollBack: vi.fn() }} />);
+    render(<Editor api={api} passId={9} row={row} running onSaved={vi.fn()} repost={{ changed: true, onRepost: vi.fn(), onRollBack: vi.fn() }} />);
     expect(screen.getByRole('button', { name: 'Roll back to the previous cut' })).toBeDisabled();
   });
 
@@ -264,7 +257,7 @@ describe('ClipEditor source video', () => {
   it('offers every video of the card as its source, and reports the one picked', () => {
     const api = { saveTrims: vi.fn(), resetTrims: vi.fn(), clipUrl: () => '' };
     const onPick = vi.fn();
-    render(<Editor api={api} passId={9} row={row} running={false} onSaved={vi.fn()} onClose={vi.fn()} repost={{ changed: false, onRepost: vi.fn(), source: { current: '', options: ['a.mp4', 'b.mp4'], picked: null, onPick } }} />);
+    render(<Editor api={api} passId={9} row={row} running={false} onSaved={vi.fn()} repost={{ changed: false, onRepost: vi.fn(), source: { current: '', options: ['a.mp4', 'b.mp4'], picked: null, onPick } }} />);
     const pick = screen.getByRole('combobox', { name: 'Source video' });
     expect(within(pick).getAllByRole('option').map((option) => option.textContent)).toEqual(['Every video in the folder', 'a.mp4', 'b.mp4']);
     fireEvent.change(pick, { target: { value: 'b.mp4' } });

@@ -222,14 +222,10 @@ export function ClipPlayer({ api, passId, row, editor }: { api: Pick<ProductionA
 }
 
 /** The open clip's settings: its parts, saving or resetting them, and on a sent card the repost. The right column while a clip is open. */
-export function ClipSettings({ row, running, editor, onClose, repost }: { row: ClipRow; running: boolean; editor: ClipEditorState; onClose: () => void; repost?: RepostPick }): ReactNode {
+export function ClipSettings({ row, running, editor, repost }: { row: ClipRow; running: boolean; editor: ClipEditorState; repost?: RepostPick }): ReactNode {
   const { basis, draft, pending, error, locked, unchanged } = editor;
   return (
     <div role="region" aria-label="Clip settings" className="flex min-w-0 flex-col gap-4 border-t border-fill-2 pt-4">
-      <div className="flex justify-end">
-        <Button onClick={onClose}>Back to output</Button>
-      </div>
-
       <div role="group" aria-label="Parts shown" className="flex flex-wrap gap-1.5">
         {([['ai', 'AI parts'], ['mine', 'My trims'], ['whole', 'Whole clip']] as [Basis, string][]).map(([value, label]) => (
           <button
