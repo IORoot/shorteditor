@@ -112,6 +112,7 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onP
             <Button aria-label="Zoom out timeline" disabled={zoom === 0} onClick={() => setZoom((level) => Math.max(level - 1, 0))}>−</Button>
             <Button aria-label="Zoom in timeline" disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((level) => Math.min(level + 1, ZOOMS.length - 1))}>+</Button>
             <Button aria-label="Reset timeline zoom" disabled={zoom === 0} onClick={() => setZoom(0)}>Reset</Button>
+            <span aria-live="polite" className="min-w-[3ch] text-caption tabular-nums text-text-2">{`${ZOOMS[zoom]}×`}</span>
           </div>
         </div>
       </div>
