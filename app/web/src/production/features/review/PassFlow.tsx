@@ -101,11 +101,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon size={15} aria-hidden="true" className="shrink-0" />
-                      {onOpenStage && stageKey ? (
-                        <button type="button" aria-label={`Settings for ${row.title}`} title={`Settings for ${row.title} on this card`} onClick={() => onOpenStage(stageKey, row.title)} className="truncate text-left text-small font-semibold hover:underline">{row.title}</button>
-                      ) : (
-                        <span className="truncate text-small font-semibold">{row.title}</span>
-                      )}
+                      <span className="truncate text-small font-semibold">{row.title}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
@@ -138,16 +134,31 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                   <span className="text-caption text-text-2 tabular-nums">{stageSummary(row, now)}</span>
                   {video ? <span className="text-caption font-semibold tabular-nums">{formatMegabytes(video.sizeBytes)}</span> : null}
                   {rerendered ? <span className="text-caption font-semibold text-text-2">Re-rendered once to fit the limit</span> : null}
-                  {row.details ? (
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      aria-controls="stage-details-panel"
-                      onClick={() => setOpenKey(isOpen ? null : row.key)}
-                      className="self-start text-caption font-semibold text-accent"
-                    >
-                      {isOpen ? 'Hide details' : 'Details'}
-                    </button>
+                  {row.details || (onOpenStage && stageKey) ? (
+                    <div className="mt-auto flex items-end justify-between gap-2 pt-1">
+                      {row.details ? (
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          aria-controls="stage-details-panel"
+                          onClick={() => setOpenKey(isOpen ? null : row.key)}
+                          className="self-start text-caption font-semibold text-accent"
+                        >
+                          {isOpen ? 'Hide details' : 'Details'}
+                        </button>
+                      ) : <span />}
+                      {onOpenStage && stageKey ? (
+                        <button
+                          type="button"
+                          aria-label={`Settings for ${row.title}`}
+                          title={`Settings for ${row.title} on this card`}
+                          onClick={() => onOpenStage(stageKey, row.title)}
+                          className="ml-auto rounded-full bg-fill-3 px-2.5 py-0.5 text-caption font-semibold text-text-2 hover:bg-surface"
+                        >
+                          Settings
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
                 {index < rows.length - 1 ? (
