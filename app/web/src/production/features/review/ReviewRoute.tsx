@@ -16,7 +16,7 @@ import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'sourceChoices' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
+  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -68,8 +68,6 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const [settingsFor, setSettingsFor] = useState<{ key: string; title: string } | null>(null);
   // a run or an approval the server refused until the user confirms the replace in Postiz
   const [replace, setReplace] = useState<{ message: string; retry: (confirm: boolean) => Promise<unknown> } | null>(null);
-  // the source video picked on a sent card, not yet reposted; null when the picker is untouched
-  const [picked, setPicked] = useState<string | null>(null);
   // the cuts being edited, by clip: the timeline's edges and the segment list both edit these
   const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
   // the clip and time of the point being changed: the top panel shows that part of the clip instead of the output
@@ -81,14 +79,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const stages = live.pass?.stages ?? [];
   const scanned = stages.find((stage) => stage.key === 'scan_folder')?.details;
   const clipCount = scanned?.kind === 'clips' ? scanned.clips.length : undefined;
-  // a sent card's source choices, read only once the card has been sent (its export record exists)
+  // a sent card has an export record
   const sent = exported.state.status === 'ready' && exported.state.data !== null;
-  const sources = useLoad(async () => (sent && card ? api.sourceChoices(card.passId) : null), [card?.passId, card?.status, sent]);
 
   // An error about an earlier state of the pass does not belong to its new state.
   useEffect(() => {
     action.clear();
-    setPicked(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card?.passId, card?.status]);
 
@@ -128,21 +124,16 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     if (ran) board.reload();
   };
 
-  // a source video is given only by a repost that picks one: the run then starts at the scan, which reads it
-  const runFrom = async (index: number, source?: string) => {
+  const runFrom = async (index: number) => {
     if (!card) return;
     await maybeReplace(
-      () => (source === undefined ? api.rerunFrom(card.passId, index) : api.rerunFrom(card.passId, index, false, source)),
-      (confirm) => (source === undefined ? api.rerunFrom(card.passId, index, confirm) : api.rerunFrom(card.passId, index, confirm, source)),
+      () => api.rerunFrom(card.passId, index),
+      (confirm) => api.rerunFrom(card.passId, index, confirm),
     );
   };
 
-  // A sent card reposts from Apply my trims: the same run-from path, enabled once the trims or the source video changed since the last run.
-  // A picked source that differs from the card's own runs from the scan, which reads the source.
+  // A sent card reposts from Apply my trims: the same run-from path, enabled once the trims changed since the last run.
   const trimsIndex = card ? card.pipelineKeys.indexOf('apply_trims') : -1;
-  const scanIndex = card ? card.pipelineKeys.indexOf('scan_folder') : -1;
-  const sourceChoices = sources.state.status === 'ready' ? sources.state.data : null;
-  const pickedSource = sourceChoices && picked !== null && picked !== sourceChoices.current ? picked : null;
   // undefined until the queued record is read; null when the card has none, which counts as changed
   const baseline = queued.state.status === 'ready' ? queued.state.data : undefined;
   const cutChanged = baseline !== undefined && live.pass ? baseline === null || !sameCut(live.pass.overrides, baseline) : false;
@@ -156,12 +147,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   };
   const repost = sent && card && trimsIndex >= 0
     ? {
-      changed: cutChanged || pickedSource !== null,
-      onRepost: () => void (pickedSource !== null ? runFrom(scanIndex, pickedSource) : runFrom(trimsIndex)),
+      changed: cutChanged,
+      onRepost: () => void runFrom(trimsIndex),
       onRollBack: card.hasPreviousCut ? () => void rollBack() : undefined,
-      source: sourceChoices && scanIndex >= 0 && sourceChoices.options.length > 1
-        ? { current: sourceChoices.current, options: sourceChoices.options, picked, onPick: setPicked }
-        : undefined,
     }
     : undefined;
   // the open clip's parts and selection, held here so its player (top panel) and its settings (right column) can sit apart
