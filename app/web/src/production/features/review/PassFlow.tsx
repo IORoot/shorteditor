@@ -93,6 +93,8 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
             // a stage not reached yet has no key of its own: the card's pipeline gives it, in the same order
             const stageKey = row.status === 'waiting' ? (card.pipelineKeys[index] ?? null) : row.key;
             const rerendered = video?.attempts !== undefined && video.attempts > 1;
+            // detect action has one button: it sends the clips to the model again, in place of running from that stage
+            const resend = !!onResendCuts && row.key === 'detect_action' && row.status === 'done' && CUTS_CHANGEABLE.includes(card.status);
             return (
               <li key={`${row.key}-${index}`} aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-center">
                 <div className={`flex min-w-0 flex-1 flex-col gap-1.5 rounded-[14px] px-3 py-2.5 ${row.status === 'running' ? 'border-2 border-accent bg-accent-soft' : 'bg-fill-2'} ${isOpen ? 'ring-2 ring-accent' : ''}`}>
@@ -107,7 +109,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
-                      {onPlayFrom && card.canResumeFrom[index] ? (
+                      {onPlayFrom && card.canResumeFrom[index] && !resend ? (
                         <button
                           type="button"
                           aria-label={`Run again from ${row.title}`}
@@ -119,7 +121,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                           <Play size={12} aria-hidden="true" />
                         </button>
                       ) : null}
-                      {onResendCuts && row.key === 'detect_action' && row.status === 'done' && CUTS_CHANGEABLE.includes(card.status) ? (
+                      {resend ? (
                         <button
                           type="button"
                           aria-label="Send every clip in this card to the model again"
