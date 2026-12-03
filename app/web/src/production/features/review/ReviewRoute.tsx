@@ -233,7 +233,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       onOutputTime={setOutputTime}
       clips={(
         <div className="flex min-w-0 flex-col gap-4">
-          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} running={card.status === 'running'} onSaved={live.reload} />
+          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
           {/* transitional: the old clip library stays until its removal ticket */}
           <ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />
         </div>

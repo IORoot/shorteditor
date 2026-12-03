@@ -127,8 +127,8 @@ describe('ReviewRoute', () => {
       { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: at, finishedAt: null, details: { kind: 'clips', total: 420, clips: [{ name: 'class_01.mp4', start: 0, end: 300, length: 300 }, { name: 'class_02.mp4', start: 0, end: 120, length: 120 }] } },
       { key: 'detect_action', title: 'Detect action', status: 'done', startedAt: at, finishedAt: null, details: { kind: 'clips', total: 60, clips: [{ name: 'class_01.mp4', start: 30, end: 90, length: 60 }] } },
     ];
-    function listPage(overrides: Record<string, unknown> = {}) {
-      const card = makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11 });
+    function listPage(overrides: Record<string, unknown> = {}, extra: Partial<BatchCard> = {}) {
+      const card = makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11, ...extra });
       const api = {
         cards: vi.fn().mockResolvedValue([card]),
         approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(),
@@ -139,6 +139,7 @@ describe('ReviewRoute', () => {
         saveTrims: vi.fn().mockResolvedValue({}),
         resetTrims: vi.fn().mockResolvedValue({}),
         rerunFrom: vi.fn().mockResolvedValue({}),
+        resendCuts: vi.fn(),
       };
       render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
       return api;
@@ -228,6 +229,24 @@ describe('ReviewRoute', () => {
       const list = await screen.findByRole('region', { name: 'Clips and segments' });
       expect(await within(list).findByText('Yours')).toBeInTheDocument();
       expect(within(list).getByText('Your cut')).toBeInTheDocument();
+    });
+
+    it('saves the changed points, then re-renders only this card from its trims stage, without asking the model', async () => {
+      const api = listPage({}, { pipelineKeys: ['scan_folder', 'detect_action', 'apply_trims', 'render_output'] });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      fireEvent.click(await within(list).findByRole('button', { name: 'Minus 0.1 second, in point, class_01.mp4 segment 1' }));
+      fireEvent.click(within(list).getByRole('button', { name: 'Save and re-render this card' }));
+      await waitFor(() => expect(api.rerunFrom).toHaveBeenCalledWith(11, 2));
+      expect(api.saveTrims).toHaveBeenCalledWith(11, 'class_01.mp4', [{ start: 29.9, end: 90 }]);
+      expect(api.saveTrims.mock.invocationCallOrder[0]).toBeLessThan(api.rerunFrom.mock.invocationCallOrder[0]);
+      expect(api.resendCuts).not.toHaveBeenCalled();
+    });
+
+    it('does not offer save and re-render on a pipeline with no trims stage', async () => {
+      listPage({}, { pipelineKeys: ['scan_folder', 'detect_action', 'render_output'] });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(await within(list).findByRole('button', { name: 'Save' })).toBeInTheDocument();
+      expect(within(list).queryByRole('button', { name: 'Save and re-render this card' })).toBeNull();
     });
 
     it('saves the changed points for the changed clip, without re-rendering the card', async () => {

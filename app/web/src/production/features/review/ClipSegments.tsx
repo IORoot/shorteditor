@@ -16,6 +16,8 @@ export interface ClipSegmentsProps {
   running: boolean;
   /** Called after a save, so the card's data is read again. */
   onSaved: () => void;
+  /** Re-renders this card from its saved cuts. When not given, the button is not shown. */
+  onRender?: () => void;
 }
 
 // the cut the card has saved for a clip: its own trims, or the AI's when it has none
@@ -62,7 +64,7 @@ function Point({ clip, number, edge, text, error, locked, onNudge, onType, onCom
  * Every clip of the card with its segments, in m:ss.s. A clip shows the card's own cut when it has one, otherwise the AI's.
  * Points are typed or nudged into a draft; Save stores only the clips that changed, without re-rendering.
  */
-export function ClipSegments({ api, passId, stages, overrides, running, onSaved }: ClipSegmentsProps) {
+export function ClipSegments({ api, passId, stages, overrides, running, onSaved, onRender }: ClipSegmentsProps) {
   const rows = clipRows(stages, overrides);
   const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -134,7 +136,8 @@ export function ClipSegments({ api, passId, stages, overrides, running, onSaved 
     setPart(row, sortRanges(next));
   };
 
-  const save = async () => {
+  // returns whether the save went through; a failed save leaves the draft in place
+  const save = async (): Promise<boolean> => {
     setBusy(true);
     setSaveError(null);
     try {
@@ -148,8 +151,10 @@ export function ClipSegments({ api, passId, stages, overrides, running, onSaved 
       setTyped({});
       setErrors({});
       onSaved();
+      return true;
     } catch (failure) {
       setSaveError(failure instanceof Error ? failure.message : 'The cuts could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -159,7 +164,10 @@ export function ClipSegments({ api, passId, stages, overrides, running, onSaved 
     <section aria-label="Clips and segments" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className={LABEL}>Clips and segments</h2>
-        <Button disabled={locked || changed.length === 0} onClick={() => void save()}>Save</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={locked || changed.length === 0} onClick={() => void save()}>Save</Button>
+          {onRender ? <Button disabled={locked} onClick={() => void save().then((ok) => { if (ok) onRender(); })}>Save and re-render this card</Button> : null}
+        </div>
       </div>
       {running ? <p className="text-small text-text-3">The cuts can change when the card stops.</p> : null}
       {saveError ? <p role="alert" className="text-caption text-bad">{saveError}</p> : null}
