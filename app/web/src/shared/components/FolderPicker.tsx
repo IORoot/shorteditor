@@ -32,7 +32,7 @@ export function FolderPicker({ startPath, browse, onChoose, onClose }: FolderPic
 
   // Rendered on the page itself: inside another dialog, that dialog's transform would make it the box this one is fixed to, and clip it.
   return createPortal(
-    <dialog open aria-label="Choose a folder" className="modal modal-open">
+    <dialog open aria-label="Choose a folder" className="modal modal-open" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex max-h-[80vh] w-[520px] max-w-full flex-col gap-4 rounded-[20px] bg-surface p-6">
         <h2 className="shrink-0 text-h3 font-semibold">Choose a folder</h2>
         <p className="shrink-0 truncate font-mono text-small text-text-2">{current?.path ?? path ?? '…'}</p>

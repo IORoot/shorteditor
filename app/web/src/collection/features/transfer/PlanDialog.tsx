@@ -24,7 +24,7 @@ export function PlanDialog({ mode, collectorName, state, confirming, error, onCo
   const verb = plan ? VERB[plan.transfer] : 'Move';
   const isRun = mode === 'run';
   return (
-    <dialog open aria-label={isRun ? 'Run now' : 'Dry run'} className="modal modal-open">
+    <dialog open aria-label={isRun ? 'Run now' : 'Dry run'} className="modal modal-open" onClick={(event) => { if (!confirming && event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex max-h-[88vh] w-[820px] max-w-full flex-col gap-5 rounded-3xl bg-surface p-7">
         <header className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">

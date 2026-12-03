@@ -28,7 +28,7 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
   const shown = library.filter((info) => `${info.title} ${info.description}`.toLowerCase().includes(needle));
 
   return (
-    <dialog open aria-label="Add a stage" className="modal modal-open">
+    <dialog open aria-label="Add a stage" className="modal modal-open" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex max-h-[90vh] w-[720px] max-w-full flex-col gap-4 overflow-y-auto rounded-[20px] bg-surface p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">

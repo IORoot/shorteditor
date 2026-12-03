@@ -51,7 +51,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
   };
 
   return (
-    <dialog open aria-label="Edit batch" className="modal modal-open">
+    <dialog open aria-label="Edit batch" className="modal modal-open" onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}>
       <form
         className="modal-box flex max-h-[90vh] w-[760px] max-w-full flex-col gap-5 overflow-y-auto rounded-3xl bg-surface p-7"
         onSubmit={(event) => {

@@ -56,7 +56,7 @@ export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, e
   const title = 'New batch';
 
   return (
-    <dialog open aria-label={title} className="modal modal-open">
+    <dialog open aria-label={title} className="modal modal-open" onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex max-h-[90vh] w-[760px] max-w-full flex-col gap-5 overflow-y-auto rounded-3xl bg-surface p-7">
         <h2 className="text-h3 font-semibold">{title}</h2>
         <ManyFoldersForm

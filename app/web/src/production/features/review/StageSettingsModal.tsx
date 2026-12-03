@@ -111,7 +111,7 @@ export function StageSettingsModal({ api, passId, stageKey, stageTitle, onChange
   };
 
   return (
-    <dialog open aria-label={`${title} settings`} className="modal modal-open">
+    <dialog open aria-label={`${title} settings`} className="modal modal-open" onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex w-[560px] max-w-full flex-col gap-5 rounded-3xl bg-surface p-7">
         <header className="flex flex-col gap-1">
           <h2 className="text-h3 font-semibold">{title}</h2>
