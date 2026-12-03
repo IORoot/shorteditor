@@ -1,7 +1,17 @@
 import { batchStatus, whenOf, type Tone } from '../../lib/format';
 import type { UsageItem } from '../../lib/types';
 
-const CHIP: Record<Tone, string> = { ok: 'bg-ok-soft text-ok', warn: 'bg-warn-soft text-warn', bad: 'bg-bad-soft text-bad', info: 'bg-accent-soft text-primary' };
+const CHIP: Record<Tone, string> = {
+  ok: 'bg-ok-soft text-ok',
+  warn: 'bg-warn-soft text-warn',
+  bad: 'bg-bad-soft text-bad',
+  info: 'bg-accent-soft text-primary',
+  neutral: 'bg-fill-3 text-text-2',
+  indigo: 'bg-indigo-soft text-indigo',
+  teal: 'bg-teal-soft text-teal',
+  violet: 'bg-violet-soft text-violet',
+  orange: 'bg-orange-soft text-orange',
+};
 
 /** The newest batches that ran this pipeline, with their state. */
 export function RecentBatches({ batches }: { batches: UsageItem[] }) {

@@ -88,6 +88,14 @@
   --color-warn-soft: #fff1dc;
   --color-bad: #c9162b;
   --color-bad-soft: #fde7ea;
+  --color-indigo: #4f46e5;
+  --color-indigo-soft: #eceefe;
+  --color-teal: #0f766e;
+  --color-teal-soft: #dff6f3;
+  --color-violet: #7c3aed;
+  --color-violet-soft: #f1e9fe;
+  --color-orange: #c2410c;
+  --color-orange-soft: #ffedd5;
   --text-display: 2.125rem;
   --text-display--line-height: 2.5rem;
   --text-h1: 1.75rem;
@@ -107,6 +115,18 @@
 }
 
 @layer base {
+  /* every control that can be clicked shows a pointer; disabled ones keep the default arrow */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='tab']:not([aria-disabled='true']),
+  a[href],
+  select:not(:disabled),
+  summary,
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled),
+  label[for] {
+    cursor: pointer;
+  }
   :root,
   [data-theme='light'] {
     --color-surface: #ffffff;
@@ -122,6 +142,14 @@
     --color-warn-soft: #fff1dc;
     --color-bad: #c9162b;
     --color-bad-soft: #fde7ea;
+    --color-indigo: #4f46e5;
+    --color-indigo-soft: #eceefe;
+    --color-teal: #0f766e;
+    --color-teal-soft: #dff6f3;
+    --color-violet: #7c3aed;
+    --color-violet-soft: #f1e9fe;
+    --color-orange: #c2410c;
+    --color-orange-soft: #ffedd5;
   }
   [data-theme='dark'] {
     --color-surface: #1c1c1e;
@@ -137,6 +165,14 @@
     --color-warn-soft: #3a2a0a;
     --color-bad: #ff6961;
     --color-bad-soft: #3b1519;
+    --color-indigo: #8c8cff;
+    --color-indigo-soft: #22223f;
+    --color-teal: #4fd1c5;
+    --color-teal-soft: #0f2e2c;
+    --color-violet: #c084fc;
+    --color-violet-soft: #2e1a44;
+    --color-orange: #ff9f5a;
+    --color-orange-soft: #3d2212;
   }
   body {
     @apply bg-base-200 text-base-content font-sans antialiased;

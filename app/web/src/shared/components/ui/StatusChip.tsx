@@ -5,6 +5,11 @@ const TONE_CLASS: Record<Tone, string> = {
   warn: 'bg-warn-soft text-warn',
   bad: 'bg-bad-soft text-bad',
   info: 'bg-accent-soft text-primary',
+  neutral: 'bg-fill-3 text-text-2',
+  indigo: 'bg-indigo-soft text-indigo',
+  teal: 'bg-teal-soft text-teal',
+  violet: 'bg-violet-soft text-violet',
+  orange: 'bg-orange-soft text-orange',
 };
 
 const DOT_CLASS: Record<Tone, string> = {
@@ -12,6 +17,11 @@ const DOT_CLASS: Record<Tone, string> = {
   warn: 'bg-warn',
   bad: 'bg-bad',
   info: 'bg-primary',
+  neutral: 'bg-text-3',
+  indigo: 'bg-indigo',
+  teal: 'bg-teal',
+  violet: 'bg-violet',
+  orange: 'bg-orange',
 };
 
 export interface StatusChipProps {

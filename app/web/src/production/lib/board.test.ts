@@ -56,11 +56,11 @@ describe('subtitle', () => {
 describe('labels and tones', () => {
   it.each([
     ['review', 'Ready', 'ok'],
-    ['blocked', 'Blocked', 'warn'],
+    ['blocked', 'Blocked', 'orange'],
     ['failed', 'Failed', 'bad'],
     ['running', 'Running', 'info'],
-    ['queued', 'Queued', 'info'],
-    ['approved', 'Approved', 'ok'],
+    ['queued', 'Queued', 'indigo'],
+    ['approved', 'Approved', 'teal'],
   ] as const)('%s is "%s" with tone %s', (status, label, tone) => {
     const card = makeCard({ status });
     expect(chipLabel(card)).toBe(label);

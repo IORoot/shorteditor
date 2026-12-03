@@ -63,15 +63,15 @@ const LABEL: Record<BatchCard['status'], string> = {
 };
 
 const TONE: Record<BatchCard['status'], Tone> = {
-  held: 'warn',
-  paused: 'warn',
+  held: 'neutral',
+  paused: 'violet',
   stopped: 'warn',
   review: 'ok',
-  blocked: 'warn',
+  blocked: 'orange',
   failed: 'bad',
   running: 'info',
-  queued: 'info',
-  approved: 'ok',
+  queued: 'indigo',
+  approved: 'teal',
 };
 
 export const chipLabel = (card: BatchCard): string => LABEL[card.status] ?? card.status;

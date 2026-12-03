@@ -12,7 +12,7 @@ export function formatUpdated(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export type Tone = 'ok' | 'warn' | 'bad' | 'info';
+export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral' | 'indigo' | 'teal' | 'violet' | 'orange';
 
 const BATCH_STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'info' },

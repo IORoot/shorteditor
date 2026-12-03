@@ -50,7 +50,7 @@ function BatchRow({ card, onOpen, picking }: BatchRowProps) {
       aria-pressed={picking ? picking.checked : undefined}
       data-batch-id={card.batchId}
       onClick={() => onOpen(card)}
-      className={`flex w-full min-w-0 items-center gap-4 rounded-2xl p-3 text-left disabled:opacity-50 ${card.status === 'failed' ? 'bg-bad-soft' : 'bg-base-200'} ${picking?.checked ? 'ring-2 ring-primary' : ''}`}
+      className={`flex w-full min-w-0 cursor-pointer items-center gap-4 rounded-2xl p-3 text-left transition-shadow hover:shadow-[0_6px_20px_#0000001f] disabled:cursor-default disabled:opacity-50 ${card.status === 'failed' ? 'bg-bad-soft' : 'bg-base-200'} ${picking?.checked ? 'ring-2 ring-primary' : ''}`}
     >
       {picking ? (
         <span aria-hidden="true" className={`grid size-6 shrink-0 place-items-center rounded-full border-2 border-surface ${picking.checked ? 'bg-primary text-on-accent' : 'bg-surface text-transparent'}`}>

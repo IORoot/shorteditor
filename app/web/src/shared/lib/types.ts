@@ -1,4 +1,4 @@
-export type Tone = 'ok' | 'warn' | 'bad' | 'info';
+export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral' | 'indigo' | 'teal' | 'violet' | 'orange';
 
 export interface BrowseEntry {
   name: string;
