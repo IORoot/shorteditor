@@ -55,7 +55,9 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
           <input aria-label="Search stages" placeholder="Search stages" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-small focus:outline-none" />
         </label>
         <div className="grid grid-cols-1 gap-x-8 gap-y-6 md:grid-cols-2">
-        {groups.map((group) => (
+        {[groups.filter((group) => group.title !== 'Process'), groups.filter((group) => group.title === 'Process')].map((column, columnIndex) => (
+          <div key={columnIndex} className="flex min-w-0 flex-col gap-6">
+          {column.map((group) => (
           <section key={group.title} aria-label={group.title} className="flex min-w-0 flex-col">
             <h3 className="pb-1 text-label font-semibold uppercase tracking-[0.8px] text-text-3">{group.title}</h3>
             <ul className="flex flex-col">
@@ -75,6 +77,8 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
               })}
             </ul>
           </section>
+          ))}
+          </div>
         ))}
         </div>
         {shown.length === 0 ? <p className="text-small text-text-3">No stage matches “{query}”.</p> : null}
