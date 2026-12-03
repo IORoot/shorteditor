@@ -175,7 +175,7 @@ def test_a_card_picture_comes_from_the_first_clip_in_its_own_folder(parts, monke
     second = [c for c in cards_of(passes, batch.id) if c.folder.endswith("class-2")][0]
     looked_at, made = [], []
 
-    def fake_first(folder):
+    def fake_first(folder, kept=None):
         looked_at.append(folder)
         return folder + "/first.mp4"
 

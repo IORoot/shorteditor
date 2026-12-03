@@ -26,10 +26,11 @@ from .stage_api import Stage, StageStep
 from . import stills
 from .runner import ROLLBACK, previous_cut_path, previous_cut_recipe
 from .stages import cut_versions
+from .stages.scan_folder import ScanFolder, ScanSettings
 from .stages.postiz_export import post_blocker, replaceable_posts
 from .start_points import start_points
 from .validation import build_settings
-from .thumbnail import first_clip, make_thumbnail
+from .thumbnail import clip_length, first_clip, make_thumbnail
 
 _WITH_STAGE = {"running", "blocked", "failed"}
 
@@ -125,7 +126,7 @@ class ProductionService:
         target = os.path.join(batch.output_root, ".thumbnails", f"batch-{batch.id}.jpg")
         if os.path.isfile(target):
             return target
-        clip = first_clip(batch.input_folder)
+        clip = self._first_scanned_clip(batch, batch.input_folder, {})
         if clip is None or not make_thumbnail(clip, target):
             raise NotFoundError("There is no picture for this batch yet")
         return target
@@ -287,10 +288,34 @@ class ProductionService:
         target = os.path.join(batch.output_root, ".thumbnails", f"card-{card.id}.jpg")
         if os.path.isfile(target):
             return target
-        clip = first_clip(card.folder or batch.input_folder)
+        own = card.overrides.get("scan_folder", {})
+        clip = self._first_scanned_clip(batch, card.folder or batch.input_folder, own)
         if clip is None or not make_thumbnail(clip, target):
             raise NotFoundError("There is no picture for this card yet")
         return target
+
+    def _first_scanned_clip(self, batch: Batch, folder: str, own: dict) -> str | None:
+        """The first clip the scan stage would keep: the same file types, name rule, chosen source and shortest length."""
+        try:
+            step, stage = self._settings_stage(batch, "scan_folder")
+            settings = stage.settings_model(**{**step.settings, **own})
+        except NotFoundError:  # a pipeline with no scan stage: the scan's own defaults
+            settings = ScanSettings()
+        wanted = {"." + ext.lower().lstrip(".") for ext in settings.extensions}
+
+        def kept(path: str) -> bool:
+            name = os.path.basename(path)
+            if os.path.splitext(path)[1].lower() not in wanted:
+                return False
+            if settings.source:
+                if name != settings.source:
+                    return False
+            elif not ScanFolder._name_matches(name, settings):
+                return False
+            length = clip_length(path)
+            return length > 0 and length >= settings.min_length
+
+        return first_clip(folder, kept)
 
     def pipelines_for_choice(self) -> list[PipelineChoice]:
         """The switched-on pipelines a new batch or watch can use."""
