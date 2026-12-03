@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../../shared/hooks/useAction';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import { useBoard } from '../../hooks/useBoard';
@@ -71,6 +71,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const [replace, setReplace] = useState<{ message: string; retry: (confirm: boolean) => Promise<unknown> } | null>(null);
   // the source video picked on a sent card, not yet reposted; null when the picker is untouched
   const [picked, setPicked] = useState<string | null>(null);
+  // the output video and where it is playing, for the timeline's playhead and seeking
+  const outputVideo = useRef<HTMLVideoElement>(null);
+  const [outputTime, setOutputTime] = useState(0);
   // the clip open in the sidebar's editor, by file name
   const [openClip, setOpenClip] = useState<string | null>(null);
   // where the editor's video should start; `key` changes on every click so the same segment can be asked for twice
@@ -219,7 +222,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
           {replace ? <ReplaceConfirm message={replace.message} busy={action.busy} onConfirm={() => void confirmReplace()} onCancel={() => setReplace(null)} /> : null}
         </>
       )}
-      timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
+      timeline={<RenderTimeline passId={card.passId} stages={stages} playhead={outputTime} onSeek={(at) => { if (outputVideo.current) outputVideo.current.currentTime = at; }} />}
+      outputVideo={outputVideo}
+      onOutputTime={setOutputTime}
       clips={(
         <div className="flex min-w-0 flex-col gap-4">
           <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} running={card.status === 'running'} onSaved={live.reload} />

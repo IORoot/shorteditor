@@ -1,5 +1,5 @@
 import { ArrowLeft, Film } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { ACTION_LABEL, cardCan } from '../../lib/actions';
@@ -38,6 +38,10 @@ export interface ReviewPageProps {
   console?: ReactNode;
   /** Pause, resume, stop, run this card again or delete it. Hidden when the page cannot act. */
   onCardAction?: (action: ActionName) => void;
+  /** The output video's element, so the timeline can move it. */
+  outputVideo?: RefObject<HTMLVideoElement | null>;
+  /** The output video's time, as it plays. */
+  onOutputTime?: (seconds: number) => void;
   /** The card's newest Postiz record, shown on the Output tab. */
   exportRecord?: ExportRecord | null;
 }
@@ -95,7 +99,7 @@ function statusText(card: BatchCard): string {
   return 'No output yet';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -135,7 +139,7 @@ export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve,
       {/* Wide screens: the top panel, the timeline and the clips in the left column, the right column beside them, and the clips full width under the timeline. Narrow screens: this order, top to bottom. */}
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
         <section aria-label="Top panel" className="min-w-0 lg:col-start-1 lg:row-start-1">
-          {editor ?? (finished && card.output ? <VideoPlayer src={outputUrl} /> : (
+          {editor ?? (finished && card.output ? <VideoPlayer src={outputUrl} videoRef={outputVideo} onTime={onOutputTime} /> : (
             <div className="flex h-[min(70vh,640px)] w-full items-center justify-center rounded-xl bg-fill-2 px-6 text-center text-body text-text-2">
               <p className="break-words">{statusText(card)}</p>
             </div>
