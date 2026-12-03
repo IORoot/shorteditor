@@ -31,6 +31,15 @@ def test_a_frame_is_written_from_a_real_clip(tmp_path):
 
 
 @pytest.mark.full
+def test_a_clip_shorter_than_a_second_still_gives_a_picture(tmp_path):
+    clip = tmp_path / "short.mp4"
+    subprocess.run([_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=0.5:size=320x240:rate=10", str(clip)], check=True)
+    target = tmp_path / ".thumbnails" / "card-1.jpg"
+    assert make_thumbnail(str(clip), str(target)) is True
+    assert target.read_bytes()[:3] == b"\xff\xd8\xff"
+
+
+@pytest.mark.full
 def test_a_broken_clip_gives_no_thumbnail(tmp_path):
     clip = tmp_path / "broken.mp4"
     clip.write_bytes(b"not a video")

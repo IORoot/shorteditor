@@ -19,10 +19,13 @@ def first_clip(folder: str) -> str | None:
 
 
 def make_thumbnail(clip: str, target: str) -> bool:
-    """Writes one frame, a second in, as a small JPEG. Returns False when no frame could be taken."""
+    """Writes one frame as a small JPEG: a second in, or the first frame when the clip is shorter than that. Returns False when no frame could be taken."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    subprocess.run(
-        [_binary("ffmpeg"), "-v", "error", "-y", "-ss", "1", "-i", clip, "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2", target],
-        capture_output=True, timeout=120, check=False,
-    )
-    return os.path.isfile(target)
+    for at in ("1", "0"):
+        subprocess.run(
+            [_binary("ffmpeg"), "-v", "error", "-y", "-ss", at, "-i", clip, "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2", target],
+            capture_output=True, timeout=120, check=False,
+        )
+        if os.path.isfile(target):
+            return True
+    return False
