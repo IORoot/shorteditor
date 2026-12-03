@@ -23,7 +23,7 @@ def make_thumbnail(clip: str, target: str) -> bool:
     os.makedirs(os.path.dirname(target), exist_ok=True)
     for at in ("1", "0"):
         subprocess.run(
-            [_binary("ffmpeg"), "-v", "error", "-y", "-ss", at, "-i", clip, "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2", target],
+            [_binary("ffmpeg"), "-v", "error", "-y", "-ss", at, "-i", clip, "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2,format=yuvj420p", "-strict", "unofficial", target],
             capture_output=True, timeout=120, check=False,
         )
         if os.path.isfile(target):
