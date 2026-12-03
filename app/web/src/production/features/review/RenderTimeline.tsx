@@ -5,7 +5,7 @@ import { clockLabel } from '../../lib/timeline';
 import { timelineSource } from '../../lib/timelineSource';
 import { lanesOf, outputAt, outputFor } from '../../lib/timelineLanes';
 import type { Pass, StageRun } from '../../lib/types';
-import { dragEdge, type Range } from '../../lib/trims';
+import { dragEdge, moveRange, type Range } from '../../lib/trims';
 import { Button } from '../../../shared/components/ui/Button';
 
 /** How wide the strip is, as a multiple of the panel's width, at each zoom step. */
@@ -37,8 +37,11 @@ export interface RenderTimelineProps {
 interface Drag {
   name: string;
   index: number;
-  edge: 'start' | 'end';
+  /** A point's edge, or 'move' to slide the whole segment along its clip. */
+  edge: 'start' | 'end' | 'move';
   length: number;
+  /** For 'move': how far into the segment the pointer went down, in seconds. */
+  offset: number;
 }
 
 /** A time as a percentage of its video's length. */
@@ -79,20 +82,29 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onD
 
   const down = (event: PointerEvent<HTMLDivElement>, name: string, length: number) => {
     const target = event.target as HTMLElement;
-    const edge = target.dataset.edge as 'start' | 'end' | undefined;
+    const edge = target.dataset.edge as 'start' | 'end' | 'move' | undefined;
     if (disabled || edge === undefined) return;
+    const index = Number(target.dataset.index);
     event.currentTarget.setPointerCapture?.(event.pointerId);
     moved.current = false;
-    setDrag({ name, index: Number(target.dataset.index), edge, length });
+    const offset = edge === 'move' ? secondsAt(event.currentTarget, event.clientX, length) - cutOf(name)[index].start : 0;
+    setDrag({ name, index, edge, length, offset });
   };
 
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag) return;
     const seconds = secondsAt(event.currentTarget, event.clientX, drag.length);
     moved.current = true;
-    const next = dragEdge(cutOf(drag.name), drag.index, drag.edge, seconds, drag.length);
+    const edge = drag.edge;
+    if (edge === 'move') {
+      const next = moveRange(cutOf(drag.name), drag.index, seconds - drag.offset, drag.length);
+      onDraft(drag.name, next, true);
+      onPoint?.(drag.name, next[drag.index].start);
+      return;
+    }
+    const next = dragEdge(cutOf(drag.name), drag.index, edge, seconds, drag.length);
     onDraft(drag.name, next, true);
-    onPoint?.(drag.name, next[drag.index][drag.edge]);
+    onPoint?.(drag.name, next[drag.index][edge]);
   };
 
   const click = (event: MouseEvent<HTMLDivElement>, name: string, length: number) => {
@@ -141,10 +153,12 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onD
                 <div
                   key={at}
                   role="img"
+                  data-edge={disabled ? undefined : 'move'}
+                  data-index={at}
                   aria-label={`Action clip ${clockLabel(part.start)}–${clockLabel(part.end)}`}
                   title={`${clockLabel(part.start)}–${clockLabel(part.end)}`}
                   style={{ left: `${percentOf(part.start, video.length)}%`, width: `${percentOf(part.end - part.start, video.length)}%`, minWidth: 4 }}
-                  className="absolute bottom-0 top-0 overflow-hidden rounded-md border-2 border-accent bg-accent-soft"
+                  className={`absolute bottom-0 top-0 overflow-hidden rounded-md border-2 border-accent bg-accent-soft ${disabled ? '' : 'cursor-grab'}`}
                 >
                   <img src={stillUrl(passId, video.name, part.start)} alt="" loading="lazy" draggable={false} className="pointer-events-none h-full w-full object-cover" />
                   {disabled ? null : (

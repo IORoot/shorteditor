@@ -91,6 +91,21 @@ describe('RenderTimeline', () => {
     expect(onPoint).toHaveBeenLastCalledWith('class_01.mp4', 150);
   });
 
+  it('slides a whole segment along its clip when its body is dragged', () => {
+    const onDraft = vi.fn();
+    const onPoint = vi.fn();
+    render(<RenderTimeline {...base} onDraft={onDraft} onPoint={onPoint} />);
+    const group = strip('class_01.mp4');
+    group.getBoundingClientRect = () => rect(300);
+    const body = within(group).getAllByRole('img', { name: /^Action clip/ })[0];
+    // the pointer goes down 30 s into the 60 s segment that starts at 30 s, then moves to 100 s: the segment starts at 70 s
+    fireEvent.pointerDown(body, { clientX: 60 });
+    fireEvent.pointerMove(group, { clientX: 100 });
+    fireEvent.pointerUp(group);
+    expect(onDraft).toHaveBeenLastCalledWith('class_01.mp4', [{ start: 70, end: 130 }, { start: 180, end: 240 }], true);
+    expect(onPoint).toHaveBeenLastCalledWith('class_01.mp4', 70);
+  });
+
   it('does not offer edges to drag while the card runs', () => {
     render(<RenderTimeline {...base} disabled onDraft={vi.fn()} />);
     expect(screen.queryByTitle('Drag to move the in point')).toBeNull();

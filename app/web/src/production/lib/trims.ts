@@ -37,6 +37,18 @@ export function addRange(ranges: Range[], from: number, to: number, length: numb
   return sortRanges([...ranges, { start, end }]);
 }
 
+/**
+ * Moves a whole part along its clip, keeping its length. It stops at the neighbouring parts and at the clip's ends.
+ * Other parts are not touched.
+ */
+export function moveRange(ranges: Range[], index: number, start: number, length: number): Range[] {
+  const size = ranges[index].end - ranges[index].start;
+  const previousEnd = index > 0 ? ranges[index - 1].end : 0;
+  const nextStart = index < ranges.length - 1 ? ranges[index + 1].start : length;
+  const newStart = clamp(start, previousEnd, Math.max(previousEnd, nextStart - size));
+  return ranges.map((item, position) => (position === index ? { start: newStart, end: newStart + size } : item));
+}
+
 export function removeRange(ranges: Range[], index: number): Range[] {
   return ranges.filter((_, position) => position !== index);
 }

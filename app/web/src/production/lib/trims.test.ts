@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRange, dragEdge, formatTime, gapRange, isWhole, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, typeEdge, MIN_LENGTH } from './trims';
+import { addRange, dragEdge, formatTime, gapRange, isWhole, moveRange, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, typeEdge, MIN_LENGTH } from './trims';
 
 const LENGTH = 10;
 
@@ -115,5 +115,13 @@ describe('time text and nudges', () => {
   it('finds no room when no stretch is long enough for a part', () => {
     expect(gapRange([{ start: 0, end: 9.95 }], LENGTH, 5)).toBeNull();
     expect(gapRange([{ start: 0, end: 10 }], LENGTH, 5)).toBeNull();
+  });
+
+  it('slides a whole part along its clip, keeping its length, and stops at the neighbours and the clip ends', () => {
+    const ranges = [{ start: 1, end: 2 }, { start: 4, end: 6 }];
+    expect(moveRange(ranges, 1, 2.5, LENGTH)).toEqual([{ start: 1, end: 2 }, { start: 2.5, end: 4.5 }]);
+    // the part before ends at 2, so the second part cannot start earlier than that, and the end of the clip caps it
+    expect(moveRange(ranges, 1, 0, LENGTH)).toEqual([{ start: 1, end: 2 }, { start: 2, end: 4 }]);
+    expect(moveRange(ranges, 1, 9, LENGTH)).toEqual([{ start: 1, end: 2 }, { start: 8, end: 10 }]);
   });
 });
