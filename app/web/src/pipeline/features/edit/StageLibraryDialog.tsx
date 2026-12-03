@@ -12,7 +12,15 @@ export interface StageLibraryDialogProps {
   onClose: () => void;
 }
 
-/** The stages that can be added, with what each one does. */
+/** The groups the stages are shown in, in order. A stage not listed here (a custom stage) goes under Other. */
+const GROUPS: { title: string; keys: string[] }[] = [
+  { title: 'Inputs', keys: ['scan_folder'] },
+  { title: 'Process', keys: ['order_clips', 'limit_length', 'apply_trims', 'join_pieces', 'render_output', 'ffmpeg'] },
+  { title: 'A.I.', keys: ['detect_action'] },
+  { title: 'Outputs', keys: ['review_by_hand', 'postiz_export'] },
+];
+
+/** The stages that can be added, with what each one does, grouped by what kind of stage it is. */
 export function StageLibraryDialog({ library, after, onPick, onClose }: StageLibraryDialogProps) {
   const [query, setQuery] = useState('');
   const closeRef = useRef(onClose);
@@ -26,6 +34,11 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
   }, []);
   const needle = query.trim().toLowerCase();
   const shown = library.filter((info) => `${info.title} ${info.description}`.toLowerCase().includes(needle));
+  const listed = new Set(GROUPS.flatMap((group) => group.keys));
+  const groups = [
+    ...GROUPS.map((group) => ({ title: group.title, stages: shown.filter((info) => group.keys.includes(info.key)) })),
+    { title: 'Other', stages: shown.filter((info) => !listed.has(info.key)) },
+  ].filter((group) => group.stages.length > 0);
 
   return (
     <dialog open aria-label="Add a stage" className="modal modal-open" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -41,22 +54,27 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
           <Search size={14} aria-hidden="true" className="text-text-2" />
           <input aria-label="Search stages" placeholder="Search stages" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-small focus:outline-none" />
         </label>
-        <ul className="flex flex-col">
-          {shown.map((info) => {
-            const Icon = iconOf(info.key);
-            return (
-            <li key={info.key} className="flex items-center gap-4 border-t border-line py-3">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-fill-2"><Icon size={16} aria-hidden="true" className="text-text" /></span>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-small font-semibold">{info.title}</span>
-                <span className="text-caption text-text-2">{info.description}</span>
-                <span className="text-label text-text-3">{info.key}</span>
-              </div>
-              <Button variant="primary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => onPick(info)}>Add</Button>
-            </li>
-            );
-          })}
-        </ul>
+        {groups.map((group) => (
+          <section key={group.title} aria-label={group.title} className="flex flex-col">
+            <h3 className="pb-1 text-label font-semibold uppercase tracking-[0.8px] text-text-3">{group.title}</h3>
+            <ul className="flex flex-col">
+              {group.stages.map((info) => {
+                const Icon = iconOf(info.key);
+                return (
+                <li key={info.key} className="flex items-center gap-4 border-t border-line py-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-fill-2"><Icon size={16} aria-hidden="true" className="text-text" /></span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="text-small font-semibold">{info.title}</span>
+                    <span className="text-caption text-text-2">{info.description}</span>
+                    <span className="text-label text-text-3">{info.key}</span>
+                  </div>
+                  <Button variant="primary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => onPick(info)}>Add</Button>
+                </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
         {shown.length === 0 ? <p className="text-small text-text-3">No stage matches “{query}”.</p> : null}
         <p className="text-caption text-text-3">Your own stages: add a file to the stages folder and it shows up here.</p>
       </div>
