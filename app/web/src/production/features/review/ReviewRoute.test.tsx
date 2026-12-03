@@ -249,6 +249,27 @@ describe('ReviewRoute', () => {
       expect(within(list).queryByRole('button', { name: 'Save and re-render this card' })).toBeNull();
     });
 
+    it('locks every cut control and says why while the card runs', async () => {
+      listPage({}, { status: 'running', pipelineKeys: ['scan_folder', 'detect_action', 'apply_trims', 'render_output'] });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(await within(list).findByRole('textbox', { name: 'In point, class_01.mp4 segment 1' })).toBeDisabled();
+      expect(within(list).getByRole('button', { name: 'Minus 0.1 second, in point, class_01.mp4 segment 1' })).toBeDisabled();
+      expect(within(list).getByRole('button', { name: 'Reset segment 1, class_01.mp4' })).toBeDisabled();
+      expect(within(list).getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(within(list).getByRole('button', { name: 'Save and re-render this card' })).toBeDisabled();
+      expect(within(list).getByText('The cuts can change when the card stops.')).toBeInTheDocument();
+    });
+
+    it('shows a failed save next to the Save buttons, not on the page', async () => {
+      const api = listPage();
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      api.saveTrims.mockRejectedValueOnce(new Error('The trims could not be stored.'));
+      fireEvent.click(await within(list).findByRole('button', { name: 'Minus 0.1 second, in point, class_01.mp4 segment 1' }));
+      fireEvent.click(within(list).getByRole('button', { name: 'Save' }));
+      expect(await within(list).findByRole('alert')).toHaveTextContent('The trims could not be stored.');
+      expect(api.rerunFrom).not.toHaveBeenCalled();
+    });
+
     it('saves the changed points for the changed clip, without re-rendering the card', async () => {
       const api = listPage();
       const list = await screen.findByRole('region', { name: 'Clips and segments' });
