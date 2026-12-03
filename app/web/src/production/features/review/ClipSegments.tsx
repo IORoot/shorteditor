@@ -1,4 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
+import { Sparkles } from 'lucide-react';
 import { Button } from '../../../shared/components/ui/Button';
 import type { ProductionApi } from '../../lib/api';
 import { clipRows, cutIn, savedCut, type ClipRow } from '../../lib/clips';
@@ -215,7 +216,11 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
           <div key={row.name} className="flex min-w-0 flex-col gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5 rounded-xl bg-fill-2 px-3 py-2">
               <h3 className="min-w-0 truncate text-small font-semibold">{row.name}</h3>
-              <span className="text-caption text-text-3">{own ? 'Your cut' : 'AI cut'}</span>
+              {own ? (
+                <span className="rounded-full bg-fill-3 px-2.5 py-0.5 text-caption font-semibold text-text-2">Your cut</span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-caption font-semibold text-primary"><Sparkles size={12} aria-hidden="true" />AI cut</span>
+              )}
               <span className="ml-auto text-caption font-semibold tabular-nums text-text-2" title="Full length of the clip">{formatTime(row.length)}</span>
               <Button variant="ghost" disabled={locked} aria-label={`Add segment to ${row.name}`} onClick={() => addSegment(row)}>Add segment</Button>
               {own ? <Button variant="ghost" disabled={locked} aria-label={`Reset clip ${row.name}`} onClick={() => void resetClip(row)}>Reset</Button> : null}
