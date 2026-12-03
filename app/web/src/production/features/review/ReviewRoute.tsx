@@ -223,7 +223,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
           drafts={drafts}
           onDraft={(name, parts) => setDrafts((current) => ({ ...current, [name]: parts }))}
           onPoint={showPoint}
-          disabled={card.status === 'running'}
+          disabled={card.status === 'running' || trimsIndex < 0}
           playhead={outputTime}
           onSeek={(at) => { if (outputVideo.current) outputVideo.current.currentTime = at; }}
         />
@@ -232,7 +232,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       onOutputTime={setOutputTime}
       clips={(
         <div className="flex min-w-0 flex-col gap-4">
-          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} drafts={drafts} setDrafts={setDrafts} onPoint={showPoint} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
+          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} drafts={drafts} setDrafts={setDrafts} onPoint={showPoint} running={card.status === 'running'} editable={trimsIndex >= 0} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
         </div>
       )}
       repost={repost}

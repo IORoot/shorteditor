@@ -128,7 +128,7 @@ describe('ReviewRoute', () => {
       { key: 'detect_action', title: 'Detect action', status: 'done', startedAt: at, finishedAt: null, details: { kind: 'clips', total: 60, clips: [{ name: 'class_01.mp4', start: 30, end: 90, length: 60 }] } },
     ];
     function listPage(overrides: Record<string, unknown> = {}, extra: Partial<BatchCard> = {}) {
-      const card = makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11, ...extra });
+      const card = makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11, pipelineKeys: ['scan_folder', 'detect_action', 'apply_trims', 'render_output'], ...extra });
       const api = {
         cards: vi.fn().mockResolvedValue([card]),
         approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(),
@@ -238,6 +238,14 @@ describe('ReviewRoute', () => {
       fireEvent.click(within(list).getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(api.saveTrims).toHaveBeenCalledTimes(1));
       expect(api.saveTrims.mock.calls[0][2]).toHaveLength(before + 1);
+    });
+
+    it('shows the cuts read only, with the reason, when the pipeline has no apply-my-trims stage', async () => {
+      listPage({}, { pipelineKeys: ['scan_folder', 'detect_action', 'render_output'] });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(await within(list).findByText(/no Apply my trims stage/)).toBeInTheDocument();
+      expect(within(list).getByRole('textbox', { name: 'In point, class_01.mp4 segment 1' })).toBeDisabled();
+      expect(within(list).getByRole('button', { name: 'Add segment to class_01.mp4' })).toBeDisabled();
     });
 
     it('shows each segment as the AI cut or as the card own cut', async () => {

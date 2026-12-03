@@ -23,6 +23,8 @@ export interface ClipSegmentsProps {
   onSaved: () => void;
   /** Re-renders this card from its saved cuts. When not given, the button is not shown. */
   onRender?: () => void;
+  /** The pipeline has an Apply my trims stage, so the cuts can change the output. When false, the cuts are shown but cannot be edited. */
+  editable: boolean;
   /** Called with the clip and the time of a point when it is nudged or typed, so the preview can show it. */
   onPoint?: (clip: string, seconds: number) => void;
 }
@@ -68,13 +70,13 @@ function Point({ clip, number, edge, text, error, locked, onNudge, onType, onCom
  * Every clip of the card with its segments, in m:ss.s. A clip shows the card's own cut when it has one, otherwise the AI's.
  * Points are typed or nudged into a draft; Save stores only the clips that changed, without re-rendering.
  */
-export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts, running, onSaved, onRender, onPoint }: ClipSegmentsProps) {
+export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts, running, onSaved, onRender, onPoint, editable }: ClipSegmentsProps) {
   const rows = clipRows(stages, overrides);
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const locked = running || busy;
+  const locked = running || busy || !editable;
 
   const partsOf = (row: ClipRow): Range[] => cutIn(row, drafts);
   const changed = rows.filter((row) => !sameRanges(partsOf(row), savedCut(row)));
@@ -202,7 +204,8 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
           {onRender ? <Button disabled={locked} onClick={() => void save().then((ok) => { if (ok) onRender(); })}>Save and re-render this card</Button> : null}
         </div>
       </div>
-      {running ? <p className="text-small text-text-3">The cuts can change when the card stops.</p> : null}
+      {!editable ? <p className="text-small text-text-3">This pipeline has no Apply my trims stage, so these cuts cannot change the output. Turn that stage on in the pipeline to edit them.</p> : null}
+      {editable && running ? <p className="text-small text-text-3">The cuts can change when the card stops.</p> : null}
       {saveError ? <p role="alert" className="text-caption text-bad">{saveError}</p> : null}
       {rows.length === 0 ? <p className="text-small text-text-3">No clips have been scanned yet.</p> : null}
       {rows.map((row) => {
