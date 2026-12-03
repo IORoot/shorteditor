@@ -55,3 +55,9 @@ def test_a_pass_gets_the_trims_step_before_join_when_its_pipeline_has_none():
 def test_a_pipeline_that_already_has_the_trims_step_is_left_alone():
     steps = [StageStep(key="scan_folder"), StageStep(key="apply_trims"), StageStep(key="join_pieces")]
     assert with_trims_step(steps) == steps
+
+
+def test_a_clip_with_no_segments_left_out_is_not_used_and_the_others_stay(tmp_path):
+    settings = TrimSettings(trims={"b.mp4": []})
+    out = STAGE.run(clips(), settings, ctx(tmp_path, []))
+    assert [p.clip for p in out.items] == ["/x/a.mp4", "/x/c.mp4"]
