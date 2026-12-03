@@ -4,6 +4,7 @@ import { useLoad } from '../../../shared/hooks/useLoad';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
+import type { Range } from '../../lib/trims';
 import type { ActionName, BatchCard, ExportRecord, Pass } from '../../lib/types';
 import { ClipSegments } from './ClipSegments';
 import { PassConsole } from './PassConsole';
@@ -69,6 +70,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const [replace, setReplace] = useState<{ message: string; retry: (confirm: boolean) => Promise<unknown> } | null>(null);
   // the source video picked on a sent card, not yet reposted; null when the picker is untouched
   const [picked, setPicked] = useState<string | null>(null);
+  // the cuts being edited, by clip: the timeline's edges and the segment list both edit these
+  const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
   // the output video and where it is playing, for the timeline's playhead and seeking
   const outputVideo = useRef<HTMLVideoElement>(null);
   const [outputTime, setOutputTime] = useState(0);
@@ -85,6 +88,11 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     setPicked(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card?.passId, card?.status]);
+
+  // unsaved cuts belong to the card they were made on
+  useEffect(() => {
+    setDrafts({});
+  }, [card?.passId]);
 
   const act = async (fn: () => Promise<unknown>) => {
     if (await action.run(fn)) board.reload();
@@ -215,12 +223,23 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
           {replace ? <ReplaceConfirm message={replace.message} busy={action.busy} onConfirm={() => void confirmReplace()} onCancel={() => setReplace(null)} /> : null}
         </>
       )}
-      timeline={<RenderTimeline passId={card.passId} stages={stages} playhead={outputTime} onSeek={(at) => { if (outputVideo.current) outputVideo.current.currentTime = at; }} />}
+      timeline={(
+        <RenderTimeline
+          passId={card.passId}
+          stages={stages}
+          overrides={live.pass?.overrides ?? {}}
+          drafts={drafts}
+          onDraft={(name, parts) => setDrafts((current) => ({ ...current, [name]: parts }))}
+          disabled={card.status === 'running'}
+          playhead={outputTime}
+          onSeek={(at) => { if (outputVideo.current) outputVideo.current.currentTime = at; }}
+        />
+      )}
       outputVideo={outputVideo}
       onOutputTime={setOutputTime}
       clips={(
         <div className="flex min-w-0 flex-col gap-4">
-          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
+          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} drafts={drafts} setDrafts={setDrafts} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
         </div>
       )}
       repost={repost}

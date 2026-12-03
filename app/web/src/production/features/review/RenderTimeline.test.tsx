@@ -29,43 +29,73 @@ const stages: StageRun[] = [
   ]),
 ];
 
-const row = (name: string) => screen.getByRole('group', { name: `Timeline of ${name}` });
+const base = { passId: 9, stages, overrides: {}, drafts: {}, disabled: false };
+const strip = (name: string) => screen.getByRole('group', { name: `Timeline of ${name}` });
+
+const rect = (width: number) => ({ left: 0, width, top: 0, right: width, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
 
 describe('RenderTimeline', () => {
-  it('shows one row per clip, each spanning the whole clip', () => {
-    render(<RenderTimeline passId={9} stages={stages} />);
+  it('lays the videos out in one strip, one video after another', () => {
+    render(<RenderTimeline {...base} onDraft={vi.fn()} />);
     expect(screen.getAllByRole('group')).toHaveLength(3);
-    expect(within(row('class_02.mp4')).getByRole('button', { name: 'Seek in class_02.mp4' })).toHaveClass('w-full');
+    expect(screen.queryByRole('list')).toBeNull();
   });
 
-  it('draws each segment inside its own clip row at its place in the clip', () => {
-    render(<RenderTimeline passId={9} stages={stages} />);
-    const boxes = within(row('class_01.mp4')).getAllByRole('img', { name: /^Action clip/ });
+  it('draws each segment inside its video at its place in the video', () => {
+    render(<RenderTimeline {...base} onDraft={vi.fn()} />);
+    const boxes = within(strip('class_01.mp4')).getAllByRole('img', { name: /^Action clip/ });
     expect(boxes).toHaveLength(2);
     expect(boxes[0]).toHaveAttribute('aria-label', 'Action clip 00:30–01:30');
     expect(boxes[0].style.left).toBe('10%');
     expect(boxes[0].style.width).toBe('20%');
   });
 
-  it('places the playhead in the clip row that the output video is playing, at the source time', () => {
-    // output 30 s is 30 s into class_01's first segment, which starts at 30 s in the clip: 60 s in, a fifth of 300 s
-    render(<RenderTimeline passId={9} stages={stages} playhead={30} />);
-    expect(within(row('class_01.mp4')).getByLabelText('Playhead').style.left).toBe('20%');
-    expect(within(row('class_02.mp4')).queryByLabelText('Playhead')).toBeNull();
+  it('shows the cut being edited, not the saved one, when there is a draft', () => {
+    const drafts = { 'class_01.mp4': [{ start: 0, end: 300 }] };
+    render(<RenderTimeline {...base} drafts={drafts} onDraft={vi.fn()} />);
+    const boxes = within(strip('class_01.mp4')).getAllByRole('img', { name: /^Action clip/ });
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0].style.width).toBe('100%');
   });
 
-  it('moves the output video to the clicked time of a clip', () => {
+  it('places the playhead in the video that the output is playing, at the source time', () => {
+    // output 30 s is 30 s into class_01's first segment, which starts at 30 s in the video: 60 s in, a fifth of 300 s
+    render(<RenderTimeline {...base} playhead={30} onDraft={vi.fn()} />);
+    expect(within(strip('class_01.mp4')).getByLabelText('Playhead').style.left).toBe('20%');
+    expect(within(strip('class_02.mp4')).queryByLabelText('Playhead')).toBeNull();
+  });
+
+  it('moves the output video to the clicked time of a video', () => {
     const onSeek = vi.fn();
-    render(<RenderTimeline passId={9} stages={stages} onSeek={onSeek} />);
-    const bar = within(row('class_02.mp4')).getByRole('button', { name: 'Seek in class_02.mp4' });
-    bar.getBoundingClientRect = () => ({ left: 0, width: 200, top: 0, right: 200, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    // 20 px of 200 px is 10% of a 200 s clip: 20 s, the start of class_02's first segment, which comes after class_01's 120 s
-    fireEvent.click(bar, { clientX: 20 });
+    render(<RenderTimeline {...base} onSeek={onSeek} onDraft={vi.fn()} />);
+    const group = strip('class_02.mp4');
+    group.getBoundingClientRect = () => rect(200);
+    // 20 px of 200 px is 10% of a 200 s video: 20 s, the start of class_02's first segment, which comes after class_01's 120 s
+    fireEvent.click(group, { clientX: 20 });
     expect(onSeek).toHaveBeenCalledWith(120);
   });
 
+  it('moves a segment end when its edge is dragged, and reports the new cut', () => {
+    const onDraft = vi.fn();
+    render(<RenderTimeline {...base} onDraft={onDraft} />);
+    const group = strip('class_01.mp4');
+    group.getBoundingClientRect = () => rect(300);
+    const outEdge = within(group).getAllByTitle('Drag to move the out point')[0];
+    fireEvent.pointerDown(outEdge);
+    // 150 px of 300 px is 150 s of a 300 s video: the first segment's out point moves there
+    fireEvent.pointerMove(group, { clientX: 150 });
+    fireEvent.pointerUp(group);
+    expect(onDraft).toHaveBeenCalledWith('class_01.mp4', [{ start: 30, end: 150 }, { start: 180, end: 240 }]);
+  });
+
+  it('does not offer edges to drag while the card runs', () => {
+    render(<RenderTimeline {...base} disabled onDraft={vi.fn()} />);
+    expect(screen.queryByTitle('Drag to move the in point')).toBeNull();
+    expect(screen.getByText('The cuts are locked while the card runs.')).toBeInTheDocument();
+  });
+
   it('shows nothing before the scan has listed any videos', () => {
-    render(<RenderTimeline passId={9} stages={[]} />);
+    render(<RenderTimeline {...base} stages={[]} onDraft={vi.fn()} />);
     expect(screen.queryByRole('region', { name: 'Render timeline' })).toBeNull();
   });
 });

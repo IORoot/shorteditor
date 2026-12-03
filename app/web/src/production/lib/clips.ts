@@ -18,6 +18,12 @@ export interface ClipRow {
   fps: number | null;
 }
 
+/** The cut the card has saved for a clip: its own trims, or the AI's parts when it has none. */
+export const savedCut = (row: ClipRow): Range[] => (row.trims.length > 0 ? row.trims : row.parts);
+
+/** The cut shown for a clip: the draft being edited when there is one, else the saved cut. */
+export const cutIn = (row: ClipRow, drafts: Record<string, Range[]>): Range[] => drafts[row.name] ?? savedCut(row);
+
 /** The clips of the card, in scan order, with their parts and trims. */
 export function clipRows(stages: StageRun[], overrides: Pass['overrides']): ClipRow[] {
   const scan = stages.find((stage) => stage.key === 'scan_folder')?.details;

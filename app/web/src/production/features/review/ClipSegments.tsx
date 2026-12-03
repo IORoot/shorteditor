@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import type { ProductionApi } from '../../lib/api';
-import { clipRows, type ClipRow } from '../../lib/clips';
+import { clipRows, cutIn, savedCut, type ClipRow } from '../../lib/clips';
 import type { Pass, StageRun } from '../../lib/types';
 import { formatTime, nudgeEdge, parseTime, sameRanges, sortRanges, typeEdge, type Range } from '../../lib/trims';
 
@@ -12,6 +12,9 @@ export interface ClipSegmentsProps {
   passId: number;
   stages: StageRun[];
   overrides: Pass['overrides'];
+  /** The cuts being edited, by clip name. Shared with the timeline, which drags the same edges. */
+  drafts: Record<string, Range[]>;
+  setDrafts: Dispatch<SetStateAction<Record<string, Range[]>>>;
   /** The card is running: its cuts cannot change until it stops. */
   running: boolean;
   /** Called after a save, so the card's data is read again. */
@@ -19,9 +22,6 @@ export interface ClipSegmentsProps {
   /** Re-renders this card from its saved cuts. When not given, the button is not shown. */
   onRender?: () => void;
 }
-
-// the cut the card has saved for a clip: its own trims, or the AI's when it has none
-const savedOf = (row: ClipRow): Range[] => (row.trims.length > 0 ? row.trims : row.parts);
 
 interface PointProps {
   clip: string;
@@ -64,17 +64,16 @@ function Point({ clip, number, edge, text, error, locked, onNudge, onType, onCom
  * Every clip of the card with its segments, in m:ss.s. A clip shows the card's own cut when it has one, otherwise the AI's.
  * Points are typed or nudged into a draft; Save stores only the clips that changed, without re-rendering.
  */
-export function ClipSegments({ api, passId, stages, overrides, running, onSaved, onRender }: ClipSegmentsProps) {
+export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts, running, onSaved, onRender }: ClipSegmentsProps) {
   const rows = clipRows(stages, overrides);
-  const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const locked = running || busy;
 
-  const partsOf = (row: ClipRow): Range[] => drafts[row.name] ?? savedOf(row);
-  const changed = rows.filter((row) => !sameRanges(partsOf(row), savedOf(row)));
+  const partsOf = (row: ClipRow): Range[] => cutIn(row, drafts);
+  const changed = rows.filter((row) => !sameRanges(partsOf(row), savedCut(row)));
   const keyOf = (clip: string, index: number, edge: 'start' | 'end') => `${clip}|${index}|${edge}`;
 
   // the point's text and error are dropped once the point itself changes
