@@ -28,7 +28,7 @@ export function ExportMeta({ record, downloadUrl }: { record: ExportRecord; down
     : [['KIND', KIND_LABEL[record.kind], false], ['MEDIA', record.mediaId ?? '-', true]];
   return (
     <div className="flex flex-col gap-3">
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <dl className="flex flex-col gap-3">
         {rows.map(([key, value, copyable]) => (
           <div key={key} className="flex min-w-0 flex-col gap-0.5">
             <dt className="text-label font-semibold tracking-wide text-text-3">{key}</dt>
@@ -41,7 +41,7 @@ export function ExportMeta({ record, downloadUrl }: { record: ExportRecord; down
       </dl>
       {downloadUrl ? (
         <a href={downloadUrl} download className="w-fit rounded-full bg-accent-soft px-3 py-1 text-small font-semibold text-primary hover:opacity-90">
-          Download the cut
+          Download output video
         </a>
       ) : null}
     </div>

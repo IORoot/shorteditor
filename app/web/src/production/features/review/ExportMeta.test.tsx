@@ -24,13 +24,13 @@ describe('ExportMeta', () => {
 
   it('links to the new cut to download', () => {
     render(<ExportMeta record={record()} downloadUrl="/api/production/passes/1/output" />);
-    const link = screen.getByRole('link', { name: 'Download the cut' });
+    const link = screen.getByRole('link', { name: 'Download output video' });
     expect(link).toHaveAttribute('href', '/api/production/passes/1/output');
     expect(link).toHaveAttribute('download');
   });
 
   it('shows no download link when no cut is given', () => {
     render(<ExportMeta record={record()} />);
-    expect(screen.queryByRole('link', { name: 'Download the cut' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Download output video' })).toBeNull();
   });
 });
