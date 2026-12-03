@@ -4,13 +4,12 @@ import { Button } from '../../../shared/components/ui/Button';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { ACTION_LABEL, cardCan } from '../../lib/actions';
 import { chipLabel, lastSegment, queueCaption, toneOf } from '../../lib/board';
-import type { ActionName, BatchCard, ExportRecord, PipelineChoice } from '../../lib/types';
+import type { ActionName, BatchCard, ExportRecord } from '../../lib/types';
 import { ConfirmDialog } from '../actions/ActionBar';
 import { Breadcrumbs, type Crumb } from '../shared/Breadcrumbs';
 import { BlockedChoices } from './BlockedChoices';
 import { ExportMeta } from './ExportMeta';
 import { OutputMeta } from './OutputMeta';
-import { RunAgain } from './RunAgain';
 import { VideoPlayer } from './VideoPlayer';
 
 export interface ReviewPageProps {
@@ -18,9 +17,7 @@ export interface ReviewPageProps {
   outputUrl: string;
   busy: boolean;
   error: string | null;
-  pipelines: PipelineChoice[];
   onApprove: () => void;
-  onRunAgain: (pipelineId: number) => void;
   onResolve: (choice: string, picks?: number[], caption?: string) => void;
   onBack: () => void;
   /** The path to this card: Production › batch › card. When given, it replaces the back button. */
@@ -98,7 +95,7 @@ function statusText(card: BatchCard): string {
   return 'No output yet';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -158,17 +155,7 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
               )}
             </>
           ) : null}
-          {card.status === 'review' ? (
-            <div className="flex flex-col gap-4">
-              {card.output ? <Button variant="primary" disabled={busy} onClick={onApprove}>Approve</Button> : null}
-              <RunAgain currentPipelineId={card.pipelineId} pipelines={pipelines} busy={busy} onRunAgain={onRunAgain} />
-            </div>
-          ) : null}
-          {card.status === 'failed' || card.status === 'approved' ? (
-            <div>
-              <RunAgain currentPipelineId={card.pipelineId} pipelines={pipelines} busy={busy} onRunAgain={onRunAgain} />
-            </div>
-          ) : null}
+          {card.status === 'review' && card.output ? <Button variant="primary" disabled={busy} onClick={onApprove}>Approve</Button> : null}
           {editorSettings}
         </aside>
       </div>

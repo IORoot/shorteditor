@@ -5,7 +5,7 @@ import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
 import { clipRows } from '../../lib/clips';
-import type { ActionName, BatchCard, ExportRecord, Pass, PipelineChoice } from '../../lib/types';
+import type { ActionName, BatchCard, ExportRecord, Pass } from '../../lib/types';
 import { ClipPlayer, ClipSettings, useClipEditor } from './ClipEditor';
 import { ClipLibrary } from './ClipLibrary';
 import { PassConsole } from './PassConsole';
@@ -26,7 +26,6 @@ export interface ReviewRouteProps {
   onOpenPipeline?: (pipelineId: number) => void;
 }
 
-const NO_PIPELINES: PipelineChoice[] = [];
 
 // JSON with the keys sorted, so two cuts with the same values compare equal whatever order their keys came in
 function canonical(value: unknown): string {
@@ -57,7 +56,6 @@ function startFor(card: BatchCard, key: string, onRun: () => void) {
 export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRouteProps) {
   const board = useBoard(api);
   const action = useAction();
-  const pipelines = useLoad(() => api.pipelines(), []);
   const cards = board.state.status === 'ready' ? board.state.data : [];
   const card = cards.find((c) => c.passId === cardId) ?? null;
   // the card's newest Postiz record; async, so an api without it shows no record rather than failing the page
@@ -193,13 +191,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       outputUrl={api.outputUrl(card.passId)}
       busy={action.busy}
       error={action.error}
-      pipelines={pipelines.state.status === 'ready' ? pipelines.state.data : NO_PIPELINES}
       exportRecord={exported.state.status === 'ready' ? exported.state.data : null}
       onApprove={() => maybeReplace(() => api.approve(card.passId), (confirm) => api.approve(card.passId, confirm))}
-      onRunAgain={async (pipelineId) => {
-        // a new run replaces this card, so the batch's board is the place to go next
-        if (await action.run(() => api.runAgain(card.batchId, pipelineId))) onBack(card.batchId);
-      }}
       onResolve={(choice, picks, caption) => act(() => (caption !== undefined ? api.resolve(card.passId, choice, picks, caption) : picks ? api.resolve(card.passId, choice, picks) : api.resolve(card.passId, choice)))}
       onBack={() => onBack(card.batchId)}
       crumbs={[

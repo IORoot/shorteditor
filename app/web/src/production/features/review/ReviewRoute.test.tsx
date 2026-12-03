@@ -103,11 +103,12 @@ describe('ReviewRoute', () => {
     expect(api.resolve).toHaveBeenCalledWith(21, 'keep_first');
   });
 
-  it('runs a batch again as a new pass', { tags: ['full'] }, async () => {
+  it('offers no batch-wide run again on the card page', { tags: ['full'] }, async () => {
     const { api } = setup(31, [makeCard({ name: 'C', status: 'failed', error: 'Boom', batchId: 7, passId: 31 })]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
-    await act(async () => undefined);
-    expect(api.runAgain.mock.calls[0][0]).toBe(7);  // the pipeline id is sent too, as the batch's own
+    await screen.findByRole('main', { name: 'Review' });
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+    expect(screen.queryByLabelText('Pipeline for the next pass')).toBeNull();
+    expect(api.runAgain).not.toHaveBeenCalled();
   });
 
   it('follows the batch when a refresh brings a new state', { tags: ['full'] }, async () => {

@@ -8,8 +8,8 @@ const output = { path: '/out/Coach-1/pass-1/coach-sat.mp4', duration: 58.4, size
 
 function drawer(overrides: Partial<ReviewPageProps> = {}, card = makeCard({ status: 'review', output, name: 'Coach Saturdays', folder: '/clips/Coach Saturdays' })) {
   const props: ReviewPageProps = {
-    card, outputUrl: '/api/production/passes/9/output', busy: false, error: null, pipelines: [{ id: 1, name: 'Join clips', stageCount: 5 }],
-    onApprove: vi.fn(), onRunAgain: vi.fn(), onResolve: vi.fn(), onBack: vi.fn(), ...overrides,
+    card, outputUrl: '/api/production/passes/9/output', busy: false, error: null,
+    onApprove: vi.fn(), onResolve: vi.fn(), onBack: vi.fn(), ...overrides,
   };
   return { props, ...render(<ReviewPage {...props} />) };
 }
@@ -23,7 +23,7 @@ function exportRecord(overrides: Partial<ExportRecord> = {}): ExportRecord {
 }
 
 describe('ReviewPage', () => {
-  it('lets the user play, approve or run again a finished batch', { tags: ['full'] }, () => {
+  it('lets the user play and approve a finished card, with no batch-wide run again', { tags: ['full'] }, () => {
     const { props, container } = drawer();
     expect(screen.getByRole('main', { name: 'Review' })).toBeInTheDocument();
     expect(screen.getByText('Coach Saturdays')).toBeInTheDocument();
@@ -31,19 +31,18 @@ describe('ReviewPage', () => {
     expect(container.querySelector('video')).toHaveAttribute('src', '/api/production/passes/9/output');
     expect(screen.getByText('coach-sat.mp4')).toBeInTheDocument();
     expect(screen.getByText('00:58')).toBeInTheDocument();
-    expect(screen.getByText('46.2 MB')).toBeInTheDocument();
+    expect(screen.getByText('48.5 MB')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+    expect(screen.queryByLabelText('Pipeline for the next pass')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
     expect(props.onApprove).toHaveBeenCalledTimes(1);
-    expect(props.onRunAgain).toHaveBeenCalledTimes(1);
   });
 
-  it('never shows a broken player when there is no video, but still lets the user run it again', { tags: ['full'] }, () => {
-    const { container, props } = drawer({}, makeCard({ status: 'review', output: null }));
+  it('never shows a broken player when there is no video, and offers no batch-wide run again', { tags: ['full'] }, () => {
+    const { container } = drawer({}, makeCard({ status: 'review', output: null }));
     expect(container.querySelector('video')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
-    expect(props.onRunAgain).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
   });
 
   it('says so when a blocked batch offers no choices', { tags: ['full'] }, () => {
@@ -65,12 +64,11 @@ describe('ReviewPage', () => {
     expect(container.querySelector('video')).toBeNull();
   });
 
-  it('shows what went wrong with a failed batch and lets the user run it again', { tags: ['full'] }, () => {
-    const { props } = drawer({}, makeCard({ status: 'failed', error: 'No clips found in /clips/x' }));
+  it('shows what went wrong with a failed card and no batch-wide run again', { tags: ['full'] }, () => {
+    drawer({}, makeCard({ status: 'failed', error: 'No clips found in /clips/x' }));
     expect(screen.getByText('No clips found in /clips/x')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
-    expect(props.onRunAgain).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
   });
 
   it('only describes a running or queued batch', { tags: ['full'] }, () => {
@@ -97,7 +95,6 @@ describe('ReviewPage', () => {
   it('disables the actions while one is running', { tags: ['full'] }, () => {
     drawer({ busy: true });
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Run again' })).toBeDisabled();
   });
 
   it('says so when the video is not on the server any more', { tags: ['full'] }, () => {

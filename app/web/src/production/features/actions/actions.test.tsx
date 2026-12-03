@@ -42,7 +42,7 @@ describe('ConfirmDialog', () => {
 
 function reviewWith(card: ReturnType<typeof makeCard>, onCardAction = vi.fn()) {
   const props: ReviewPageProps = {
-    card, outputUrl: '/out', busy: false, error: null, pipelines: [], onApprove: () => undefined, onRunAgain: () => undefined,
+    card, outputUrl: '/out', busy: false, error: null, onApprove: () => undefined,
     onResolve: () => undefined, onBack: () => undefined, onCardAction,
   };
   render(<ReviewPage {...props} />);
