@@ -97,6 +97,22 @@ describe('RenderTimeline', () => {
     expect(screen.getByText('The cuts are locked while the card runs.')).toBeInTheDocument();
   });
 
+  it('zooms the strip in and out, and the strip scrolls when it is wider than the panel', () => {
+    render(<RenderTimeline {...base} onDraft={vi.fn()} />);
+    const strip = screen.getByRole('group', { name: 'Timeline of class_01.mp4' }).parentElement!.parentElement!;
+    expect(strip.style.width).toBe('100%');
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in timeline' }));
+    expect(strip.style.width).toBe('150%');
+    expect(strip.parentElement).toHaveClass('overflow-x-auto');
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out timeline' }));
+    expect(strip.style.width).toBe('100%');
+    expect(screen.getByRole('button', { name: 'Zoom out timeline' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in timeline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in timeline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset timeline zoom' }));
+    expect(strip.style.width).toBe('100%');
+  });
+
   it('shows nothing before the scan has listed any videos', () => {
     render(<RenderTimeline {...base} stages={[]} onDraft={vi.fn()} />);
     expect(screen.queryByRole('region', { name: 'Render timeline' })).toBeNull();

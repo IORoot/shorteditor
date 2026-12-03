@@ -6,6 +6,10 @@ import { timelineSource } from '../../lib/timelineSource';
 import { lanesOf, outputAt, outputFor } from '../../lib/timelineLanes';
 import type { Pass, StageRun } from '../../lib/types';
 import { dragEdge, type Range } from '../../lib/trims';
+import { Button } from '../../../shared/components/ui/Button';
+
+/** How wide the strip is, as a multiple of the panel's width, at each zoom step. */
+const ZOOMS = [1, 1.5, 2, 3, 4, 6, 8];
 
 export interface RenderTimelineProps {
   /** The pass whose clips these are: its pictures are taken from it. */
@@ -45,6 +49,8 @@ const percentOf = (seconds: number, length: number): number => (length > 0 ? (se
  */
 export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onPoint, disabled, playhead = 0, onSeek }: RenderTimelineProps) {
   const [drag, setDrag] = useState<Drag | null>(null);
+  // which step of ZOOMS the strip is at
+  const [zoom, setZoom] = useState(0);
   // a pointer that moved is the end of a drag, not a click to seek
   const moved = useRef(false);
   const source = timelineSource(stages);
@@ -100,9 +106,17 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onP
     <section aria-label="Render timeline" className="flex min-w-0 flex-col gap-3 rounded-[20px] bg-surface px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-body font-semibold">Final render timeline</h2>
-        <p className="text-small text-text-2">{`${count} video${count === 1 ? '' : 's'}  ·  ${clockLabel(sourceTotal)} of source  →  ${clockLabel(outputLength)} rendered`}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-small text-text-2">{`${count} video${count === 1 ? '' : 's'}  ·  ${clockLabel(sourceTotal)} of source  →  ${clockLabel(outputLength)} rendered`}</p>
+          <div className="flex items-center gap-1.5">
+            <Button aria-label="Zoom out timeline" disabled={zoom === 0} onClick={() => setZoom((level) => Math.max(level - 1, 0))}>−</Button>
+            <Button aria-label="Zoom in timeline" disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((level) => Math.min(level + 1, ZOOMS.length - 1))}>+</Button>
+            <Button aria-label="Reset timeline zoom" disabled={zoom === 0} onClick={() => setZoom(0)}>Reset</Button>
+          </div>
+        </div>
       </div>
-      <div className="flex min-w-0 items-start">
+      <div className="min-w-0 overflow-x-auto pb-1">
+      <div style={{ width: `${ZOOMS[zoom] * 100}%` }} className="flex items-start">
         {source.videos.map((video, index) => (
           <div
             key={`${index}-${video.name}`}
@@ -148,6 +162,7 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onP
             </div>
           </div>
         ))}
+      </div>
       </div>
       <div className="flex flex-wrap items-center gap-4 text-caption text-text-2">
         <span className="flex items-center gap-2">
