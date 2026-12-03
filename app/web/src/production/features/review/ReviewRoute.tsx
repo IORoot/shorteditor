@@ -60,7 +60,6 @@ function startFor(card: BatchCard, key: string, onRun: () => void) {
 export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRouteProps) {
   const board = useBoard(api);
   const action = useAction();
-  const pipelines = useLoad(() => api.pipelines(), []);
   const cards = board.state.status === 'ready' ? board.state.data : [];
   const card = cards.find((c) => c.passId === cardId) ?? null;
   // the card's newest Postiz record; async, so an api without it shows no record rather than failing the page
@@ -224,10 +223,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       error={action.error}
       exportRecord={exported.state.status === 'ready' ? exported.state.data : null}
       onApprove={() => maybeReplace(() => api.approve(card.passId), (confirm) => api.approve(card.passId, confirm))}
-      pipelines={pipelines.state.status === 'ready' ? pipelines.state.data : []}
-      onRunCard={async (pipelineId) => {
-        // only this card runs again; the batch and its other cards are left as they are
-        if (await action.run(() => api.runCard(card.passId, pipelineId))) board.reload();
+      onRunCard={async () => {
+        // only this card runs again, on its own pipeline; the batch and its other cards are left as they are
+        if (await action.run(() => api.runCard(card.passId))) board.reload();
       }}
       onResolve={(choice, picks, caption) => act(() => (caption !== undefined ? api.resolve(card.passId, choice, picks, caption) : picks ? api.resolve(card.passId, choice, picks) : api.resolve(card.passId, choice)))}
       onBack={() => onBack(card.batchId)}

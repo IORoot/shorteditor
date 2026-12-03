@@ -155,25 +155,12 @@ describe('ReviewPage', () => {
 });
 
 describe('ReviewPage run this card again', () => {
-  const pipelines = [{ id: 1, name: 'Join clips', stageCount: 5 }, { id: 2, name: 'Quick cut', stageCount: 3 }];
-
-  it('runs this card again on the pipeline picked, and on its own pipeline when the picker is left as it is', { tags: ['full'] }, () => {
+  it('runs this card again, and it has no pipeline picker', { tags: ['full'] }, () => {
     const onRunCard = vi.fn();
-    drawer({ pipelines, onRunCard, onCardAction: vi.fn() }, makeCard({ status: 'review', output, name: 'Coach', folder: '/clips/Coach', pipelineId: 1 }));
-    const picker = screen.getByRole('combobox', { name: "Pipeline for this card's run" });
-    expect(picker).toHaveValue('1');
+    drawer({ onRunCard, onCardAction: vi.fn() }, makeCard({ status: 'review', output, name: 'Coach', folder: '/clips/Coach', pipelineId: 1 }));
+    expect(screen.queryByRole('combobox', { name: "Pipeline for this card's run" })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Run this card again' }));
-    expect(onRunCard).toHaveBeenLastCalledWith(1);
-    fireEvent.change(picker, { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Run this card again' }));
-    expect(onRunCard).toHaveBeenLastCalledWith(2);
-  });
-
-  it('keeps the card on its own pipeline when it has none of its own yet to pick from', { tags: ['full'] }, () => {
-    const onRunCard = vi.fn();
-    drawer({ pipelines: [], onRunCard, onCardAction: vi.fn() }, makeCard({ status: 'failed', error: 'x', name: 'Coach', folder: '/clips/Coach', pipelineId: null }));
-    fireEvent.click(screen.getByRole('button', { name: 'Run this card again' }));
-    expect(onRunCard).toHaveBeenLastCalledWith(undefined);
+    expect(onRunCard).toHaveBeenCalledTimes(1);
   });
 });
 

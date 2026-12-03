@@ -104,12 +104,12 @@ describe('ReviewRoute', () => {
     expect(api.resolve).toHaveBeenCalledWith(21, 'keep_first');
   });
 
-  it('runs this card again on the pipeline picked, and only this card', { tags: ['full'] }, async () => {
+  it('runs this card again on its own pipeline, and only this card', { tags: ['full'] }, async () => {
     const card = makeCard({ name: 'C', status: 'review', output, pipelineId: 1, batchId: 7, passId: 31 });
     const { api } = setup(31, [card]);
     fireEvent.click(await screen.findByRole('button', { name: 'Run this card again' }));
     await act(async () => undefined);
-    expect(api.runCard).toHaveBeenCalledWith(31, 1);
+    expect(api.runCard).toHaveBeenCalledWith(31);
     expect(api.runAgain).not.toHaveBeenCalled();
   });
 
