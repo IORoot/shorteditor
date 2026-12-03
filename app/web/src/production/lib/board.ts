@@ -107,3 +107,8 @@ export function clock(seconds: number): string {
   const whole = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
   return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
 }
+
+/** Newest first by pass id, the order the cards were made. A card keeps its place when its status changes. */
+export function newestFirstCards(cards: BatchCard[]): BatchCard[] {
+  return [...cards].sort((a, b) => b.passId - a.passId);
+}

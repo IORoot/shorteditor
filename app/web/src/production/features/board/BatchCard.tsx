@@ -23,7 +23,7 @@ function exportStatus(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-function caption(card: Card): string {
+export function caption(card: Card): string {
   switch (card.status) {
     case 'running':
       return card.stageTitle;
@@ -39,10 +39,10 @@ function caption(card: Card): string {
 }
 
 /** A still from the batch's first clip; the film icon stays when there is no picture. */
-function Picture({ passId }: { passId: number }) {
+export function Picture({ passId, className = 'h-24 w-full' }: { passId: number; className?: string }) {
   const [missing, setMissing] = useState(false);
   return (
-    <span className="flex h-24 items-center justify-center overflow-hidden bg-fill-2 text-text-3">
+    <span className={`flex items-center justify-center overflow-hidden bg-fill-2 text-text-3 ${className}`}>
       {missing ? <Film size={22} aria-hidden="true" /> : <img src={`/api/production/passes/${passId}/thumbnail`} alt="" onError={() => setMissing(true)} className="h-full w-full object-cover" />}
     </span>
   );

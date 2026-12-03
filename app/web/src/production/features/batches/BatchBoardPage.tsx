@@ -8,8 +8,11 @@ import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { ACTION_LABEL, batchCan } from '../../lib/actions';
 import { subtitle } from '../../lib/board';
+import { readBoardView, saveBoardView, type BoardView } from '../../lib/boardView';
 import type { ActionName, ActionResult, BatchUpdate, Defaults, PipelineChoice } from '../../lib/types';
 import { Board } from '../board/Board';
+import { BoardViewSwitch } from '../board/BoardViewSwitch';
+import { CardGrid, CardList } from '../board/CardViews';
 import { fsApi } from '../../../shared/lib/fsApi';
 import type { BrowseResult } from '../../../shared/lib/types';
 import { EditBatchDialog } from './EditBatchDialog';
@@ -46,6 +49,7 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, browse = (p
   const [chosen, setChosen] = useState<number[]>([]);
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const [confirm, setConfirm] = useState<'batch' | 'cards' | null>(null);
+  const [view, setView] = useState<BoardView>(readBoardView);
 
   // Moving to another batch leaves nothing of the last one open: no dialog, no chosen cards, no old message.
   useEffect(() => {
@@ -90,6 +94,10 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, browse = (p
     setChosen([]);
     setResults(null);
     act.clear();
+  };
+  const changeView = (next: BoardView) => {
+    setView(next);
+    saveBoardView(next);
   };
   const openCard = (cardPassId: number) => {
     if (choosing) {
@@ -202,9 +210,20 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, browse = (p
       {board.state.status === 'error' ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{board.state.message}</p> : null}
       {board.state.status === 'ready' && cards.length === 0 ? <p className="text-body text-text-3">This batch has no cards.</p> : null}
       {cards.length > 0 ? (
-        <div className="flex flex-1 flex-col rounded-[20px] bg-surface px-6 py-[22px]">
-          <Board cards={cards} selectedBatchId={null} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />
-        </div>
+        <>
+          <div className="flex items-center">
+            <BoardViewSwitch view={view} onChange={changeView} />
+          </div>
+          <div className="flex flex-1 flex-col rounded-[20px] bg-surface px-6 py-[22px]">
+            {view === 'kanban' ? (
+              <Board cards={cards} selectedBatchId={null} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />
+            ) : view === 'list' ? (
+              <CardList cards={cards} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />
+            ) : (
+              <CardGrid cards={cards} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />
+            )}
+          </div>
+        </>
       ) : null}
       {confirm === 'batch' ? (
         <ConfirmDialog
