@@ -18,7 +18,7 @@ import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'sourceChoices' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
+  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'sourceChoices' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -57,6 +57,7 @@ function startFor(card: BatchCard, key: string, onRun: () => void) {
 export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRouteProps) {
   const board = useBoard(api);
   const action = useAction();
+  const pipelines = useLoad(() => api.pipelines(), []);
   const cards = board.state.status === 'ready' ? board.state.data : [];
   const card = cards.find((c) => c.passId === cardId) ?? null;
   // the card's newest Postiz record; async, so an api without it shows no record rather than failing the page
@@ -197,6 +198,11 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       error={action.error}
       exportRecord={exported.state.status === 'ready' ? exported.state.data : null}
       onApprove={() => maybeReplace(() => api.approve(card.passId), (confirm) => api.approve(card.passId, confirm))}
+      pipelines={pipelines.state.status === 'ready' ? pipelines.state.data : []}
+      onRunCard={async (pipelineId) => {
+        // only this card runs again; the batch and its other cards are left as they are
+        if (await action.run(() => api.runCard(card.passId, pipelineId))) board.reload();
+      }}
       onResolve={(choice, picks, caption) => act(() => (caption !== undefined ? api.resolve(card.passId, choice, picks, caption) : picks ? api.resolve(card.passId, choice, picks) : api.resolve(card.passId, choice)))}
       onBack={() => onBack(card.batchId)}
       crumbs={[

@@ -4,7 +4,7 @@ import { Button } from '../../../shared/components/ui/Button';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { ACTION_LABEL, cardCan } from '../../lib/actions';
 import { chipLabel, lastSegment, queueCaption, toneOf } from '../../lib/board';
-import type { ActionName, BatchCard, ExportRecord } from '../../lib/types';
+import type { ActionName, BatchCard, ExportRecord, PipelineChoice } from '../../lib/types';
 import { ConfirmDialog } from '../actions/ActionBar';
 import { Breadcrumbs, type Crumb } from '../shared/Breadcrumbs';
 import { BlockedChoices } from './BlockedChoices';
@@ -36,6 +36,10 @@ export interface ReviewPageProps {
   editorSettings?: ReactNode;
   /** The two logs of the pass, along the bottom. */
   console?: ReactNode;
+  /** The switched-on pipelines, for the picker beside Run this card again. */
+  pipelines?: PipelineChoice[];
+  /** Runs this card again from its first stage on the picked pipeline; undefined keeps the card's own. */
+  onRunCard?: (pipelineId?: number) => void;
   /** Pause, resume, stop, run this card again or delete it. Hidden when the page cannot act. */
   onCardAction?: (action: ActionName) => void;
   /** The output video's element, so the timeline can move it. */
@@ -46,16 +50,29 @@ export interface ReviewPageProps {
   exportRecord?: ExportRecord | null;
 }
 
-/** The actions this card can take, as buttons. Delete asks first. */
-function CardActions({ card, busy, onAct }: { card: BatchCard; busy: boolean; onAct: (action: ActionName) => void }) {
+/** The actions this card can take, as buttons. Delete asks first. Run this card again has a pipeline picker when the page can run it. */
+function CardActions({ card, busy, onAct, pipelines, onRunCard }: { card: BatchCard; busy: boolean; onAct: (action: ActionName) => void; pipelines: PipelineChoice[]; onRunCard?: (pipelineId?: number) => void }) {
   const [confirming, setConfirming] = useState(false);
+  const [choice, setChoice] = useState(card.pipelineId == null ? '' : String(card.pipelineId));
   const actions: ActionName[] = (['pause', 'resume', 'stop', 'rerun', 'clear_output'] as ActionName[]).filter((action) => cardCan(card.status, action));
+  // the card's own pipeline may be switched off; it still shows so the choice is visible
+  const options = card.pipelineId != null && !pipelines.some((p) => p.id === card.pipelineId) ? [{ id: card.pipelineId, name: 'Current pipeline (switched off)', stageCount: 0 }, ...pipelines] : pipelines;
   return (
     <div className="flex shrink-0 items-center gap-2.5">
       {actions.map((action) => (
-        <Button key={action} disabled={busy} onClick={() => onAct(action)}>
-          {action === 'rerun' ? 'Run this card again' : action === 'resume' && card.status === 'held' ? 'Start' : ACTION_LABEL[action]}
-        </Button>
+        action === 'rerun' && onRunCard ? (
+          <span key={action} className="flex items-center gap-2">
+            <select aria-label="Pipeline for this card's run" value={choice} disabled={busy} onChange={(event) => setChoice(event.target.value)} className="select select-sm rounded-[10px] border-0 bg-fill-2 text-small font-normal text-base-content">
+              {card.pipelineId == null ? <option value="">Choose a pipeline</option> : null}
+              {options.map((pipeline) => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}
+            </select>
+            <Button disabled={busy} onClick={() => onRunCard(choice === '' ? undefined : Number(choice))}>Run this card again</Button>
+          </span>
+        ) : (
+          <Button key={action} disabled={busy} onClick={() => onAct(action)}>
+            {action === 'rerun' ? 'Run this card again' : action === 'resume' && card.status === 'held' ? 'Start' : ACTION_LABEL[action]}
+          </Button>
+        )
       ))}
       {cardCan(card.status, 'delete') ? <Button variant="danger" disabled={busy} onClick={() => setConfirming(true)}>{ACTION_LABEL.delete}</Button> : null}
       {confirming ? (
@@ -99,7 +116,7 @@ function statusText(card: BatchCard): string {
   return 'No output yet';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime, pipelines = [], onRunCard }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -130,7 +147,7 @@ export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve,
             </ul>
           </div>
         </div>
-        {onCardAction ? <CardActions card={card} busy={busy} onAct={onCardAction} /> : null}
+        {onCardAction ? <CardActions card={card} busy={busy} onAct={onCardAction} pipelines={pipelines} onRunCard={onRunCard} /> : null}
       </header>
 
       {error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}

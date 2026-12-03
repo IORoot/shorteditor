@@ -15,6 +15,7 @@ function setup(cardId: number, first: BatchCard[], ...rest: BatchCard[][]) {
     cards,
     approve: vi.fn().mockResolvedValue({}),
     runAgain: vi.fn().mockResolvedValue({}),
+    runCard: vi.fn().mockResolvedValue({}),
     resolve: vi.fn().mockResolvedValue({}),
     pipelines: vi.fn().mockResolvedValue([{ id: 1, name: 'Join clips', stageCount: 5 }]),
     outputUrl: (id: number) => `/api/production/passes/${id}/output`,
@@ -101,6 +102,15 @@ describe('ReviewRoute', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Keep the first parts and trim the last' }));
     await act(async () => undefined);
     expect(api.resolve).toHaveBeenCalledWith(21, 'keep_first');
+  });
+
+  it('runs this card again on the pipeline picked, and only this card', { tags: ['full'] }, async () => {
+    const card = makeCard({ name: 'C', status: 'review', output, pipelineId: 1, batchId: 7, passId: 31 });
+    const { api } = setup(31, [card]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run this card again' }));
+    await act(async () => undefined);
+    expect(api.runCard).toHaveBeenCalledWith(31, 1);
+    expect(api.runAgain).not.toHaveBeenCalled();
   });
 
   it('offers no batch-wide run again on the card page', { tags: ['full'] }, async () => {

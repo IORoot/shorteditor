@@ -41,6 +41,12 @@ describe('ProductionApi', () => {
     const switched = api({});
     await switched.client.runAgain(3, 2);
     expect(sent(switched.fetchMock).body).toEqual({ pipelineId: 2 });
+    const card = api({});
+    await card.client.runCard(7, 2);
+    expect(sent(card.fetchMock)).toEqual({ url: '/api/production/passes/7/runs', method: 'POST', body: { pipelineId: 2 } });
+    const keep = api({});
+    await keep.client.runCard(7);
+    expect(sent(keep.fetchMock).body).toEqual({});
   });
 
   it('lists the switched-on pipelines and builds the video address', { tags: ['full'] }, async () => {

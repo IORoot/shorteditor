@@ -84,6 +84,11 @@ export class ProductionApi extends HttpClient {
   }
 
   /** The same actions for cards (folders). */
+  /** Runs one card again from its first stage, on a pipeline chosen here or on the card's own. The batch and its other cards are not changed. */
+  runCard(passId: number, pipelineId?: number): Promise<Pass> {
+    return this.send<Pass>(`${BASE}/passes/${passId}/runs`, 'POST', pipelineId === undefined ? {} : { pipelineId });
+  }
+
   cardActions(ids: number[], action: ActionName): Promise<ActionResults> {
     return this.send<ActionResults>(`${BASE}/passes/actions`, 'POST', { ids, action });
   }
