@@ -42,7 +42,7 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
 
   return (
     <dialog open aria-label="Add a stage" className="modal modal-open" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="modal-box flex max-h-[90vh] w-[720px] max-w-full flex-col gap-4 overflow-y-auto rounded-[20px] bg-surface p-6">
+      <div className="modal-box flex max-h-[90vh] w-[80%] max-w-full flex-col gap-4 overflow-y-auto rounded-[20px] bg-surface p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">
             <h2 className="text-h3 font-bold">Add a stage</h2>
@@ -54,8 +54,9 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
           <Search size={14} aria-hidden="true" className="text-text-2" />
           <input aria-label="Search stages" placeholder="Search stages" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-small focus:outline-none" />
         </label>
+        <div className="grid grid-cols-1 gap-x-8 gap-y-6 md:grid-cols-2">
         {groups.map((group) => (
-          <section key={group.title} aria-label={group.title} className="flex flex-col">
+          <section key={group.title} aria-label={group.title} className="flex min-w-0 flex-col">
             <h3 className="pb-1 text-label font-semibold uppercase tracking-[0.8px] text-text-3">{group.title}</h3>
             <ul className="flex flex-col">
               {group.stages.map((info) => {
@@ -75,6 +76,7 @@ export function StageLibraryDialog({ library, after, onPick, onClose }: StageLib
             </ul>
           </section>
         ))}
+        </div>
         {shown.length === 0 ? <p className="text-small text-text-3">No stage matches “{query}”.</p> : null}
         <p className="text-caption text-text-3">Your own stages: add a file to the stages folder and it shows up here.</p>
       </div>
