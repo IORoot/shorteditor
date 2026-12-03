@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Checkbox } from '../../../shared/components/ui/Checkbox';
-import { FormField } from '../../../shared/components/ui/FormField';
-import { SegmentedControl } from '../../../shared/components/ui/SegmentedControl';
+import { Checkbox } from '../ui/Checkbox';
+import { FormField } from '../ui/FormField';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { postizLookup, type LiveFolder, type LivePipeline, type PostizLookupApi } from '../../lib/postizApi';
 
 const LABEL = 'font-sans text-caption font-semibold text-text-2';

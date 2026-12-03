@@ -1,4 +1,4 @@
-import { defaultsOf } from './schemaForm';
+import { defaultsOf } from '../../shared/lib/schemaForm';
 import type { StageInfo, StageStep } from './types';
 
 export function move<T>(steps: T[], index: number, direction: -1 | 1): T[] {

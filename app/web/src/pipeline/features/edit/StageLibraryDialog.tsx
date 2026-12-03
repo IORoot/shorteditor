@@ -1,7 +1,7 @@
 import { Plus, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
-import { iconOf } from '../../lib/stageMeta';
+import { iconOf } from '../../../shared/lib/stageMeta';
 import type { StageInfo } from '../../lib/types';
 
 export interface StageLibraryDialogProps {

@@ -35,6 +35,8 @@ export interface ReviewPageProps {
   clips?: ReactNode;
   /** The player of the clip open in the editor. When given, it replaces the output in the top panel. */
   editor?: ReactNode;
+  /** The button that closes the clip open in the editor. Top of the right-hand column. */
+  editorBack?: ReactNode;
   /** The settings of the clip open in the editor, at the foot of the right-hand column. */
   editorSettings?: ReactNode;
   /** The two logs of the pass, along the bottom. */
@@ -98,7 +100,7 @@ function statusText(card: BatchCard): string {
   return 'No output yet';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove, onRunAgain, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorBack, editorSettings, console: logs, onCardAction, exportRecord }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -147,6 +149,7 @@ export function ReviewPage({ card, outputUrl, busy, error, pipelines, onApprove,
         {timeline ? <div className="min-w-0 lg:col-start-1 lg:row-start-2">{timeline}</div> : null}
         <div className="min-w-0 lg:col-span-2 lg:row-start-3">{clips}</div>
         <aside aria-label="Output" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-5 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          {editorBack}
           {finished && card.output ? <OutputMeta output={card.output} /> : null}
           {exportRecord ? <ExportMeta record={exportRecord} downloadUrl={finished && card.output ? outputUrl : undefined} /> : null}
           {card.status === 'blocked' ? (

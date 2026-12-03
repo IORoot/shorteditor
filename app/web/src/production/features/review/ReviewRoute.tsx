@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAction } from '../../../shared/hooks/useAction';
 import { useLoad } from '../../../shared/hooks/useLoad';
+import { Button } from '../../../shared/components/ui/Button';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
@@ -228,7 +229,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
       clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />}
       editor={editing ? <ClipPlayer api={api} passId={card.passId} row={editing} editor={editor} /> : undefined}
-      editorSettings={editing ? <ClipSettings row={editing} running={card.status === 'running'} editor={editor} onClose={() => setOpenClip(null)} repost={repost} /> : undefined}
+      editorBack={editing ? <div className="flex justify-end"><Button onClick={() => setOpenClip(null)}>Back to output</Button></div> : undefined}
+      editorSettings={editing ? <ClipSettings row={editing} running={card.status === 'running'} editor={editor} repost={repost} /> : undefined}
       console={<PassConsole api={api} card={card} now={live.now} />}
     />
   );

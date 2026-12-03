@@ -43,7 +43,8 @@ function server(initial: BatchCard[]) {
 async function openProduction() {
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Production' }));
-  await screen.findByRole('heading', { name: 'Production', level: 1 });
+  // Production has no page heading since the batch sidebar and board were combined; its sidebar landmark is the sign it has loaded.
+  await screen.findByRole('complementary', { name: 'Batches' });
 }
 
 afterEach(() => {
@@ -60,7 +61,6 @@ describe('Production, end to end', () => {
       makeCard({ name: 'Camera A', status: 'queued', queuePosition: 0 }),
     ]);
     await openProduction();
-    expect(await screen.findByText('4 batches · 1 queued · 1 running · 2 to review · 1 failed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Coach Saturdays, Review' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Jams, Failed' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tuesday, Running' })).toBeInTheDocument();
@@ -70,7 +70,7 @@ describe('Production, end to end', () => {
   it('creates a batch with the exact request and reloads the board', async () => {
     const backend = server([]);
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Batches' })).findByRole('button', { name: 'New batch' }));
     expect(await screen.findByRole('dialog', { name: 'New batch' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('Output folder')).toHaveAttribute('placeholder', '/Volumes/Edit/production_output'));
     const before = backend.boardLoads();
@@ -90,7 +90,7 @@ describe('Production, end to end', () => {
     const backend = server([]);
     backend.state.createError = 'The output folder and the input folder must not overlap';
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Batches' })).findByRole('button', { name: 'New batch' }));
     fireEvent.change(await screen.findByLabelText('Parent folder'), { target: { value: '/x' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Ignore subfolders' }));
     fireEvent.change(screen.getByLabelText('Pipeline'), { target: { value: '1' } });
@@ -106,7 +106,7 @@ describe('Production, end to end', () => {
     const original = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (url === '/api/production/defaults' ? Promise.resolve(new Response('x', { status: 500 })) : original(url, init)));
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Batches' })).findByRole('button', { name: 'New batch' }));
     fireEvent.change(await screen.findByLabelText('Parent folder'), { target: { value: '/x' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Ignore subfolders' }));
     fireEvent.change(screen.getByLabelText('Pipeline'), { target: { value: '1' } });
@@ -118,7 +118,7 @@ describe('Production, end to end', () => {
   it('sends one request when Create is clicked twice while the server is still answering', { tags: ['full'] }, async () => {
     const backend = server([]);
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Batches' })).findByRole('button', { name: 'New batch' }));
     fireEvent.change(await screen.findByLabelText('Parent folder'), { target: { value: '/x' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Ignore subfolders' }));
     fireEvent.change(screen.getByLabelText('Pipeline'), { target: { value: '1' } });
@@ -131,21 +131,22 @@ describe('Production, end to end', () => {
   });
 
   it('goes back from a review page to the board, and starts the New batch form empty each time', { tags: ['full'] }, async () => {
-    server([makeCard({ name: 'Coach Saturdays', status: 'review', output, batchId: 1, passId: 11 })]);
+    server([makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11 })]);
     await openProduction();
     fireEvent.click(await screen.findByRole('button', { name: 'Coach Saturdays, Review' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Coach Saturdays, Ready' }));
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Production' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'All batches' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    // the review page's title is the card's folder, and its crumbs lead back to the batch list
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(crumbs).toHaveTextContent('Coach Saturdays');
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'Production' }));
+    fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Batches' })).findByRole('button', { name: 'New batch' }));
     expect(screen.queryByRole('main', { name: 'Review' })).toBeNull();
-    expect(screen.getByLabelText('Name')).toHaveFocus();
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Half typed' } });
+    expect(screen.getByLabelText('Batch name')).toHaveFocus();
+    fireEvent.change(screen.getByLabelText('Batch name'), { target: { value: 'Half typed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'New batch' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'New batch' }));
-    expect(screen.getByLabelText('Name')).toHaveValue('');
+    expect(screen.getByLabelText('Batch name')).toHaveValue('');
   });
 
   it('approves a finished batch on its review page and moves it to the approved row', { tags: ['full'] }, async () => {
@@ -158,7 +159,7 @@ describe('Production, end to end', () => {
     backend.state.cards = [{ ...card, status: 'approved' }];
     fireEvent.click(approve);
     await waitFor(() => expect(backend.posted(/passes\/11\/approve$/)).toHaveLength(1));
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to Production' }));
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Breadcrumb' })).getByRole('button', { name: 'Production' }));
     expect(within(await screen.findByRole('region', { name: 'Approved' })).getByText('Coach Saturdays')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Review' })).getByText('Nothing here')).toBeInTheDocument();
   });
@@ -187,9 +188,9 @@ describe('Production, end to end', () => {
     const running = makeCard({ name: 'Tuesday', status: 'running', stageTitle: 'Scan folder', stagePosition: 1, batchId: 3, passId: 31 });
     const backend = server([running]);
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'Tuesday, Running' }));
+    fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Batches' })).findByRole('button', { name: 'Tuesday, Running' }));
     expect(await screen.findByRole('heading', { name: 'Tuesday' })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Tuesday, Running' }));
+    fireEvent.click(await within(await screen.findByRole('region', { name: 'Batch' })).findByRole('button', { name: 'Tuesday, Running' }));
     expect(await screen.findByText('Scan folder · stage 1 of 5')).toBeInTheDocument();
     backend.state.cards = [{ ...running, stageTitle: 'Join in order', stagePosition: 4 }];
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
