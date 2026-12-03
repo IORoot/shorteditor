@@ -74,7 +74,7 @@ export function BatchSidebar({ items, selectedId, onSelect, onNew, newRef, chose
             aria-pressed={choosing ? picked : undefined}
             aria-current={current ? 'true' : undefined}
             onClick={() => onSelect(item)}
-            className={`flex flex-col gap-2 rounded-[14px] p-3.5 text-left ${current || picked ? 'bg-surface shadow-sm' : 'hover:bg-fill-2'} ${picked ? 'outline outline-2 outline-primary' : ''}`}
+            className={`flex flex-col gap-2 rounded-[14px] border border-transparent p-3.5 text-left hover:border-primary ${current || picked ? 'bg-surface shadow-sm' : ''} ${picked ? 'outline outline-2 outline-primary' : ''}`}
           >
             <span className="flex w-full items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2.5">

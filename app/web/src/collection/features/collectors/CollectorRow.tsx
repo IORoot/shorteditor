@@ -21,7 +21,7 @@ export function CollectorRow({ collector, selected, onSelect, onToggle }: Collec
   return (
     <div
       onClick={() => onSelect(collector.id)}
-      className={`flex cursor-pointer flex-col gap-2 rounded-2xl p-3.5 ${selected ? 'bg-surface shadow-[0_2px_12px_#0000000f]' : ''}`}
+      className={`flex cursor-pointer flex-col gap-2 rounded-2xl border border-transparent p-3.5 transition-colors hover:border-primary ${selected ? 'bg-surface shadow-[0_2px_12px_#0000000f]' : ''}`}
     >
       <div className="flex items-center justify-between gap-2">
         <button
