@@ -41,6 +41,23 @@ export function removeRange(ranges: Range[], index: number): Range[] {
   return ranges.filter((_, position) => position !== index);
 }
 
+/**
+ * A new part of up to `want` seconds, placed at the start of the largest stretch of the clip that no part covers.
+ * Returns null when no stretch is long enough for a part.
+ */
+export function gapRange(ranges: Range[], length: number, want: number): Range[] | null {
+  const sorted = sortRanges(ranges);
+  let best: Range | null = null;
+  let from = 0;
+  for (const range of [...sorted, { start: length, end: length }]) {
+    const gap = { start: from, end: range.start };
+    if (gap.end - gap.start >= MIN_LENGTH && (best === null || gap.end - gap.start > best.end - best.start)) best = gap;
+    from = Math.max(from, range.end);
+  }
+  if (best === null) return null;
+  return addRange(sorted, best.start, Math.min(best.end, best.start + want), length);
+}
+
 /** Two lists of parts are the same when every part has the same start and end, to a millisecond. */
 export function sameRanges(a: Range[], b: Range[]): boolean {
   const first = sortRanges(a);

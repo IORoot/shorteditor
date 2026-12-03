@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRange, dragEdge, formatTime, isWhole, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, typeEdge, MIN_LENGTH } from './trims';
+import { addRange, dragEdge, formatTime, gapRange, isWhole, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, typeEdge, MIN_LENGTH } from './trims';
 
 const LENGTH = 10;
 
@@ -103,5 +103,17 @@ describe('time text and nudges', () => {
     const result = typeEdge([{ start: 1, end: 2 }], 0, 'end', 1.05, LENGTH);
     expect(result).toMatchObject({ ok: false, reason: expect.stringContaining(`${MIN_LENGTH}`) });
     expect(typeEdge([{ start: 1, end: 2 }], 0, 'start', 2, LENGTH).ok).toBe(false);
+  });
+
+  it('places a new part at the start of the largest uncovered stretch, up to the wanted length', () => {
+    // covered 1–2 and 4–6 of a 10 s clip: the largest gap is 6–10
+    expect(gapRange([{ start: 1, end: 2 }, { start: 4, end: 6 }], LENGTH, 2)).toEqual([{ start: 1, end: 2 }, { start: 4, end: 6 }, { start: 6, end: 8 }]);
+    // the gap is shorter than the wanted length: the part fills it
+    expect(gapRange([{ start: 0, end: 9 }], LENGTH, 5)).toEqual([{ start: 0, end: 9 }, { start: 9, end: 10 }]);
+  });
+
+  it('finds no room when no stretch is long enough for a part', () => {
+    expect(gapRange([{ start: 0, end: 9.95 }], LENGTH, 5)).toBeNull();
+    expect(gapRange([{ start: 0, end: 10 }], LENGTH, 5)).toBeNull();
   });
 });

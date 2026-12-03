@@ -224,6 +224,22 @@ describe('ReviewRoute', () => {
       expect(api.saveTrims).not.toHaveBeenCalled();
     });
 
+    it('adds a segment to a clip and removes one, and the change is saved as the clip cut', async () => {
+      const api = listPage({});
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      const inPoints = /^In point, class_01\.mp4 segment/;
+      const before = (await within(list).findAllByRole('textbox', { name: inPoints })).length;
+      fireEvent.click(within(list).getByRole('button', { name: 'Add segment to class_01.mp4' }));
+      await waitFor(() => expect(within(list).getAllByRole('textbox', { name: inPoints })).toHaveLength(before + 1));
+      fireEvent.click(within(list).getByRole('button', { name: 'Remove segment 1, class_01.mp4' }));
+      await waitFor(() => expect(within(list).getAllByRole('textbox', { name: inPoints })).toHaveLength(before));
+      fireEvent.click(within(list).getByRole('button', { name: 'Add segment to class_01.mp4' }));
+      await waitFor(() => expect(within(list).getAllByRole('textbox', { name: inPoints })).toHaveLength(before + 1));
+      fireEvent.click(within(list).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(api.saveTrims).toHaveBeenCalledTimes(1));
+      expect(api.saveTrims.mock.calls[0][2]).toHaveLength(before + 1);
+    });
+
     it('shows each segment as the AI cut or as the card own cut', async () => {
       listPage({ apply_trims: { trims: { 'class_01.mp4': [{ start: 10, end: 20 }] } } });
       const list = await screen.findByRole('region', { name: 'Clips and segments' });

@@ -3,9 +3,11 @@ import { Button } from '../../../shared/components/ui/Button';
 import type { ProductionApi } from '../../lib/api';
 import { clipRows, cutIn, savedCut, type ClipRow } from '../../lib/clips';
 import type { Pass, StageRun } from '../../lib/types';
-import { formatTime, nudgeEdge, parseTime, sameRanges, sortRanges, typeEdge, type Range } from '../../lib/trims';
+import { formatTime, gapRange, nudgeEdge, parseTime, removeRange, sameRanges, sortRanges, typeEdge, type Range } from '../../lib/trims';
 
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
+// how long a segment added by hand is, in seconds, before the user moves its points
+const NEW_SEGMENT = 5;
 
 export interface ClipSegmentsProps {
   api: Pick<ProductionApi, 'saveTrims' | 'resetTrims'>;
@@ -140,6 +142,33 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
     setPart(row, sortRanges(next));
   };
 
+  // a new segment goes into the largest stretch of the clip that no segment covers, and its in point is shown in the preview
+  const addSegment = (row: ClipRow) => {
+    const next = gapRange(partsOf(row), row.length, NEW_SEGMENT);
+    if (next === null) {
+      setSaveError(`There is no room in ${row.name} for another segment.`);
+      return;
+    }
+    setSaveError(null);
+    setTyped({});
+    setErrors({});
+    setPart(row, next);
+    const added = next.find((part) => !partsOf(row).some((old) => old.start === part.start && old.end === part.end));
+    if (added) onPoint?.(row.name, added.start);
+  };
+
+  // a clip keeps at least one segment: remove the last one by resetting the clip instead
+  const removeSegment = (row: ClipRow, index: number) => {
+    if (partsOf(row).length <= 1) {
+      setSaveError(`${row.name} needs at least one segment. Reset the clip instead.`);
+      return;
+    }
+    setSaveError(null);
+    setTyped({});
+    setErrors({});
+    setPart(row, removeRange(partsOf(row), index));
+  };
+
   // returns whether the save went through; a failed save leaves the draft in place
   const save = async (): Promise<boolean> => {
     setBusy(true);
@@ -165,7 +194,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
   };
 
   return (
-    <section aria-label="Clips and segments" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-4">
+    <section aria-label="Clips and segments" className="flex w-full min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className={LABEL}>Clips and segments</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -184,18 +213,19 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <h3 className="min-w-0 truncate text-small font-semibold">{row.name}</h3>
               <span className="text-caption text-text-3">{own ? 'Your cut' : 'AI cut'}</span>
+              <Button variant="ghost" disabled={locked} aria-label={`Add segment to ${row.name}`} onClick={() => addSegment(row)}>Add segment</Button>
               {own ? <Button variant="ghost" disabled={locked} aria-label={`Reset clip ${row.name}`} onClick={() => void resetClip(row)}>Reset</Button> : null}
             </div>
             {parts.length === 0 ? (
               <p className="text-small text-text-3">{row.found === 'waiting' ? 'Waiting for the AI to find segments' : 'No segments'}</p>
             ) : (
-              <ul className="flex flex-col gap-2">
+              <ul className="flex w-full flex-col gap-2">
                 {parts.map((part, index) => {
                   const startKey = keyOf(row.name, index, 'start');
                   const endKey = keyOf(row.name, index, 'end');
                   return (
-                    <li key={index} className="flex flex-wrap items-start gap-x-5 gap-y-2 text-small">
-                      <span className="flex w-40 items-center gap-2 pt-1 text-text-2">
+                    <li key={index} className="grid w-full grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-start gap-x-5 gap-y-2 text-small">
+                      <span className="flex items-center gap-2 pt-1 text-text-2">
                         Segment {index + 1}
                         <span className="text-caption text-text-3">{row.parts.some((ai) => sameRanges([ai], [part])) ? 'AI' : 'Yours'}</span>
                       </span>
@@ -204,6 +234,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
                       <Point clip={row.name} number={index + 1} edge="end" text={typed[endKey] ?? formatTime(part.end)} error={errors[endKey] ?? null} locked={locked}
                         onNudge={(direction) => nudge(row, index, 'end', direction)} onType={(text) => setTyped((current) => ({ ...current, [endKey]: text }))} onCommit={() => commit(row, index, 'end')} />
                       <Button variant="ghost" disabled={locked} aria-label={`Reset segment ${index + 1}, ${row.name}`} onClick={() => resetSegment(row, index)}>Reset</Button>
+                      <Button variant="ghost" disabled={locked || parts.length <= 1} aria-label={`Remove segment ${index + 1}, ${row.name}`} onClick={() => removeSegment(row, index)}>Remove</Button>
                     </li>
                   );
                 })}
