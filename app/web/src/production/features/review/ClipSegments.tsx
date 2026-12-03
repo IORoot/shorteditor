@@ -210,7 +210,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
         const parts = partsOf(row);
         return (
           <div key={row.name} className="flex min-w-0 flex-col gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5 rounded-xl bg-fill-2 px-3 py-2">
               <h3 className="min-w-0 truncate text-small font-semibold">{row.name}</h3>
               <span className="text-caption text-text-3">{own ? 'Your cut' : 'AI cut'}</span>
               <Button variant="ghost" disabled={locked} aria-label={`Add segment to ${row.name}`} onClick={() => addSegment(row)}>Add segment</Button>
