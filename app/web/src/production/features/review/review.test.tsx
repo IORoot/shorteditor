@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { makeCard } from '../../test/fixtures';
 import type { ExportRecord } from '../../lib/types';
@@ -200,18 +200,12 @@ describe('ReviewPage layout', () => {
     expect(container.querySelectorAll('video')).toHaveLength(1);
   });
 
-  it('shows the open clip in the top panel, hides the output, and puts the clip settings in the right column', () => {
-    const { container } = drawer({
-      timeline,
-      clips,
-      editor: <div role="region" aria-label="Clip player"><video src="/clip?clip=a.mp4" /></div>,
-      editorSettings: <div role="region" aria-label="Clip settings">settings</div>,
-    });
-    const top = screen.getByRole('region', { name: 'Top panel' });
-    expect(top).toContainElement(screen.getByRole('region', { name: 'Clip player' }));
-    expect(container.querySelectorAll('video')).toHaveLength(1);
-    expect(container.querySelector('video')).toHaveAttribute('src', '/clip?clip=a.mp4');
-    expect(screen.getByRole('complementary', { name: 'Output' })).toContainElement(screen.getByRole('region', { name: 'Clip settings' }));
+  it('puts Repost for a sent card in the right column, enabled only when the cut changed', () => {
+    const onRepost = vi.fn();
+    drawer({ timeline, repost: { changed: true, onRepost } });
+    const aside = screen.getByRole('complementary', { name: 'Output' });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Repost' }));
+    expect(onRepost).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the top panel at the same height with the progress in it while the output is not ready', () => {

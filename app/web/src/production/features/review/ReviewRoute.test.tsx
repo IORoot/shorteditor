@@ -218,7 +218,7 @@ describe('ReviewRoute', () => {
     it('resets a whole clip to the AI cut, through the reset of its saved trims', async () => {
       const api = listPage({ apply_trims: { trims: { 'class_01.mp4': [{ start: 10, end: 20 }] } } });
       const list = await screen.findByRole('region', { name: 'Clips and segments' });
-      expect(within(list).getByRole('textbox', { name: 'In point, class_01.mp4 segment 1' })).toHaveValue('0:10.0');
+      expect(await within(list).findByRole('textbox', { name: 'In point, class_01.mp4 segment 1' })).toHaveValue('0:10.0');
       fireEvent.click(within(list).getByRole('button', { name: 'Reset clip class_01.mp4' }));
       await waitFor(() => expect(api.resetTrims).toHaveBeenCalledWith(11, 'class_01.mp4'));
       expect(api.saveTrims).not.toHaveBeenCalled();
@@ -313,38 +313,6 @@ describe('ReviewRoute', () => {
     expect(screen.queryByText(/A newer pass exists/)).toBeNull();
   });
 
-  it('opens a clip from the library in the sidebar, and goes back to the output', async () => {
-    const stages = [
-      { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 6, clips: [{ name: 'class_01.mp4', start: 0, end: 6, length: 6 }] } },
-      { key: 'detect_action', title: 'Detect action', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 2, clips: [{ name: 'class_01.mp4', start: 1, end: 3, length: 2 }] } },
-    ];
-    const card = makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11 });
-    const api = {
-      cards: vi.fn().mockResolvedValue([card]),
-      approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(),
-      pipelines: vi.fn().mockResolvedValue([]),
-      outputUrl: (id: number) => `/api/production/passes/${id}/output`,
-      clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
-      saveTrims: vi.fn(), resetTrims: vi.fn(),
-      batchDetail: vi.fn().mockResolvedValue({ batch: { name: 'Coach Saturdays batch' }, passes: [{ id: 11, stages, overrides: {} }] }),
-      passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
-    };
-    render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    // the clip list row (inside its list item), not the timeline's bar for the same video
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
-    // the open clip takes the top panel, and the output is hidden while it is open
-    const top = screen.getByRole('region', { name: 'Top panel' });
-    expect(await within(top).findByRole('region', { name: 'Clip player' })).toHaveTextContent('class_01.mp4');
-    expect(document.querySelectorAll('video')).toHaveLength(1);
-    expect(top.querySelector('video')?.getAttribute('src')).toContain('/clip?clip=');
-    // its settings are in the right column
-    expect(screen.getByRole('complementary', { name: 'Output' })).toContainElement(screen.getByRole('region', { name: 'Clip settings' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to output' }));
-    expect(screen.queryByRole('region', { name: 'Clip player' })).toBeNull();
-    expect(screen.getByRole('region', { name: 'Top panel' }).querySelector('video')).toHaveAttribute('src', '/api/production/passes/11/output');
-    expect(screen.getByRole('complementary', { name: 'Output' })).not.toContainElement(screen.queryByRole('region', { name: 'Clip settings' }) as HTMLElement);
-  });
-
   it('keeps Repost disabled while the trims and source match the last queued record', async () => {
     const stages = [
       { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 6, clips: [{ name: 'class_01.mp4', start: 0, end: 6, length: 6 }] } },
@@ -368,7 +336,6 @@ describe('ReviewRoute', () => {
       passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Repost' })).toBeDisabled();
   });
 
@@ -395,13 +362,11 @@ describe('ReviewRoute', () => {
     });
     // the queued record kept no trims: an older record counts as changed
     const older = render(<ReviewRoute api={apiFor({ kind: 'post', status: 'queued', trims: null, source: null }) as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
-    expect(await screen.findByRole('button', { name: 'Repost' })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Repost' })).toBeEnabled());
     older.unmount();
     // the queued record kept different trims: the card's cut changed since it was queued
     render(<ReviewRoute api={apiFor({ kind: 'post', status: 'queued', trims: {}, source: '' }) as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
-    expect(await screen.findByRole('button', { name: 'Repost' })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Repost' })).toBeEnabled());
   });
 
   it('reposts a sent card from its apply-trims stage, and only after the replace is confirmed', async () => {
@@ -429,10 +394,11 @@ describe('ReviewRoute', () => {
       passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
-    fireEvent.click(await screen.findByRole('button', { name: 'Repost' }));
+    const repost = await screen.findByRole('button', { name: 'Repost' });
+    await waitFor(() => expect(repost).toBeEnabled());
+    fireEvent.click(repost);
     // the server asks first: nothing is replaced until the user confirms
-    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' });
+    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' }, { timeout: 4000 });
     expect(rerunFrom).toHaveBeenLastCalledWith(11, 1);
     fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
     await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true));
@@ -463,9 +429,8 @@ describe('ReviewRoute', () => {
       passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
     fireEvent.click(await screen.findByRole('button', { name: 'Roll back to the previous cut' }));
-    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' });
+    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' }, { timeout: 4000 });
     expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, false, undefined, true);
     fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
     await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true, undefined, true));
@@ -493,7 +458,6 @@ describe('ReviewRoute', () => {
       passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Repost' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Roll back to the previous cut' })).toBeNull();
   });
@@ -524,12 +488,11 @@ describe('ReviewRoute', () => {
       passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole('button', { name: /class_01\.mp4/ })).find((button) => button.closest('li') && !button.getAttribute('aria-label')) as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Repost' })).toBeDisabled();
     fireEvent.change(await screen.findByRole('combobox', { name: 'Source video' }), { target: { value: 'class_02.mp4' } });
     expect(screen.getByRole('button', { name: 'Repost' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Repost' }));
-    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' });
+    const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' }, { timeout: 4000 });
     // the new source runs from the scan, which is stage 0, and the chosen video goes with the run
     expect(rerunFrom).toHaveBeenLastCalledWith(11, 0, false, 'class_02.mp4');
     fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));

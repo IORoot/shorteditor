@@ -4,10 +4,7 @@ import { useLoad } from '../../../shared/hooks/useLoad';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
-import { clipRows } from '../../lib/clips';
 import type { ActionName, BatchCard, ExportRecord, Pass } from '../../lib/types';
-import { ClipPlayer, ClipSettings, useClipEditor } from './ClipEditor';
-import { ClipLibrary } from './ClipLibrary';
 import { ClipSegments } from './ClipSegments';
 import { PassConsole } from './PassConsole';
 import { PassFlow } from './PassFlow';
@@ -75,21 +72,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   // the output video and where it is playing, for the timeline's playhead and seeking
   const outputVideo = useRef<HTMLVideoElement>(null);
   const [outputTime, setOutputTime] = useState(0);
-  // the clip open in the sidebar's editor, by file name
-  const [openClip, setOpenClip] = useState<string | null>(null);
-  // where the editor's video should start; `key` changes on every click so the same segment can be asked for twice
-  const [seek, setSeek] = useState<{ at: number; key: number } | null>(null);
-  const openAt = (name: string, at?: number) => {
-    setOpenClip(name);
-    setSeek(at === undefined ? null : { at, key: Date.now() });
-  };
   const stages = live.pass?.stages ?? [];
   const scanned = stages.find((stage) => stage.key === 'scan_folder')?.details;
   const clipCount = scanned?.kind === 'clips' ? scanned.clips.length : undefined;
   // a sent card's source choices, read only once the card has been sent (its export record exists)
   const sent = exported.state.status === 'ready' && exported.state.data !== null;
   const sources = useLoad(async () => (sent && card ? api.sourceChoices(card.passId) : null), [card?.passId, card?.status, sent]);
-  const editing = openClip === null || !live.pass ? null : (clipRows(stages, live.pass.overrides).find((row) => row.name === openClip) ?? null);
 
   // An error about an earlier state of the pass does not belong to its new state.
   useEffect(() => {
@@ -137,7 +125,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     );
   };
 
-  // A sent card's editor reposts from Apply my trims: the same run-from path, enabled once the trims or the source video changed since the last run.
+  // A sent card reposts from Apply my trims: the same run-from path, enabled once the trims or the source video changed since the last run.
   // A picked source that differs from the card's own runs from the scan, which reads the source.
   const trimsIndex = card ? card.pipelineKeys.indexOf('apply_trims') : -1;
   const scanIndex = card ? card.pipelineKeys.indexOf('scan_folder') : -1;
@@ -165,7 +153,6 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     }
     : undefined;
   // the open clip's parts and selection, held here so its player (top panel) and its settings (right column) can sit apart
-  const editor = useClipEditor({ api, passId: card?.passId ?? cardId, row: editing, running: card?.status === 'running', onSaved: live.reload, seek });
 
   if (!card) {
     return (
@@ -234,12 +221,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       clips={(
         <div className="flex min-w-0 flex-col gap-4">
           <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
-          {/* transitional: the old clip library stays until its removal ticket */}
-          <ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />
         </div>
       )}
-      editor={editing ? <ClipPlayer api={api} passId={card.passId} row={editing} editor={editor} /> : undefined}
-      editorSettings={editing ? <ClipSettings row={editing} running={card.status === 'running'} editor={editor} onClose={() => setOpenClip(null)} repost={repost} /> : undefined}
+      repost={repost}
       console={<PassConsole api={api} card={card} now={live.now} />}
     />
   );

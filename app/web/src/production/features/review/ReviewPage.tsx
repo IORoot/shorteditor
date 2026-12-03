@@ -10,6 +10,7 @@ import { Breadcrumbs, type Crumb } from '../shared/Breadcrumbs';
 import { BlockedChoices } from './BlockedChoices';
 import { ExportMeta } from './ExportMeta';
 import { OutputMeta } from './OutputMeta';
+import { RepostPanel, type RepostPick } from './RepostPanel';
 import { VideoPlayer } from './VideoPlayer';
 
 export interface ReviewPageProps {
@@ -30,10 +31,6 @@ export interface ReviewPageProps {
   timeline?: ReactNode;
   /** The card's clips, full width under the timeline. */
   clips?: ReactNode;
-  /** The player of the clip open in the editor. When given, it replaces the output in the top panel. */
-  editor?: ReactNode;
-  /** The settings of the clip open in the editor, at the foot of the right-hand column. */
-  editorSettings?: ReactNode;
   /** The two logs of the pass, along the bottom. */
   console?: ReactNode;
   /** The switched-on pipelines, for the picker beside Run this card again. */
@@ -48,6 +45,8 @@ export interface ReviewPageProps {
   onOutputTime?: (seconds: number) => void;
   /** The card's newest Postiz record, shown on the Output tab. */
   exportRecord?: ExportRecord | null;
+  /** On a sent card: repost, roll back and the source video. */
+  repost?: RepostPick;
 }
 
 /** The actions this card can take, as buttons. Delete asks first. Run this card again has a pipeline picker when the page can run it. */
@@ -116,7 +115,7 @@ function statusText(card: BatchCard): string {
   return 'No output yet';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, editor, editorSettings, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime, pipelines = [], onRunCard }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime, pipelines = [], onRunCard, repost }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -156,11 +155,11 @@ export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve,
       {/* Wide screens: the top panel, the timeline and the clips in the left column, the right column beside them, and the clips full width under the timeline. Narrow screens: this order, top to bottom. */}
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
         <section aria-label="Top panel" className="min-w-0 lg:col-start-1 lg:row-start-1">
-          {editor ?? (finished && card.output ? <VideoPlayer src={outputUrl} videoRef={outputVideo} onTime={onOutputTime} /> : (
+          {finished && card.output ? <VideoPlayer src={outputUrl} videoRef={outputVideo} onTime={onOutputTime} /> : (
             <div className="flex h-[min(70vh,640px)] w-full items-center justify-center rounded-xl bg-fill-2 px-6 text-center text-body text-text-2">
               <p className="break-words">{statusText(card)}</p>
             </div>
-          ))}
+          )}
         </section>
         {timeline ? <div className="min-w-0 lg:col-start-1 lg:row-start-2">{timeline}</div> : null}
         <div className="min-w-0 lg:col-span-2 lg:row-start-3">{clips}</div>
@@ -177,7 +176,7 @@ export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve,
             </>
           ) : null}
           {card.status === 'review' && card.output ? <Button variant="primary" disabled={busy} onClick={onApprove}>Approve</Button> : null}
-          {editorSettings}
+          {repost ? <RepostPanel repost={repost} running={card.status === 'running'} /> : null}
         </aside>
       </div>
 
