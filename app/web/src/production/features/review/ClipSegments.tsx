@@ -224,7 +224,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
                   const startKey = keyOf(row.name, index, 'start');
                   const endKey = keyOf(row.name, index, 'end');
                   return (
-                    <li key={index} className="grid w-full grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-start gap-x-5 gap-y-2 text-small">
+                    <li key={index} className={`grid w-full grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-start gap-x-5 gap-y-2 py-2.5 text-small ${index > 0 ? 'border-t border-fill-3' : ''}`}>
                       <span className="flex items-center gap-2 pt-1 text-text-2">
                         Segment {index + 1}
                         <span className="text-caption text-text-3">{row.parts.some((ai) => sameRanges([ai], [part])) ? 'AI' : 'Yours'}</span>
