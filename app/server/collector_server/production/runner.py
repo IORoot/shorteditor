@@ -132,7 +132,7 @@ class PassRunner:
                 raise StageError("The batch no longer exists")
             root = batch.output_root
             # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
-            steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch))
+            steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             output_dir, work_dir = output_paths(batch, pass_id, claimed.number)
             held_cut = None if resume else self._hold_previous_cut(waiting, output_dir, work_dir)  # a run from the first stage clears the result folder, so the cut moves aside first
@@ -219,11 +219,12 @@ class PassRunner:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
 
-    def _steps_for(self, batch: Batch) -> list[StageStep]:
-        """A pipeline batch runs the pipeline's steps as they are when the pass starts. The switch is checked here."""
-        if batch.pipeline_id is None:
+    def _steps_for(self, batch: Batch, card: Pass) -> list[StageStep]:
+        """A pipeline batch runs the pipeline's steps as they are when the pass starts. A card run on its own pipeline uses that one."""
+        pipeline_id = card.pipeline_id if card.pipeline_id is not None else batch.pipeline_id
+        if pipeline_id is None:
             return batch.steps
-        ref = self._pipelines.get_pipeline(batch.pipeline_id)
+        ref = self._pipelines.get_pipeline(pipeline_id)
         if ref is None:
             raise StageError("The pipeline of this batch no longer exists")
         if not ref.enabled:

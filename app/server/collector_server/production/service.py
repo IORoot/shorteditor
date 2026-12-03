@@ -828,6 +828,23 @@ class ProductionService:
             self._need_newest(card)
             return self._apply(card, action)
 
+    def run_card(self, pass_id: int, pipeline_id: int | None = None) -> Pass:
+        """Run one card again from its first stage. A pipeline choice is kept on this card only; the batch and its other cards keep theirs."""
+        with self._lock:
+            card = self._need_pass(pass_id)
+            self._need_newest(card)
+            if card.status in ("queued", "running"):
+                raise StateError("This card is waiting or running. Pause or stop it first")
+            if pipeline_id is not None:
+                self._usable(pipeline_id)
+            elif card.pipeline_id is None and self._need_batch(card.batch_id).pipeline_id is None:
+                raise InvalidInputError("Choose a pipeline for this card first")
+            fields = dict(_FRESH, status="queued", **({"pipeline_id": pipeline_id} if pipeline_id is not None else {}))
+            updated = self._passes.update(card.id, only_if_status=card.status, **fields)
+            if updated is None:
+                raise StateError("The card changed while you acted on it. Try again")
+            return updated
+
     def batch_action(self, batch_id: int, action: str) -> str:
         with self._lock:
             self._need_batch(batch_id)

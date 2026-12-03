@@ -146,6 +146,21 @@ def test_a_failed_post_stage_runs_again_without_making_the_video_again(env):
     assert "Running again from Post" in log and log.count("Make started") == 1
 
 
+def test_a_card_run_on_its_own_pipeline_uses_those_steps_and_the_batch_keeps_its_own(env):
+    from collector_server.shared.pipeline import PipelineRef
+    make_only = PipelineRef(id=2, name="Make only", enabled=True, steps=[StageStep(key="make")])
+    env.runner._pipelines.pipelines[2] = make_only
+    env.service._pipelines.pipelines[2] = make_only
+    env.run()  # the card is made on the batch's pipeline first
+    posted = len(env.post.seen)
+    env.service.run_card(env.card.id, 2)
+    done = env.run()
+    assert done.status == "review" and done.pipeline_id == 2
+    assert [step.key for step in done.steps_used] == ["make"]
+    assert len(env.post.seen) == posted  # the batch pipeline's Post stage did not run for this card
+    assert env.batches.get(env.card.batch_id).pipeline_id is None
+
+
 def test_a_card_whose_saved_output_is_gone_cannot_start_the_stage_after_it(env):
     env.run()
     os.remove(env.passes.get(env.card.id).stages[0].output.path)

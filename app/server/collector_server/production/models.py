@@ -74,6 +74,7 @@ class Pass(CamelModel):
     overrides: dict[str, dict] = {}
     steps_used: list[StageStep] = []  # the steps this pass ran with, saved when it started
     stages: list[StageRun] = []  # each stage this pass has reached, with its start and end
+    pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
     error: str | None = None
     output: VideoData | None = None
@@ -152,6 +153,10 @@ class BatchCreate(CamelModel):
 
 class RunAgain(CamelModel):
     pipeline_id: int | None = None  # switch the batch to another pipeline first
+
+
+class RunCard(CamelModel):
+    pipeline_id: int | None = None  # run this card on another pipeline; the batch keeps its own
 
 
 class Resolve(CamelModel):

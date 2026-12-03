@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import Approval, CutResend, CutVersionChoice, RerunFrom, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from .models import Approval, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
 
 from .service import ProductionService
@@ -131,6 +131,10 @@ def build_router(service: ProductionService) -> APIRouter:
         guarded(lambda: service.run_again(batch_id, request.pipeline_id))
         batch, cards = guarded(lambda: service.detail(batch_id))
         return BatchDetail(batch=batch, passes=cards)
+
+    @router.post("/passes/{pass_id}/runs", response_model=Pass, status_code=201)
+    def run_card(pass_id: Id, request: RunCard) -> Pass:
+        return guarded(lambda: service.run_card(pass_id, request.pipeline_id))
 
     @router.post("/batches/actions", response_model=ActionResults)
     def batch_actions(request: ActionRequest) -> ActionResults:

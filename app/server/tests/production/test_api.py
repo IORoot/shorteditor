@@ -8,6 +8,8 @@ from collector_server.production.pieces import VideoData
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService
+from collector_server.production.stage_api import StageStep
+from collector_server.shared.pipeline import PipelineRef
 from collector_server.production.catalog import StageLibrary
 from tests.production.helpers import FakePipelines
 
@@ -21,13 +23,16 @@ def api(db, tmp_path):
     inbox = tmp_path / "in"
     inbox.mkdir()
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
-    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    pipelines = FakePipelines()
+    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local"])
     app = FastAPI()
     app.include_router(build_router(service))
 
     class Api:
         client = TestClient(app)
         folder = str(inbox)
+        folder_path = inbox
+        pipelines = None
         repo_passes = passes
         repo_logs = logs
 
@@ -35,7 +40,9 @@ def api(db, tmp_path):
             body = {"name": "Coach Saturdays", "inputFolder": self.folder, "pipelineId": 1, "autoRun": True, **kw}
             return self.client.post("/api/production/batches", json=body)
 
-    return Api()
+    api_obj = Api()
+    api_obj.pipelines = pipelines
+    return api_obj
 
 
 def test_create_batch_returns_201_and_shows_on_the_board(api):
@@ -204,3 +211,42 @@ def test_the_folder_template_can_be_changed_until_a_video_is_finished(api):
     changed = api.client.patch(f"/api/production/batches/{batch['id']}", json={"folderTemplate": "class-{{id}}"})
     assert changed.status_code == 200 and changed.json()["folderTemplate"] == "class-{{id}}"
     assert api.client.patch(f"/api/production/batches/{batch['id']}", json={"folderTemplate": "no-id"}).status_code == 422
+
+
+def two_cards(api):
+    for name in ("one", "two"):
+        (api.folder_path / name).mkdir(parents=True, exist_ok=True)
+        (api.folder_path / name / "a.mp4").write_bytes(b"x")
+    batch = api.create(runOn="local").json()
+    api.repo_passes.update(1, status="review")
+    api.repo_passes.update(2, status="review")
+    return batch
+
+
+def test_run_one_card_on_a_chosen_pipeline_re_runs_only_that_card(api):
+    api.pipelines.pipelines[2] = PipelineRef(id=2, name="Other", enabled=True, steps=[StageStep(key="scan_folder")])
+    batch = two_cards(api)
+    response = api.client.post("/api/production/passes/1/runs", json={"pipelineId": 2})
+    assert response.status_code == 201
+    assert response.json()["status"] == "queued" and response.json()["pipelineId"] == 2
+    sibling = api.client.get(f"/api/production/batches/{batch['id']}").json()["passes"][1]
+    assert sibling["status"] == "review" and sibling["pipelineId"] is None
+    assert api.client.get(f"/api/production/batches/{batch['id']}").json()["batch"]["pipelineId"] == 1
+
+
+def test_run_one_card_without_a_pipeline_keeps_its_current_one(api):
+    two_cards(api)
+    assert api.client.post("/api/production/passes/1/runs", json={}).json()["status"] == "queued"
+
+
+def test_run_one_card_refuses_while_it_is_waiting_or_running(api):
+    two_cards(api)
+    api.repo_passes.update(1, status="running")
+    response = api.client.post("/api/production/passes/1/runs", json={})
+    assert response.status_code == 409 and "waiting or running" in response.json()["detail"]
+
+
+def test_run_one_card_on_an_unknown_or_switched_off_pipeline_is_refused(api):
+    two_cards(api)
+    assert api.client.post("/api/production/passes/1/runs", json={"pipelineId": 99}).status_code == 422
+    assert api.client.post("/api/production/passes/99/runs", json={}).status_code == 404
