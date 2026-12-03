@@ -188,7 +188,8 @@ class ProductionService:
     def _write_trims(self, current: Pass, clip: str, ranges: list[dict] | None) -> Pass:
         overrides = {key: dict(value) for key, value in current.overrides.items()}
         kept = dict((overrides.get("apply_trims") or {}).get("trims", {}))
-        if ranges:
+        # an empty list is kept: it means the clip is not used at all, which is not the same as no trims
+        if ranges is not None:
             kept[clip] = ranges
         else:
             kept.pop(clip, None)

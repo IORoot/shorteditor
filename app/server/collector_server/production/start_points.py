@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 from typing import NamedTuple
@@ -28,6 +29,25 @@ def fingerprint(settings: dict, choices: dict) -> str:
     """What a stage ran with: its settings without the one-run fields, and the cut-point version each clip used."""
     payload = {"settings": {name: value for name, value in settings.items() if name not in ONE_RUN}, "choices": choices}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def known_fingerprints(settings: dict, defaults: dict, choices: dict) -> set[str]:
+    """Every fingerprint this run could have been saved with. A setting added after a run, left at its default, was not in that run's
+    fingerprint, so each subset of the default-valued settings is left out in turn. A run that changed a setting still does not match."""
+    at_default = [name for name in settings if name in defaults and defaults[name] == settings[name]]
+    found = set()
+    for count in range(len(at_default) + 1):
+        for left_out in itertools.combinations(at_default, count):
+            found.add(fingerprint({name: value for name, value in settings.items() if name not in left_out}, choices))
+    return found
+
+
+def defaults_of(stage) -> dict:  # noqa: ANN001
+    """The settings a stage uses when nothing is set, as the fingerprint keeps them; empty when the stage has required settings."""
+    try:
+        return stage.settings_model().model_dump(mode="json", by_alias=True)
+    except Exception:  # a required setting has no default to compare with
+        return {}
 
 
 def recorded_choices(details: dict | None) -> dict[str, int]:
@@ -80,8 +100,10 @@ def start_points(status: str, card_id: int, overrides: dict, stages: list[StageR
         values = settings_dict(library.registry.get(step.key), step, overrides)
         if values is None:
             continue
-        now = fingerprint(values, current_choices(cut_root, card_id, recorded_choices(row.details)))
-        changed[index] = row.fingerprint is None or now != row.fingerprint  # a row from before fingerprints were kept has nothing to match
+        choices = current_choices(cut_root, card_id, recorded_choices(row.details))
+        known = known_fingerprints(values, defaults_of(library.registry.get(step.key)), choices)
+        # a row from before fingerprints were kept has nothing to match; a run from before a setting existed matches without it
+        changed[index] = row.fingerprint is None or row.fingerprint not in known
     reasons: list[str | None] = []
     for index in range(len(active)):
         reasons.append(_refusal(status, index, stages, active, titles, changed))

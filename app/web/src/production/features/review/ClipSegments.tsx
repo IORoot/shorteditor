@@ -118,7 +118,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
     setBusy(true);
     setSaveError(null);
     try {
-      if (row.trims.length > 0) await api.resetTrims(passId, row.name);
+      if (row.own) await api.resetTrims(passId, row.name);
       setDrafts((current) => { const next = { ...current }; delete next[row.name]; return next; });
       onSaved();
     } catch (failure) {
@@ -160,12 +160,8 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
     if (added) onPoint?.(row.name, added.start);
   };
 
-  // a clip keeps at least one segment: remove the last one by resetting the clip instead
+  // removing every segment leaves the clip with none, which means the render does not use it
   const removeSegment = (row: ClipRow, index: number) => {
-    if (partsOf(row).length <= 1) {
-      setSaveError(`${row.name} needs at least one segment. Reset the clip instead.`);
-      return;
-    }
     setSaveError(null);
     setTyped({});
     setErrors({});
@@ -202,7 +198,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
         <h2 className={LABEL}>Clips and segments</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Button disabled={locked || changed.length === 0} onClick={() => void save()}>Save</Button>
-          {onRender ? <Button disabled={locked} onClick={() => void save().then((ok) => { if (ok) onRender(); })}>Save and re-render this card</Button> : null}
+          {onRender ? <Button disabled={locked} onClick={() => void save().then((ok) => { if (ok) onRender(); })}>Save, re-render and Repost</Button> : null}
         </div>
       </div>
       {!editable ? <p className="text-small text-text-3">This pipeline has no Apply my trims stage, so these cuts cannot change the output. Turn that stage on in the pipeline to edit them.</p> : null}
@@ -210,7 +206,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
       {saveError ? <p role="alert" className="text-caption text-bad">{saveError}</p> : null}
       {rows.length === 0 ? <p className="text-small text-text-3">No clips have been scanned yet.</p> : null}
       {rows.map((row) => {
-        const own = row.trims.length > 0;
+        const own = row.own;
         const parts = partsOf(row);
         return (
           <div key={row.name} className="flex min-w-0 flex-col gap-2">
@@ -226,7 +222,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
               {own ? <Button variant="ghost" disabled={locked} aria-label={`Reset clip ${row.name}`} onClick={() => void resetClip(row)}>Reset</Button> : null}
             </div>
             {parts.length === 0 ? (
-              <p className="text-small text-text-3">{row.found === 'waiting' ? 'Waiting for the AI to find segments' : 'No segments'}</p>
+              <p className="text-small text-text-3">{row.found === 'waiting' ? 'Waiting for the AI to find segments' : own ? 'No segments, so this clip is not used. Add a segment to use it again.' : 'No segments'}</p>
             ) : (
               <ul className="flex w-full flex-col gap-2">
                 {parts.map((part, index) => {
@@ -243,7 +239,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
                       <Point clip={row.name} number={index + 1} edge="end" text={typed[endKey] ?? formatTime(part.end)} error={errors[endKey] ?? null} locked={locked}
                         onNudge={(direction) => nudge(row, index, 'end', direction)} onType={(text) => setTyped((current) => ({ ...current, [endKey]: text }))} onCommit={() => commit(row, index, 'end')} />
                       <Button variant="ghost" disabled={locked} aria-label={`Reset segment ${index + 1}, ${row.name}`} onClick={() => resetSegment(row, index)}>Reset</Button>
-                      <Button variant="ghost" disabled={locked || parts.length <= 1} aria-label={`Remove segment ${index + 1}, ${row.name}`} onClick={() => removeSegment(row, index)}>Remove</Button>
+                      <Button variant="ghost" disabled={locked} aria-label={`Remove segment ${index + 1}, ${row.name}`} onClick={() => removeSegment(row, index)}>Remove</Button>
                     </li>
                   );
                 })}

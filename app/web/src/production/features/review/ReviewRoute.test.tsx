@@ -272,7 +272,7 @@ describe('ReviewRoute', () => {
       const api = listPage({}, { pipelineKeys: ['scan_folder', 'detect_action', 'apply_trims', 'render_output'] });
       const list = await screen.findByRole('region', { name: 'Clips and segments' });
       fireEvent.click(await within(list).findByRole('button', { name: 'Minus 0.1 second, in point, class_01.mp4 segment 1' }));
-      fireEvent.click(within(list).getByRole('button', { name: 'Save and re-render this card' }));
+      fireEvent.click(within(list).getByRole('button', { name: 'Save, re-render and Repost' }));
       await waitFor(() => expect(api.rerunFrom).toHaveBeenCalledWith(11, 2));
       expect(api.saveTrims).toHaveBeenCalledWith(11, 'class_01.mp4', [{ start: 29.9, end: 90 }]);
       expect(api.saveTrims.mock.invocationCallOrder[0]).toBeLessThan(api.rerunFrom.mock.invocationCallOrder[0]);
@@ -283,7 +283,7 @@ describe('ReviewRoute', () => {
       listPage({}, { pipelineKeys: ['scan_folder', 'detect_action', 'render_output'] });
       const list = await screen.findByRole('region', { name: 'Clips and segments' });
       expect(await within(list).findByRole('button', { name: 'Save' })).toBeInTheDocument();
-      expect(within(list).queryByRole('button', { name: 'Save and re-render this card' })).toBeNull();
+      expect(within(list).queryByRole('button', { name: 'Save, re-render and Repost' })).toBeNull();
     });
 
     it('locks every cut control and says why while the card runs', async () => {
@@ -293,7 +293,7 @@ describe('ReviewRoute', () => {
       expect(within(list).getByRole('button', { name: 'Minus 0.1 second, in point, class_01.mp4 segment 1' })).toBeDisabled();
       expect(within(list).getByRole('button', { name: 'Reset segment 1, class_01.mp4' })).toBeDisabled();
       expect(within(list).getByRole('button', { name: 'Save' })).toBeDisabled();
-      expect(within(list).getByRole('button', { name: 'Save and re-render this card' })).toBeDisabled();
+      expect(within(list).getByRole('button', { name: 'Save, re-render and Repost' })).toBeDisabled();
       expect(within(list).getByText('The cuts can change when the card stops.')).toBeInTheDocument();
     });
 

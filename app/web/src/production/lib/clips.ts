@@ -8,7 +8,9 @@ export interface ClipRow {
   length: number;
   /** The parts the AI kept, in clip time. */
   parts: Range[];
-  /** The user's own trims for this clip, or none. */
+  /** Whether the user has set their own cut for this clip. */
+  own: boolean;
+  /** The user's own trims for this clip; empty when the clip is not used. */
   trims: Range[];
   /** Where the picture is taken from: the start of the first part, or the start of the clip. */
   stillAt: number;
@@ -19,7 +21,7 @@ export interface ClipRow {
 }
 
 /** The cut the card has saved for a clip: its own trims, or the AI's parts when it has none. */
-export const savedCut = (row: ClipRow): Range[] => (row.trims.length > 0 ? row.trims : row.parts);
+export const savedCut = (row: ClipRow): Range[] => (row.own ? row.trims : row.parts);
 
 /** The cut shown for a clip: the draft being edited when there is one, else the saved cut. */
 export const cutIn = (row: ClipRow, drafts: Record<string, Range[]>): Range[] => drafts[row.name] ?? savedCut(row);
@@ -38,6 +40,7 @@ export function clipRows(stages: StageRun[], overrides: Pass['overrides']): Clip
       name: clip.name,
       length: clip.length,
       parts,
+      own: clip.name in trimmed,
       trims: trimmed[clip.name] ?? [],
       stillAt: parts.length > 0 ? Math.min(parts[0].start, Math.max(clip.length - 0.05, 0)) : 0,
       found: parts.length > 0 ? 'found' : detected ? 'none' : 'waiting',
