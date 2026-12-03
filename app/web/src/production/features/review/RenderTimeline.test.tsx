@@ -86,7 +86,7 @@ describe('RenderTimeline', () => {
     // 150 px of 300 px is 150 s of a 300 s video: the first segment's out point moves there
     fireEvent.pointerMove(group, { clientX: 150 });
     fireEvent.pointerUp(group);
-    expect(onDraft).toHaveBeenCalledWith('class_01.mp4', [{ start: 30, end: 150 }, { start: 180, end: 240 }]);
+    expect(onDraft).toHaveBeenCalledWith('class_01.mp4', [{ start: 30, end: 150 }, { start: 180, end: 240 }], true);
     // the preview is asked to show the point that moved
     expect(onPoint).toHaveBeenLastCalledWith('class_01.mp4', 150);
   });

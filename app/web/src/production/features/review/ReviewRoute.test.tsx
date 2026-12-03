@@ -240,6 +240,19 @@ describe('ReviewRoute', () => {
       expect(api.saveTrims.mock.calls[0][2]).toHaveLength(before + 1);
     });
 
+    it('undoes and redoes a cut edit with Cmd+Z and Shift+Cmd+Z', async () => {
+      listPage({});
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      const point = await within(list).findByRole('textbox', { name: 'In point, class_01.mp4 segment 1' });
+      expect(point).toHaveValue('0:30.0');
+      fireEvent.click(within(list).getByRole('button', { name: 'Minus 0.1 second, in point, class_01.mp4 segment 1' }));
+      expect(point).toHaveValue('0:29.9');
+      fireEvent.keyDown(window, { key: 'z', metaKey: true });
+      expect(point).toHaveValue('0:30.0');
+      fireEvent.keyDown(window, { key: 'z', metaKey: true, shiftKey: true });
+      expect(point).toHaveValue('0:29.9');
+    });
+
     it('shows the cuts read only, with the reason, when the pipeline has no apply-my-trims stage', async () => {
       listPage({}, { pipelineKeys: ['scan_folder', 'detect_action', 'render_output'] });
       const list = await screen.findByRole('region', { name: 'Clips and segments' });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type SetStateAction } from 'react';
 import { useAction } from '../../../shared/hooks/useAction';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import { useBoard } from '../../hooks/useBoard';
@@ -14,6 +14,11 @@ import { ReplaceConfirm } from './ReplaceConfirm';
 import { ReviewPage } from './ReviewPage';
 import { StageSettingsModal } from './StageSettingsModal';
 import { usePassLive } from './usePassLive';
+
+/** The cuts being edited, by clip name. */
+type Cuts = Record<string, Range[]>;
+/** How many edits undo can step back through. */
+const HISTORY_LIMIT = 100;
 
 export interface ReviewRouteProps {
   api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
@@ -69,7 +74,26 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   // a run or an approval the server refused until the user confirms the replace in Postiz
   const [replace, setReplace] = useState<{ message: string; retry: (confirm: boolean) => Promise<unknown> } | null>(null);
   // the cuts being edited, by clip: the timeline's edges and the segment list both edit these
-  const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
+  // the cuts being edited, with the earlier and later states for undo and redo. A drag is one step: `grouping` holds while it lasts.
+  const [history, setHistory] = useState<{ drafts: Cuts; past: Cuts[]; future: Cuts[]; grouping: boolean }>({ drafts: {}, past: [], future: [], grouping: false });
+  const drafts = history.drafts;
+  const setDrafts = (action: SetStateAction<Cuts>, group = false) => setHistory((state) => {
+    const next = typeof action === 'function' ? action(state.drafts) : action;
+    if (next === state.drafts) return state;
+    return {
+      drafts: next,
+      past: group && state.grouping ? state.past : [...state.past, state.drafts].slice(-HISTORY_LIMIT),
+      future: [],
+      grouping: group,
+    };
+  });
+  const endGroup = () => setHistory((state) => (state.grouping ? { ...state, grouping: false } : state));
+  const undoCuts = () => setHistory((state) => (state.past.length === 0 ? state : {
+    drafts: state.past[state.past.length - 1], past: state.past.slice(0, -1), future: [state.drafts, ...state.future], grouping: false,
+  }));
+  const redoCuts = () => setHistory((state) => (state.future.length === 0 ? state : {
+    drafts: state.future[0], past: [...state.past, state.drafts], future: state.future.slice(1), grouping: false,
+  }));
   // the clip and time of the point being changed: the top panel shows that part of the clip instead of the output
   const [pointAt, setPointAt] = useState<{ name: string; at: number; key: number } | null>(null);
   const showPoint = (name: string, at: number) => setPointAt((prev) => ({ name, at, key: (prev?.key ?? 0) + 1 }));
@@ -90,9 +114,24 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
 
   // unsaved cuts belong to the card they were made on
   useEffect(() => {
-    setDrafts({});
+    setHistory({ drafts: {}, past: [], future: [], grouping: false });
     setPointAt(null);
   }, [card?.passId]);
+
+  // Cmd or Ctrl+Z steps back through the cut edits, and Shift+Cmd or Shift+Ctrl+Z steps forward. Text fields keep their own undo.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      event.preventDefault();
+      if (event.shiftKey) redoCuts();
+      else undoCuts();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const act = async (fn: () => Promise<unknown>) => {
     if (await action.run(fn)) board.reload();
@@ -221,7 +260,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
           stages={stages}
           overrides={live.pass?.overrides ?? {}}
           drafts={drafts}
-          onDraft={(name, parts) => setDrafts((current) => ({ ...current, [name]: parts }))}
+          onDraft={(name, parts, group) => setDrafts((current) => ({ ...current, [name]: parts }), group)}
+          onDraftDone={endGroup}
           onPoint={showPoint}
           disabled={card.status === 'running' || trimsIndex < 0}
           playhead={outputTime}

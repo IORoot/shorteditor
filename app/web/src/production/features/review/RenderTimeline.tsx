@@ -21,7 +21,9 @@ export interface RenderTimelineProps {
   /** The cuts being edited, by clip name. A clip with no entry shows its saved cut. */
   drafts: Record<string, Range[]>;
   /** Called with a clip's new cut when one of its segment edges is dragged. */
-  onDraft: (name: string, parts: Range[]) => void;
+  onDraft: (name: string, parts: Range[], group?: boolean) => void;
+  /** Called when a drag of an edge ends, so the drag is one undo step. */
+  onDraftDone?: () => void;
   /** The card is running: its cut cannot change, so the edges cannot be dragged. */
   disabled: boolean;
   /** Called with the clip and the time of a point while it is dragged, so the preview can show it. */
@@ -47,7 +49,7 @@ const percentOf = (seconds: number, length: number): number => (length > 0 ? (se
  * and a blue box over each segment the render keeps. Dragging a box's edge moves that segment's in or out point.
  * Shown only once the scan has listed the videos.
  */
-export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onPoint, disabled, playhead = 0, onSeek }: RenderTimelineProps) {
+export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onDraftDone, onPoint, disabled, playhead = 0, onSeek }: RenderTimelineProps) {
   const [drag, setDrag] = useState<Drag | null>(null);
   // which step of ZOOMS the strip is at
   const [zoom, setZoom] = useState(0);
@@ -89,7 +91,7 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onP
     const seconds = secondsAt(event.currentTarget, event.clientX, drag.length);
     moved.current = true;
     const next = dragEdge(cutOf(drag.name), drag.index, drag.edge, seconds, drag.length);
-    onDraft(drag.name, next);
+    onDraft(drag.name, next, true);
     onPoint?.(drag.name, next[drag.index][drag.edge]);
   };
 
@@ -130,8 +132,8 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onP
               aria-label={`Timeline of ${video.name}`}
               onPointerDown={(event) => down(event, video.name, video.length)}
               onPointerMove={move}
-              onPointerUp={() => setDrag(null)}
-              onPointerCancel={() => setDrag(null)}
+              onPointerUp={() => { setDrag(null); onDraftDone?.(); }}
+              onPointerCancel={() => { setDrag(null); onDraftDone?.(); }}
               onClick={(event) => click(event, video.name, video.length)}
               className="relative block h-16 w-full touch-none select-none overflow-hidden rounded-lg bg-fill-2"
             >
