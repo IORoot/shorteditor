@@ -72,6 +72,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const [picked, setPicked] = useState<string | null>(null);
   // the cuts being edited, by clip: the timeline's edges and the segment list both edit these
   const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
+  // the clip and time of the point being changed: the top panel shows that part of the clip instead of the output
+  const [pointAt, setPointAt] = useState<{ name: string; at: number; key: number } | null>(null);
+  const showPoint = (name: string, at: number) => setPointAt((prev) => ({ name, at, key: (prev?.key ?? 0) + 1 }));
   // the output video and where it is playing, for the timeline's playhead and seeking
   const outputVideo = useRef<HTMLVideoElement>(null);
   const [outputTime, setOutputTime] = useState(0);
@@ -92,6 +95,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   // unsaved cuts belong to the card they were made on
   useEffect(() => {
     setDrafts({});
+    setPointAt(null);
   }, [card?.passId]);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -230,6 +234,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
           overrides={live.pass?.overrides ?? {}}
           drafts={drafts}
           onDraft={(name, parts) => setDrafts((current) => ({ ...current, [name]: parts }))}
+          onPoint={showPoint}
           disabled={card.status === 'running'}
           playhead={outputTime}
           onSeek={(at) => { if (outputVideo.current) outputVideo.current.currentTime = at; }}
@@ -239,10 +244,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       onOutputTime={setOutputTime}
       clips={(
         <div className="flex min-w-0 flex-col gap-4">
-          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} drafts={drafts} setDrafts={setDrafts} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
+          <ClipSegments api={api} passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} drafts={drafts} setDrafts={setDrafts} onPoint={showPoint} running={card.status === 'running'} onSaved={live.reload} onRender={trimsIndex >= 0 ? () => void runFrom(trimsIndex) : undefined} />
         </div>
       )}
       repost={repost}
+      source={pointAt ? { src: api.clipUrl(card.passId, pointAt.name), name: pointAt.name, at: pointAt.at, key: pointAt.key } : null}
+      onLeaveSource={() => setPointAt(null)}
       console={<PassConsole api={api} card={card} now={live.now} />}
     />
   );

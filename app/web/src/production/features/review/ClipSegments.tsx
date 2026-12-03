@@ -21,6 +21,8 @@ export interface ClipSegmentsProps {
   onSaved: () => void;
   /** Re-renders this card from its saved cuts. When not given, the button is not shown. */
   onRender?: () => void;
+  /** Called with the clip and the time of a point when it is nudged or typed, so the preview can show it. */
+  onPoint?: (clip: string, seconds: number) => void;
 }
 
 interface PointProps {
@@ -64,7 +66,7 @@ function Point({ clip, number, edge, text, error, locked, onNudge, onType, onCom
  * Every clip of the card with its segments, in m:ss.s. A clip shows the card's own cut when it has one, otherwise the AI's.
  * Points are typed or nudged into a draft; Save stores only the clips that changed, without re-rendering.
  */
-export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts, running, onSaved, onRender }: ClipSegmentsProps) {
+export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts, running, onSaved, onRender, onPoint }: ClipSegmentsProps) {
   const rows = clipRows(stages, overrides);
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -86,7 +88,9 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
 
   const nudge = (row: ClipRow, index: number, edge: 'start' | 'end', direction: 1 | -1) => {
     forget(keyOf(row.name, index, edge));
-    setPart(row, nudgeEdge(partsOf(row), index, edge, direction, row.length));
+    const next = nudgeEdge(partsOf(row), index, edge, direction, row.length);
+    setPart(row, next);
+    onPoint?.(row.name, next[index][edge]);
   };
 
   const commit = (row: ClipRow, index: number, edge: 'start' | 'end') => {
@@ -101,6 +105,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
     }
     forget(key);
     setPart(row, result.ranges);
+    onPoint?.(row.name, result.ranges[index][edge]);
   };
 
   // a clip's cut is the card's own when it has saved trims for the clip

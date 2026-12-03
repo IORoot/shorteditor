@@ -20,6 +20,8 @@ export interface RenderTimelineProps {
   onDraft: (name: string, parts: Range[]) => void;
   /** The card is running: its cut cannot change, so the edges cannot be dragged. */
   disabled: boolean;
+  /** Called with the clip and the time of a point while it is dragged, so the preview can show it. */
+  onPoint?: (name: string, seconds: number) => void;
   /** Where the output video is, in seconds of the output. */
   playhead?: number;
   /** Called with the output time to move the video to, when a video's strip is clicked. */
@@ -41,7 +43,7 @@ const percentOf = (seconds: number, length: number): number => (length > 0 ? (se
  * and a blue box over each segment the render keeps. Dragging a box's edge moves that segment's in or out point.
  * Shown only once the scan has listed the videos.
  */
-export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, disabled, playhead = 0, onSeek }: RenderTimelineProps) {
+export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onPoint, disabled, playhead = 0, onSeek }: RenderTimelineProps) {
   const [drag, setDrag] = useState<Drag | null>(null);
   // a pointer that moved is the end of a drag, not a click to seek
   const moved = useRef(false);
@@ -80,7 +82,9 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, dis
     if (!drag) return;
     const seconds = secondsAt(event.currentTarget, event.clientX, drag.length);
     moved.current = true;
-    onDraft(drag.name, dragEdge(cutOf(drag.name), drag.index, drag.edge, seconds, drag.length));
+    const next = dragEdge(cutOf(drag.name), drag.index, drag.edge, seconds, drag.length);
+    onDraft(drag.name, next);
+    onPoint?.(drag.name, next[drag.index][drag.edge]);
   };
 
   const click = (event: MouseEvent<HTMLDivElement>, name: string, length: number) => {

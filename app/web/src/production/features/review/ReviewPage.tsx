@@ -47,6 +47,10 @@ export interface ReviewPageProps {
   exportRecord?: ExportRecord | null;
   /** On a sent card: repost, roll back and the source video. */
   repost?: RepostPick;
+  /** A clip and the time of a point being changed: the top panel shows that clip there instead of the output. */
+  source?: { src: string; name: string; at: number; key: number } | null;
+  /** Goes back to the output in the top panel. */
+  onLeaveSource?: () => void;
 }
 
 /** The actions this card can take, as buttons. Delete asks first. Run this card again has a pipeline picker when the page can run it. */
@@ -115,7 +119,7 @@ function statusText(card: BatchCard): string {
   return 'No output yet';
 }
 
-export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime, pipelines = [], onRunCard, repost }: ReviewPageProps) {
+export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve, onBack, crumbs, clipCount, flow, timeline, clips, console: logs, onCardAction, exportRecord, outputVideo, onOutputTime, pipelines = [], onRunCard, repost, source, onLeaveSource }: ReviewPageProps) {
   const finished = card.status === 'review' || card.status === 'approved';
   const facts = [card.folder, clipCount !== undefined ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : null, `${card.pipeline.length} stages`, card.runOn, `Pass ${card.passNumber}`].filter(Boolean) as string[];
   return (
@@ -155,7 +159,15 @@ export function ReviewPage({ card, outputUrl, busy, error, onApprove, onResolve,
       {/* Wide screens: the top panel, the timeline and the clips in the left column, the right column beside them, and the clips full width under the timeline. Narrow screens: this order, top to bottom. */}
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_440px]">
         <section aria-label="Top panel" className="min-w-0 lg:col-start-1 lg:row-start-1">
-          {finished && card.output ? <VideoPlayer src={outputUrl} videoRef={outputVideo} onTime={onOutputTime} /> : (
+          {source ? (
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-text-2">
+                <span className="min-w-0 truncate">Showing {source.name}, where the point is being changed</span>
+                {onLeaveSource ? <Button onClick={onLeaveSource}>Back to output</Button> : null}
+              </div>
+              <VideoPlayer src={source.src} seekTo={{ at: source.at, key: source.key }} />
+            </div>
+          ) : finished && card.output ? <VideoPlayer src={outputUrl} videoRef={outputVideo} onTime={onOutputTime} /> : (
             <div className="flex h-[min(70vh,640px)] w-full items-center justify-center rounded-xl bg-fill-2 px-6 text-center text-body text-text-2">
               <p className="break-words">{statusText(card)}</p>
             </div>

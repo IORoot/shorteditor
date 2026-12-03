@@ -77,7 +77,8 @@ describe('RenderTimeline', () => {
 
   it('moves a segment end when its edge is dragged, and reports the new cut', () => {
     const onDraft = vi.fn();
-    render(<RenderTimeline {...base} onDraft={onDraft} />);
+    const onPoint = vi.fn();
+    render(<RenderTimeline {...base} onDraft={onDraft} onPoint={onPoint} />);
     const group = strip('class_01.mp4');
     group.getBoundingClientRect = () => rect(300);
     const outEdge = within(group).getAllByTitle('Drag to move the out point')[0];
@@ -86,6 +87,8 @@ describe('RenderTimeline', () => {
     fireEvent.pointerMove(group, { clientX: 150 });
     fireEvent.pointerUp(group);
     expect(onDraft).toHaveBeenCalledWith('class_01.mp4', [{ start: 30, end: 150 }, { start: 180, end: 240 }]);
+    // the preview is asked to show the point that moved
+    expect(onPoint).toHaveBeenLastCalledWith('class_01.mp4', 150);
   });
 
   it('does not offer edges to drag while the card runs', () => {

@@ -136,7 +136,7 @@ describe('ReviewRoute', () => {
         outputUrl: (id: number) => `/api/production/passes/${id}/output`,
         batchDetail: vi.fn().mockResolvedValue({ batch: { name: 'Coach Saturdays batch' }, passes: [{ id: 11, stages, overrides }] }),
         passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
-        saveTrims: vi.fn().mockResolvedValue({}),
+        clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clips/${clip}`, saveTrims: vi.fn().mockResolvedValue({}),
         resetTrims: vi.fn().mockResolvedValue({}),
         rerunFrom: vi.fn().mockResolvedValue({}),
         resendCuts: vi.fn(),
