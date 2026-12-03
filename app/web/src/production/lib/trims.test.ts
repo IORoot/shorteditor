@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRange, dragEdge, isWhole, removeRange, sameRanges, seconds, sortRanges, MIN_LENGTH } from './trims';
+import { addRange, dragEdge, formatTime, isWhole, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, MIN_LENGTH } from './trims';
 
 const LENGTH = 10;
 
@@ -44,5 +44,39 @@ describe('trims', () => {
     expect(isWhole([{ start: 0, end: 10 }], LENGTH)).toBe(true);
     expect(isWhole([{ start: 0, end: 9 }], LENGTH)).toBe(false);
     expect(seconds(65.25)).toBe('1:05.25');
+  });
+});
+
+describe('time text and nudges', () => {
+  const ranges = [{ start: 1, end: 2 }, { start: 2.2, end: 5 }];
+
+  it('reads m:ss and m:ss.s and refuses anything else with a reason', () => {
+    expect(parseTime('1:05.3')).toEqual({ ok: true, seconds: 65.3 });
+    expect(parseTime(' 0:07 ')).toEqual({ ok: true, seconds: 7 });
+    for (const bad of ['', 'abc', '5', '1:5', '1:75', '-1:00', '1:05.', '1:05.3.1']) {
+      const result = parseTime(bad);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.reason).not.toBe('');
+    }
+  });
+
+  it('shows a time as m:ss.s to one decimal place', () => {
+    expect(formatTime(65.25)).toBe('1:05.3');
+    expect(formatTime(0)).toBe('0:00.0');
+    expect(formatTime(119.96)).toBe('2:00.0');
+    expect(parseTime(formatTime(83.4))).toEqual({ ok: true, seconds: 83.4 });
+  });
+
+  it('moves a point by 0.1 seconds', () => {
+    expect(nudgeEdge(ranges, 0, 'end', 1, LENGTH)[0].end).toBeCloseTo(2.1, 5);
+    expect(nudgeEdge(ranges, 1, 'start', -1, LENGTH)[1].start).toBeCloseTo(2.1, 5);
+  });
+
+  it('stops at the clip ends, the neighbour and the minimum length', () => {
+    expect(nudgeEdge([{ start: 0, end: 1 }], 0, 'start', -1, LENGTH)[0].start).toBe(0);
+    expect(nudgeEdge([{ start: 1, end: LENGTH }], 0, 'end', 1, LENGTH)[0].end).toBe(LENGTH);
+    expect(nudgeEdge(ranges, 0, 'end', 1, LENGTH)[0].end).toBeCloseTo(2.1, 5);
+    expect(nudgeEdge([{ start: 1, end: 2 }, { start: 2, end: 3 }], 0, 'end', 1, LENGTH)[0].end).toBe(2);
+    expect(nudgeEdge([{ start: 1, end: 1.1 }], 0, 'end', -1, LENGTH)[0].end).toBeCloseTo(1.1, 5);
   });
 });

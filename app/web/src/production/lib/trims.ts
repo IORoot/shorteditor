@@ -59,3 +59,29 @@ export function seconds(value: number): string {
   const rest = value - minutes * 60;
   return `${minutes}:${rest.toFixed(2).padStart(5, '0')}`;
 }
+
+/** The size of one plus or minus step. */
+export const NUDGE = 0.1;
+
+/** Seconds as m:ss.s, to one decimal place, for the in and out fields. */
+export function formatTime(value: number): string {
+  const tenths = Math.round(Math.max(value, 0) * 10);
+  const minutes = Math.floor(tenths / 600);
+  const rest = (tenths - minutes * 600) / 10;
+  return `${minutes}:${rest.toFixed(1).padStart(4, '0')}`;
+}
+
+export type ParsedTime = { ok: true; seconds: number } | { ok: false; reason: string };
+
+/** Reads a typed m:ss or m:ss.s time. Anything else is refused with a reason. */
+export function parseTime(text: string): ParsedTime {
+  const match = /^(\d+):([0-5]\d)(?:\.(\d+))?$/.exec(text.trim());
+  if (!match) return { ok: false, reason: 'Type a time like 1:05.3 (minutes:seconds.tenths).' };
+  return { ok: true, seconds: Number(match[1]) * 60 + Number(match[2]) + (match[3] ? Number(`0.${match[3]}`) : 0) };
+}
+
+/** Moves one edge by NUDGE seconds in a direction, stopping at the same bounds as dragEdge. */
+export function nudgeEdge(ranges: Range[], index: number, edge: 'start' | 'end', direction: 1 | -1, length: number): Range[] {
+  const moved = Math.round((ranges[index][edge] + direction * NUDGE) * 1000) / 1000;
+  return dragEdge(ranges, index, edge, moved, length);
+}
