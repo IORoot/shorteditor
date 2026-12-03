@@ -8,6 +8,7 @@ import { clipRows } from '../../lib/clips';
 import type { ActionName, BatchCard, ExportRecord, Pass } from '../../lib/types';
 import { ClipPlayer, ClipSettings, useClipEditor } from './ClipEditor';
 import { ClipLibrary } from './ClipLibrary';
+import { ClipSegments } from './ClipSegments';
 import { PassConsole } from './PassConsole';
 import { PassFlow } from './PassFlow';
 import { RenderTimeline } from './RenderTimeline';
@@ -219,7 +220,13 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
         </>
       )}
       timeline={<RenderTimeline passId={card.passId} stages={stages} selected={openClip} onSelect={openAt} />}
-      clips={<ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />}
+      clips={(
+        <div className="flex min-w-0 flex-col gap-4">
+          <ClipSegments stages={stages} overrides={live.pass?.overrides ?? {}} />
+          {/* transitional: the old clip library stays until its removal ticket */}
+          <ClipLibrary passId={card.passId} stages={stages} overrides={live.pass?.overrides ?? {}} selected={openClip} onSelect={openAt} />
+        </div>
+      )}
       editor={editing ? <ClipPlayer api={api} passId={card.passId} row={editing} editor={editor} /> : undefined}
       editorSettings={editing ? <ClipSettings row={editing} running={card.status === 'running'} editor={editor} onClose={() => setOpenClip(null)} repost={repost} /> : undefined}
       console={<PassConsole api={api} card={card} now={live.now} />}

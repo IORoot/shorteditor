@@ -111,6 +111,53 @@ describe('ReviewRoute', () => {
     expect(api.runAgain).not.toHaveBeenCalled();
   });
 
+  describe('clips and segments list', () => {
+    const at = '2026-11-20T10:00:00Z';
+    const stages = [
+      { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: at, finishedAt: null, details: { kind: 'clips', total: 420, clips: [{ name: 'class_01.mp4', start: 0, end: 300, length: 300 }, { name: 'class_02.mp4', start: 0, end: 120, length: 120 }] } },
+      { key: 'detect_action', title: 'Detect action', status: 'done', startedAt: at, finishedAt: null, details: { kind: 'clips', total: 60, clips: [{ name: 'class_01.mp4', start: 30, end: 90, length: 60 }] } },
+    ];
+    function listPage(overrides: Record<string, unknown> = {}) {
+      const card = makeCard({ name: 'Coach Saturdays', folder: '/clips/Coach Saturdays', status: 'review', output, batchId: 1, passId: 11 });
+      const api = {
+        cards: vi.fn().mockResolvedValue([card]),
+        approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(),
+        pipelines: vi.fn().mockResolvedValue([]),
+        outputUrl: (id: number) => `/api/production/passes/${id}/output`,
+        batchDetail: vi.fn().mockResolvedValue({ batch: { name: 'Coach Saturdays batch' }, passes: [{ id: 11, stages, overrides }] }),
+        passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
+      };
+      render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
+    }
+
+    it('shows every clip as a heading, with each segment as its own row in m:ss.s', async () => {
+      listPage();
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(within(list).getByRole('heading', { name: 'class_01.mp4' })).toBeInTheDocument();
+      expect(within(list).getByRole('heading', { name: 'class_02.mp4' })).toBeInTheDocument();
+      expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+      expect(within(list).getByText('0:30.0')).toBeInTheDocument();
+      expect(within(list).getByText('1:30.0')).toBeInTheDocument();
+    });
+
+    it('shows the AI cut for a clip with no segments of its own, and the card own cut when it has one', async () => {
+      listPage({ apply_trims: { trims: { 'class_01.mp4': [{ start: 10, end: 20 }] } } });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(await within(list).findByRole('heading', { name: 'class_01.mp4' })).toBeInTheDocument();
+      expect(within(list).getByText('0:10.0')).toBeInTheDocument();
+      expect(within(list).getByText('0:20.0')).toBeInTheDocument();
+      expect(within(list).queryByText('0:30.0')).toBeNull();
+    });
+
+    it('does not open a separate editor when a segment or clip is clicked', async () => {
+      listPage();
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      fireEvent.click(await within(list).findByText('0:30.0'));
+      fireEvent.click(within(list).getByRole('heading', { name: 'class_01.mp4' }));
+      expect(within(list).queryAllByRole('button')).toHaveLength(0);
+    });
+  });
+
   it('follows the batch when a refresh brings a new state', { tags: ['full'] }, async () => {
     vi.useFakeTimers();
     const running = makeCard({ name: 'D', status: 'running', stageTitle: 'Render', stagePosition: 5, batchId: 4, passId: 41 });
