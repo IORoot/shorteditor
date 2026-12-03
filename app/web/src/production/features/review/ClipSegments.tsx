@@ -3,7 +3,7 @@ import { Button } from '../../../shared/components/ui/Button';
 import type { ProductionApi } from '../../lib/api';
 import { clipRows, type ClipRow } from '../../lib/clips';
 import type { Pass, StageRun } from '../../lib/types';
-import { formatTime, nudgeEdge, parseTime, sameRanges, typeEdge, type Range } from '../../lib/trims';
+import { formatTime, nudgeEdge, parseTime, sameRanges, sortRanges, typeEdge, type Range } from '../../lib/trims';
 
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
 
@@ -102,6 +102,38 @@ export function ClipSegments({ api, passId, stages, overrides, running, onSaved 
     setPart(row, result.ranges);
   };
 
+  // a clip's cut is the card's own when it has saved trims for the clip
+  const resetClip = async (row: ClipRow) => {
+    setBusy(true);
+    setSaveError(null);
+    try {
+      if (row.trims.length > 0) await api.resetTrims(passId, row.name);
+      setDrafts((current) => { const next = { ...current }; delete next[row.name]; return next; });
+      onSaved();
+    } catch (failure) {
+      setSaveError(failure instanceof Error ? failure.message : 'The cut could not be reset.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // a segment goes back to the AI segment that starts nearest to it; a segment the AI did not find is removed
+  const resetSegment = (row: ClipRow, index: number) => {
+    const parts = partsOf(row);
+    const current = parts[index];
+    const ai = row.parts.reduce<Range | null>((nearest, part) => (nearest === null || Math.abs(part.start - current.start) < Math.abs(nearest.start - current.start) ? part : nearest), null);
+    const next = ai === null ? parts.filter((_, position) => position !== index) : parts.map((part, position) => (position === index ? ai : part));
+    const overlaps = ai !== null && parts.some((part, position) => position !== index && ai.start < part.end && ai.end > part.start);
+    if (overlaps) {
+      setSaveError(`The AI cut for ${row.name} overlaps another segment. Reset the whole clip instead.`);
+      return;
+    }
+    setSaveError(null);
+    forget(keyOf(row.name, index, 'start'));
+    forget(keyOf(row.name, index, 'end'));
+    setPart(row, sortRanges(next));
+  };
+
   const save = async () => {
     setBusy(true);
     setSaveError(null);
@@ -140,6 +172,7 @@ export function ClipSegments({ api, passId, stages, overrides, running, onSaved 
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <h3 className="min-w-0 truncate text-small font-semibold">{row.name}</h3>
               <span className="text-caption text-text-3">{own ? 'Your cut' : 'AI cut'}</span>
+              {own ? <Button variant="ghost" disabled={locked} aria-label={`Reset clip ${row.name}`} onClick={() => void resetClip(row)}>Reset</Button> : null}
             </div>
             {parts.length === 0 ? (
               <p className="text-small text-text-3">{row.found === 'waiting' ? 'Waiting for the AI to find segments' : 'No segments'}</p>
@@ -150,11 +183,15 @@ export function ClipSegments({ api, passId, stages, overrides, running, onSaved 
                   const endKey = keyOf(row.name, index, 'end');
                   return (
                     <li key={index} className="flex flex-wrap items-start gap-x-5 gap-y-2 text-small">
-                      <span className="w-20 pt-1 text-text-2">Segment {index + 1}</span>
+                      <span className="flex w-40 items-center gap-2 pt-1 text-text-2">
+                        Segment {index + 1}
+                        <span className="text-caption text-text-3">{row.parts.some((ai) => sameRanges([ai], [part])) ? 'AI' : 'Yours'}</span>
+                      </span>
                       <Point clip={row.name} number={index + 1} edge="start" text={typed[startKey] ?? formatTime(part.start)} error={errors[startKey] ?? null} locked={locked}
                         onNudge={(direction) => nudge(row, index, 'start', direction)} onType={(text) => setTyped((current) => ({ ...current, [startKey]: text }))} onCommit={() => commit(row, index, 'start')} />
                       <Point clip={row.name} number={index + 1} edge="end" text={typed[endKey] ?? formatTime(part.end)} error={errors[endKey] ?? null} locked={locked}
                         onNudge={(direction) => nudge(row, index, 'end', direction)} onType={(text) => setTyped((current) => ({ ...current, [endKey]: text }))} onCommit={() => commit(row, index, 'end')} />
+                      <Button variant="ghost" disabled={locked} aria-label={`Reset segment ${index + 1}, ${row.name}`} onClick={() => resetSegment(row, index)}>Reset</Button>
                     </li>
                   );
                 })}

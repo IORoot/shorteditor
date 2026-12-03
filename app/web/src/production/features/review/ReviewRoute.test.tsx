@@ -203,6 +203,33 @@ describe('ReviewRoute', () => {
       expect(inField).toHaveValue('0:00.0');
     });
 
+    it('resets one segment to the AI cut and leaves the other segments as they are', async () => {
+      listPage();
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      const inField = await within(list).findByRole('textbox', { name: 'In point, class_01.mp4 segment 1' });
+      fireEvent.change(inField, { target: { value: '0:40.0' } });
+      fireEvent.blur(inField);
+      expect(inField).toHaveValue('0:40.0');
+      fireEvent.click(within(list).getByRole('button', { name: 'Reset segment 1, class_01.mp4' }));
+      expect(within(list).getByRole('textbox', { name: 'In point, class_01.mp4 segment 1' })).toHaveValue('0:30.0');
+    });
+
+    it('resets a whole clip to the AI cut, through the reset of its saved trims', async () => {
+      const api = listPage({ apply_trims: { trims: { 'class_01.mp4': [{ start: 10, end: 20 }] } } });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(within(list).getByRole('textbox', { name: 'In point, class_01.mp4 segment 1' })).toHaveValue('0:10.0');
+      fireEvent.click(within(list).getByRole('button', { name: 'Reset clip class_01.mp4' }));
+      await waitFor(() => expect(api.resetTrims).toHaveBeenCalledWith(11, 'class_01.mp4'));
+      expect(api.saveTrims).not.toHaveBeenCalled();
+    });
+
+    it('shows each segment as the AI cut or as the card own cut', async () => {
+      listPage({ apply_trims: { trims: { 'class_01.mp4': [{ start: 10, end: 20 }] } } });
+      const list = await screen.findByRole('region', { name: 'Clips and segments' });
+      expect(await within(list).findByText('Yours')).toBeInTheDocument();
+      expect(within(list).getByText('Your cut')).toBeInTheDocument();
+    });
+
     it('saves the changed points for the changed clip, without re-rendering the card', async () => {
       const api = listPage();
       const list = await screen.findByRole('region', { name: 'Clips and segments' });
