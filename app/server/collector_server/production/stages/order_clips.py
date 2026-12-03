@@ -18,6 +18,7 @@ class OrderSettings(CamelModel):
     direction: Literal["oldest_first", "newest_first"] = Field("oldest_first", title="Direction", description="Oldest first puts the earliest clip at the start.")
     seed: int = Field(0, title="Random seed", description="The same seed gives the same random order every time.")
     fallback: Literal["modified", "name", "none"] = Field("modified", title="When there is no capture time", description="Clips without a capture time go after the others, sorted by this.")
+    limit: int = Field(0, ge=0, title="Most clips", description="Use only this many clips, from the top of the order. 0 uses all of them.")
 
 
 class OrderClips:
@@ -42,7 +43,10 @@ class OrderClips:
                     items += [piece for _, piece in part]
             except FileNotFoundError as error:
                 raise StageError(f"{error.filename} is no longer there") from error
-        ctx.log(f"Ordered {len(items)} clips by {settings.order_by.replace('_', ' ')}")
+        ordered = len(items)
+        if settings.limit:
+            items = items[: settings.limit]
+        ctx.log(f"Ordered {ordered} clips by {settings.order_by.replace('_', ' ')}" + (f", using the first {len(items)}" if len(items) < ordered else ""))
         return PiecesData(items=items)
 
     @staticmethod

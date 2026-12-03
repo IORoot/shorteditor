@@ -124,6 +124,27 @@ def order(tmp_path, data, **settings):
     return ORDER.run(data, ORDER.settings_model(**settings), make_ctx(tmp_path))
 
 
+def test_order_limit_keeps_the_first_clips_in_order(tmp_path):
+    items = clips(("/x/c.mp4", 1), ("/x/a.mp4", 1), ("/x/b.mp4", 1))
+    assert [p.clip for p in order(tmp_path, items, order_by="name").items] == ["/x/a.mp4", "/x/b.mp4", "/x/c.mp4"]
+    assert [p.clip for p in order(tmp_path, items, order_by="name", limit=2).items] == ["/x/a.mp4", "/x/b.mp4"]
+
+
+def test_order_limit_zero_uses_every_clip(tmp_path):
+    items = clips(("/x/c.mp4", 1), ("/x/a.mp4", 1))
+    assert len(order(tmp_path, items, order_by="name", limit=0).items) == 2
+
+
+def test_order_limit_above_the_count_uses_every_clip(tmp_path):
+    items = clips(("/x/c.mp4", 1), ("/x/a.mp4", 1))
+    assert len(order(tmp_path, items, order_by="name", limit=10).items) == 2
+
+
+def test_order_limit_rejects_negative_numbers():
+    with pytest.raises(ValueError):
+        ORDER.settings_model(limit=-1)
+
+
 @pytest.mark.full
 @pytest.mark.full
 def test_order_by_name(tmp_path):
