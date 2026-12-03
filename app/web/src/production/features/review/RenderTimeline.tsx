@@ -9,7 +9,7 @@ import { dragEdge, type Range } from '../../lib/trims';
 import { Button } from '../../../shared/components/ui/Button';
 
 /** How wide the strip is, as a multiple of the panel's width, at each zoom step. */
-const ZOOMS = [1, 1.5, 2, 3, 4, 6, 8];
+const ZOOMS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 20];
 
 export interface RenderTimelineProps {
   /** The pass whose clips these are: its pictures are taken from it. */
