@@ -55,7 +55,7 @@ function Point({ clip, number, edge, text, error, locked, onNudge, onType, onCom
           onChange={(event) => onType(event.target.value)}
           onBlur={onCommit}
           onKeyDown={(event) => { if (event.key === 'Enter') onCommit(); }}
-          className="w-20 rounded-[8px] border-0 bg-fill-2 px-2 py-1 text-center text-small tabular-nums text-base-content disabled:opacity-50"
+          className="w-20 rounded-[8px] border border-fill-3 bg-fill-2 px-2 py-1 text-center text-small tabular-nums text-base-content disabled:opacity-50"
         />
         <button type="button" aria-label={`Plus 0.1 second, ${kind.toLowerCase()} point, ${where}`} disabled={locked} onClick={() => onNudge(1)} className="size-7 rounded-full bg-fill-2 text-small font-semibold text-text-2 hover:bg-fill-3 disabled:opacity-50">+</button>
       </span>
@@ -224,7 +224,7 @@ export function ClipSegments({ api, passId, stages, overrides, drafts, setDrafts
                   const startKey = keyOf(row.name, index, 'start');
                   const endKey = keyOf(row.name, index, 'end');
                   return (
-                    <li key={index} className="grid w-full grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-start gap-x-5 gap-y-2 text-small">
+                    <li key={index} className={`grid w-full grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-start gap-x-5 gap-y-2 rounded-lg px-3 py-2 text-small ${index % 2 === 0 ? 'bg-fill-2/60' : ''}`}>
                       <span className="flex items-center gap-2 pt-1 text-text-2">
                         Segment {index + 1}
                         <span className="text-caption text-text-3">{row.parts.some((ai) => sameRanges([ai], [part])) ? 'AI' : 'Yours'}</span>
