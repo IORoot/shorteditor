@@ -85,3 +85,26 @@ export function nudgeEdge(ranges: Range[], index: number, edge: 'start' | 'end',
   const moved = Math.round((ranges[index][edge] + direction * NUDGE) * 1000) / 1000;
   return dragEdge(ranges, index, edge, moved, length);
 }
+
+export type TypedEdge = { ok: true; ranges: Range[] } | { ok: false; reason: string };
+
+/**
+ * Sets one edge of a range to a typed time. Refused, with the reason to show next to the field, when the time is
+ * outside the clip, would overlap a neighbouring part, or would leave the part shorter than MIN_LENGTH.
+ */
+export function typeEdge(ranges: Range[], index: number, edge: 'start' | 'end', value: number, length: number): TypedEdge {
+  if (!Number.isFinite(value) || value < -TOLERANCE || value > length + TOLERANCE) {
+    return { ok: false, reason: `${formatTime(value)} is outside the clip. It runs from ${formatTime(0)} to ${formatTime(length)}.` };
+  }
+  const range = ranges[index];
+  const previousEnd = index > 0 ? ranges[index - 1].end : 0;
+  const nextStart = index < ranges.length - 1 ? ranges[index + 1].start : length;
+  if (edge === 'start') {
+    if (value < previousEnd - TOLERANCE) return { ok: false, reason: `That in point would overlap the part before it, which ends at ${formatTime(previousEnd)}.` };
+    if (value > range.end - MIN_LENGTH + TOLERANCE) return { ok: false, reason: `A part must be at least ${MIN_LENGTH} seconds long.` };
+  } else {
+    if (value > nextStart + TOLERANCE) return { ok: false, reason: `That out point would overlap the part after it, which starts at ${formatTime(nextStart)}.` };
+    if (value < range.start + MIN_LENGTH - TOLERANCE) return { ok: false, reason: `A part must be at least ${MIN_LENGTH} seconds long.` };
+  }
+  return { ok: true, ranges: ranges.map((item, position) => (position === index ? { ...item, [edge]: value } : item)) };
+}

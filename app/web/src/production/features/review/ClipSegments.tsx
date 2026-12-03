@@ -1,24 +1,140 @@
-import { clipRows } from '../../lib/clips';
-import { formatTime } from '../../lib/trims';
+import { useState } from 'react';
+import { Button } from '../../../shared/components/ui/Button';
+import type { ProductionApi } from '../../lib/api';
+import { clipRows, type ClipRow } from '../../lib/clips';
 import type { Pass, StageRun } from '../../lib/types';
+import { formatTime, nudgeEdge, parseTime, sameRanges, typeEdge, type Range } from '../../lib/trims';
 
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
 
 export interface ClipSegmentsProps {
+  api: Pick<ProductionApi, 'saveTrims' | 'resetTrims'>;
+  passId: number;
   stages: StageRun[];
   overrides: Pass['overrides'];
+  /** The card is running: its cuts cannot change until it stops. */
+  running: boolean;
+  /** Called after a save, so the card's data is read again. */
+  onSaved: () => void;
 }
 
-/** Every clip of the card with its segments, in m:ss.s. A clip shows the card's own cut when it has one, otherwise the AI's. Read only. */
-export function ClipSegments({ stages, overrides }: ClipSegmentsProps) {
+// the cut the card has saved for a clip: its own trims, or the AI's when it has none
+const savedOf = (row: ClipRow): Range[] => (row.trims.length > 0 ? row.trims : row.parts);
+
+interface PointProps {
+  clip: string;
+  number: number;
+  edge: 'start' | 'end';
+  text: string;
+  error: string | null;
+  locked: boolean;
+  onNudge: (direction: 1 | -1) => void;
+  onType: (text: string) => void;
+  onCommit: () => void;
+}
+
+/** One in or out point: a typed m:ss.s field with minus and plus buttons that move it a tenth of a second. */
+function Point({ clip, number, edge, text, error, locked, onNudge, onType, onCommit }: PointProps) {
+  const kind = edge === 'start' ? 'In' : 'Out';
+  const where = `${clip} segment ${number}`;
+  return (
+    <span className="flex flex-col gap-1">
+      <span className="flex items-center gap-1.5">
+        <span className="mr-1 text-caption text-text-3">{kind}</span>
+        <button type="button" aria-label={`Minus 0.1 second, ${kind.toLowerCase()} point, ${where}`} disabled={locked} onClick={() => onNudge(-1)} className="size-7 rounded-full bg-fill-2 text-small font-semibold text-text-2 hover:bg-fill-3 disabled:opacity-50">-</button>
+        <input
+          aria-label={`${kind} point, ${where}`}
+          value={text}
+          disabled={locked}
+          onChange={(event) => onType(event.target.value)}
+          onBlur={onCommit}
+          onKeyDown={(event) => { if (event.key === 'Enter') onCommit(); }}
+          className="w-20 rounded-[8px] border-0 bg-fill-2 px-2 py-1 text-center text-small tabular-nums text-base-content disabled:opacity-50"
+        />
+        <button type="button" aria-label={`Plus 0.1 second, ${kind.toLowerCase()} point, ${where}`} disabled={locked} onClick={() => onNudge(1)} className="size-7 rounded-full bg-fill-2 text-small font-semibold text-text-2 hover:bg-fill-3 disabled:opacity-50">+</button>
+      </span>
+      {error ? <span role="alert" className="text-caption text-bad">{error}</span> : null}
+    </span>
+  );
+}
+
+/**
+ * Every clip of the card with its segments, in m:ss.s. A clip shows the card's own cut when it has one, otherwise the AI's.
+ * Points are typed or nudged into a draft; Save stores only the clips that changed, without re-rendering.
+ */
+export function ClipSegments({ api, passId, stages, overrides, running, onSaved }: ClipSegmentsProps) {
   const rows = clipRows(stages, overrides);
+  const [drafts, setDrafts] = useState<Record<string, Range[]>>({});
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const locked = running || busy;
+
+  const partsOf = (row: ClipRow): Range[] => drafts[row.name] ?? savedOf(row);
+  const changed = rows.filter((row) => !sameRanges(partsOf(row), savedOf(row)));
+  const keyOf = (clip: string, index: number, edge: 'start' | 'end') => `${clip}|${index}|${edge}`;
+
+  // the point's text and error are dropped once the point itself changes
+  const forget = (key: string) => {
+    setTyped((current) => { const next = { ...current }; delete next[key]; return next; });
+    setErrors((current) => { const next = { ...current }; delete next[key]; return next; });
+  };
+
+  const setPart = (row: ClipRow, next: Range[]) => setDrafts((current) => ({ ...current, [row.name]: next }));
+
+  const nudge = (row: ClipRow, index: number, edge: 'start' | 'end', direction: 1 | -1) => {
+    forget(keyOf(row.name, index, edge));
+    setPart(row, nudgeEdge(partsOf(row), index, edge, direction, row.length));
+  };
+
+  const commit = (row: ClipRow, index: number, edge: 'start' | 'end') => {
+    const key = keyOf(row.name, index, edge);
+    const text = typed[key];
+    if (text === undefined) return;
+    const parsed = parseTime(text);
+    const result = parsed.ok ? typeEdge(partsOf(row), index, edge, parsed.seconds, row.length) : parsed;
+    if (!result.ok) {
+      setErrors((current) => ({ ...current, [key]: result.reason }));
+      return;
+    }
+    forget(key);
+    setPart(row, result.ranges);
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setSaveError(null);
+    try {
+      for (const row of changed) {
+        const parts = partsOf(row);
+        // a cut the same as the AI's is not a trim of the card's own, so it is reset rather than saved
+        if (sameRanges(parts, row.parts)) await api.resetTrims(passId, row.name);
+        else await api.saveTrims(passId, row.name, parts);
+      }
+      setDrafts({});
+      setTyped({});
+      setErrors({});
+      onSaved();
+    } catch (failure) {
+      setSaveError(failure instanceof Error ? failure.message : 'The cuts could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section aria-label="Clips and segments" className="flex min-w-0 flex-col gap-4 rounded-[20px] bg-surface px-6 py-4">
-      <h2 className={LABEL}>Clips and segments</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className={LABEL}>Clips and segments</h2>
+        <Button disabled={locked || changed.length === 0} onClick={() => void save()}>Save</Button>
+      </div>
+      {running ? <p className="text-small text-text-3">The cuts can change when the card stops.</p> : null}
+      {saveError ? <p role="alert" className="text-caption text-bad">{saveError}</p> : null}
       {rows.length === 0 ? <p className="text-small text-text-3">No clips have been scanned yet.</p> : null}
       {rows.map((row) => {
         const own = row.trims.length > 0;
-        const parts = own ? row.trims : row.parts;
+        const parts = partsOf(row);
         return (
           <div key={row.name} className="flex min-w-0 flex-col gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -28,14 +144,20 @@ export function ClipSegments({ stages, overrides }: ClipSegmentsProps) {
             {parts.length === 0 ? (
               <p className="text-small text-text-3">{row.found === 'waiting' ? 'Waiting for the AI to find segments' : 'No segments'}</p>
             ) : (
-              <ul className="flex flex-col gap-1.5">
-                {parts.map((part, index) => (
-                  <li key={index} className="flex flex-wrap items-center gap-x-5 gap-y-1 text-small tabular-nums">
-                    <span className="w-20 text-text-2">Segment {index + 1}</span>
-                    <span><span className="mr-1.5 text-caption text-text-3">In</span>{formatTime(part.start)}</span>
-                    <span><span className="mr-1.5 text-caption text-text-3">Out</span>{formatTime(part.end)}</span>
-                  </li>
-                ))}
+              <ul className="flex flex-col gap-2">
+                {parts.map((part, index) => {
+                  const startKey = keyOf(row.name, index, 'start');
+                  const endKey = keyOf(row.name, index, 'end');
+                  return (
+                    <li key={index} className="flex flex-wrap items-start gap-x-5 gap-y-2 text-small">
+                      <span className="w-20 pt-1 text-text-2">Segment {index + 1}</span>
+                      <Point clip={row.name} number={index + 1} edge="start" text={typed[startKey] ?? formatTime(part.start)} error={errors[startKey] ?? null} locked={locked}
+                        onNudge={(direction) => nudge(row, index, 'start', direction)} onType={(text) => setTyped((current) => ({ ...current, [startKey]: text }))} onCommit={() => commit(row, index, 'start')} />
+                      <Point clip={row.name} number={index + 1} edge="end" text={typed[endKey] ?? formatTime(part.end)} error={errors[endKey] ?? null} locked={locked}
+                        onNudge={(direction) => nudge(row, index, 'end', direction)} onType={(text) => setTyped((current) => ({ ...current, [endKey]: text }))} onCommit={() => commit(row, index, 'end')} />
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

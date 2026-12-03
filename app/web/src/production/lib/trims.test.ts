@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRange, dragEdge, formatTime, isWhole, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, MIN_LENGTH } from './trims';
+import { addRange, dragEdge, formatTime, isWhole, nudgeEdge, parseTime, removeRange, sameRanges, seconds, sortRanges, typeEdge, MIN_LENGTH } from './trims';
 
 const LENGTH = 10;
 
@@ -78,5 +78,30 @@ describe('time text and nudges', () => {
     expect(nudgeEdge(ranges, 0, 'end', 1, LENGTH)[0].end).toBeCloseTo(2.1, 5);
     expect(nudgeEdge([{ start: 1, end: 2 }, { start: 2, end: 3 }], 0, 'end', 1, LENGTH)[0].end).toBe(2);
     expect(nudgeEdge([{ start: 1, end: 1.1 }], 0, 'end', -1, LENGTH)[0].end).toBeCloseTo(1.1, 5);
+  });
+
+  it('sets an edge to a typed time when it is inside the clip, clear of its neighbours and long enough', () => {
+    const ranges = [{ start: 1, end: 2 }, { start: 4, end: 6 }];
+    expect(typeEdge(ranges, 1, 'start', 4.5, LENGTH)).toEqual({ ok: true, ranges: [{ start: 1, end: 2 }, { start: 4.5, end: 6 }] });
+    expect(typeEdge(ranges, 0, 'end', 3, LENGTH)).toEqual({ ok: true, ranges: [{ start: 1, end: 3 }, { start: 4, end: 6 }] });
+  });
+
+  it('refuses a typed time outside the clip, with the reason', () => {
+    const result = typeEdge([{ start: 1, end: 2 }], 0, 'end', 12, LENGTH);
+    expect(result.ok).toBe(false);
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('outside the clip') });
+    expect(typeEdge([{ start: 1, end: 2 }], 0, 'start', -0.5, LENGTH).ok).toBe(false);
+  });
+
+  it('refuses a typed time that overlaps a neighbouring part, with the reason', () => {
+    const ranges = [{ start: 1, end: 2 }, { start: 4, end: 6 }];
+    expect(typeEdge(ranges, 1, 'start', 1.5, LENGTH)).toMatchObject({ ok: false, reason: expect.stringContaining('overlap') });
+    expect(typeEdge(ranges, 0, 'end', 5, LENGTH)).toMatchObject({ ok: false, reason: expect.stringContaining('overlap') });
+  });
+
+  it('refuses a typed time that leaves a part shorter than the minimum, with the reason', () => {
+    const result = typeEdge([{ start: 1, end: 2 }], 0, 'end', 1.05, LENGTH);
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining(`${MIN_LENGTH}`) });
+    expect(typeEdge([{ start: 1, end: 2 }], 0, 'start', 2, LENGTH).ok).toBe(false);
   });
 });
