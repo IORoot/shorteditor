@@ -158,13 +158,13 @@ export function RenderTimeline({ passId, stages, overrides, drafts, onDraft, onD
                   aria-label={`Action clip ${clockLabel(part.start)}–${clockLabel(part.end)}`}
                   title={`${clockLabel(part.start)}–${clockLabel(part.end)}`}
                   style={{ left: `${percentOf(part.start, video.length)}%`, width: `${percentOf(part.end - part.start, video.length)}%`, minWidth: 4 }}
-                  className={`absolute bottom-0 top-0 overflow-hidden rounded-md border-2 border-accent bg-accent-soft ${disabled ? '' : 'cursor-grab'}`}
+                  className={`absolute bottom-0 top-0 overflow-hidden rounded-md border-2 border-accent bg-accent-soft ${disabled ? '' : 'cursor-move'}`}
                 >
                   <img src={stillUrl(passId, video.name, part.start)} alt="" loading="lazy" draggable={false} className="pointer-events-none h-full w-full object-cover" />
                   {disabled ? null : (
                     <>
-                      <span data-edge="start" data-index={at} title="Drag to move the in point" className="absolute bottom-0 left-0 top-0 w-2.5 cursor-ew-resize bg-accent" />
-                      <span data-edge="end" data-index={at} title="Drag to move the out point" className="absolute bottom-0 right-0 top-0 w-2.5 cursor-ew-resize bg-accent" />
+                      <span data-edge="start" data-index={at} title="Drag to move the in point" style={{ cursor: 'ew-resize' }} className="absolute bottom-0 left-0 top-0 w-2.5 bg-accent hover:bg-text" />
+                      <span data-edge="end" data-index={at} title="Drag to move the out point" style={{ cursor: 'ew-resize' }} className="absolute bottom-0 right-0 top-0 w-2.5 bg-accent hover:bg-text" />
                     </>
                   )}
                 </div>
