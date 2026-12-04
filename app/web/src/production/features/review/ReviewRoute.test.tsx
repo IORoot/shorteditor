@@ -364,7 +364,7 @@ describe('ReviewRoute', () => {
       cards: vi.fn().mockResolvedValue([card]),
       approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom: vi.fn(),
       exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
-      queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims, source: '' }),
+      cuts: vi.fn().mockResolvedValue([]), queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims, source: '' }),
       pipelines: vi.fn().mockResolvedValue([]),
       outputUrl: (id: number) => `/api/production/passes/${id}/output`,
       clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
@@ -389,7 +389,7 @@ describe('ReviewRoute', () => {
       cards: vi.fn().mockResolvedValue([card]),
       approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom: vi.fn(),
       exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
-      queuedExport: vi.fn().mockResolvedValue(queued),
+      cuts: vi.fn().mockResolvedValue([]), queuedExport: vi.fn().mockResolvedValue(queued),
       pipelines: vi.fn().mockResolvedValue([]),
       outputUrl: (id: number) => `/api/production/passes/${id}/output`,
       clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
@@ -422,7 +422,7 @@ describe('ReviewRoute', () => {
       cards: vi.fn().mockResolvedValue([card]),
       approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom,
       exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
-      queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims: null, source: null }),
+      cuts: vi.fn().mockResolvedValue([]), queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims: null, source: null }),
       pipelines: vi.fn().mockResolvedValue([]),
       outputUrl: (id: number) => `/api/production/passes/${id}/output`,
       clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
@@ -441,7 +441,7 @@ describe('ReviewRoute', () => {
     await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true));
   });
 
-  it('rolls a sent card back to its previous cut through the repost path, and asks first like a repost', async () => {
+  it('rolls a sent card back to the cut chosen from its list, through the repost path, and asks first like a repost', async () => {
     const stages = [
       { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 6, clips: [{ name: 'class_01.mp4', start: 0, end: 6, length: 6 }] } },
       { key: 'apply_trims', title: 'Apply my trims', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 1, clips: [{ name: 'class_01.mp4', start: 1, end: 3, length: 2 }] } },
@@ -453,9 +453,13 @@ describe('ReviewRoute', () => {
     const rerunFrom = vi.fn()
       .mockRejectedValueOnce(new Error('This run replaces the video on 2 channels queued in Postiz. Only the video changes'))
       .mockResolvedValue({});
+    const cuts = [
+      { id: 2, current: true, restorable: false, trimmedClips: 1, source: '', madeAt: '2026-11-20T10:00:00Z' },
+      { id: 1, current: false, restorable: true, trimmedClips: 0, source: '', madeAt: '2026-11-19T10:00:00Z' },
+    ];
     const api = {
       cards: vi.fn().mockResolvedValue([card]),
-      approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom,
+      approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom, cuts: vi.fn().mockResolvedValue(cuts),
       exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
       queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims: {}, source: '' }),
       pipelines: vi.fn().mockResolvedValue([]),
@@ -466,14 +470,16 @@ describe('ReviewRoute', () => {
       passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Roll back to the previous cut' }));
+    const list = await screen.findByRole('region', { name: 'Cuts' });
+    expect(within(list).getByText('In use')).toBeInTheDocument();
+    fireEvent.click(within(list).getByRole('button', { name: 'Roll back to cut 1' }));
     const ask = await screen.findByRole('dialog', { name: 'Replace the video in Postiz?' }, { timeout: 4000 });
-    expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, false, undefined, true);
+    expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, false, undefined, 1);
     fireEvent.click(within(ask).getByRole('button', { name: 'Replace in Postiz' }));
-    await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true, undefined, true));
+    await waitFor(() => expect(rerunFrom).toHaveBeenLastCalledWith(11, 1, true, undefined, 1));
   });
 
-  it('offers no roll back when the card keeps no previous cut', async () => {
+  it('offers no roll back when the card keeps no earlier cut', async () => {
     const stages = [
       { key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 6, clips: [{ name: 'class_01.mp4', start: 0, end: 6, length: 6 }] } },
       { key: 'apply_trims', title: 'Apply my trims', status: 'done', startedAt: '2026-11-20T10:00:00Z', finishedAt: null, details: { kind: 'clips', total: 1, clips: [{ name: 'class_01.mp4', start: 1, end: 3, length: 2 }] } },
@@ -486,7 +492,7 @@ describe('ReviewRoute', () => {
       cards: vi.fn().mockResolvedValue([card]),
       approve: vi.fn(), runAgain: vi.fn(), resolve: vi.fn(), cardActions: vi.fn(), rerunFrom: vi.fn(),
       exportRecord: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued' }),
-      queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims: {}, source: '' }),
+      cuts: vi.fn().mockResolvedValue([]), queuedExport: vi.fn().mockResolvedValue({ kind: 'post', status: 'queued', trims: {}, source: '' }),
       pipelines: vi.fn().mockResolvedValue([]),
       outputUrl: (id: number) => `/api/production/passes/${id}/output`,
       clipUrl: (id: number, clip: string) => `/api/production/passes/${id}/clip?clip=${clip}`,
@@ -496,7 +502,7 @@ describe('ReviewRoute', () => {
     };
     render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
     expect(await screen.findByRole('button', { name: 'Repost' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Roll back to the previous cut' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Roll back to cut/ })).toBeNull();
   });
 
 });

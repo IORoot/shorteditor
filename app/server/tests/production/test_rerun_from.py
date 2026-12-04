@@ -13,7 +13,7 @@ from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
 from collector_server.production.output_paths import output_paths
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository, RunRepository
-from collector_server.production.runner import ROLLBACK, PassRunner, previous_cut_path
+from collector_server.production.runner import ROLLBACK, PassRunner, archived_cuts
 from collector_server.production.schema import ensure_schema
 from collector_server.production.postiz_client import PostizError
 from collector_server.production.service import ProductionService, StateError
@@ -455,7 +455,7 @@ def test_a_stale_post_iz_choice_is_cleared_when_the_card_is_run_from_a_stage(rep
     assert "choice" not in replaceable.passes.get(replaceable.card.id).overrides.get("postiz_export", {})
 
 
-# ---- one previous cut version, kept for a rollback by reposting it
+# ---- earlier cuts, kept for a rollback by reposting one of them
 
 
 def _output_dir(env):
@@ -464,7 +464,9 @@ def _output_dir(env):
 
 
 def _previous(env):
-    return previous_cut_path(_output_dir(env))
+    """The newest earlier cut the card keeps, or None when it keeps none."""
+    kept = archived_cuts(_output_dir(env))
+    return kept[0]["path"] if kept else None
 
 
 def _read(path):
@@ -493,27 +495,44 @@ def test_the_board_card_says_whether_it_keeps_a_previous_cut(chain):
     assert _board_card(chain).has_previous_cut is True
 
 
-def test_a_re_cut_keeps_the_last_cut_as_the_previous_version(chain):
+def test_a_re_cut_keeps_the_last_cut_as_an_earlier_cut(chain):
     chain.post.fail = False
     chain.run()
     chain.service.rerun_from(chain.card.id, 2)
     done = chain.run()
     assert done.status == "approved"
-    assert os.path.basename(_previous(chain)) == "previous-cut.mp4"
+    assert os.path.basename(_previous(chain)) == "cut-1.mp4"
     assert _read(_previous(chain)) == b"joined-1"
     assert _read(done.output.path) == b"joined-2"
 
 
-def test_a_second_re_cut_drops_the_older_previous_version(chain):
+def test_every_earlier_cut_is_kept_newest_first(chain):
     chain.post.fail = False
     chain.run()
     chain.service.rerun_from(chain.card.id, 2)
     chain.run()
     chain.service.rerun_from(chain.card.id, 2)
     chain.run()
-    kept = os.listdir(os.path.dirname(_previous(chain)))
-    assert [name for name in kept if name.startswith("previous-cut.")] == ["previous-cut.mp4"]
-    assert _read(_previous(chain)) == b"joined-2"
+    kept = archived_cuts(_output_dir(chain))
+    assert [cut["id"] for cut in kept] == [2, 1]
+    assert _read(kept[0]["path"]) == b"joined-2"
+    assert _read(kept[1]["path"]) == b"joined-1"
+
+
+def test_the_cuts_list_marks_the_one_in_use_and_lists_the_earlier_ones(chain):
+    chain.post.fail = False
+    chain.run()
+    chain.service.rerun_from(chain.card.id, 2)
+    chain.run()
+    cuts = chain.service.list_cuts(chain.card.id)
+    assert [(cut.id, cut.current, cut.restorable) for cut in cuts] == [(2, True, False), (1, False, True)]
+
+
+def test_a_rollback_to_a_cut_that_is_not_kept_is_refused(chain):
+    chain.post.fail = False
+    chain.run()
+    with pytest.raises(StateError, match="no longer kept"):
+        chain.service.rerun_from(chain.card.id, 2, cut_id=99)
 
 
 def test_a_run_from_after_the_cut_leaves_the_previous_version_alone(chain):
@@ -645,7 +664,7 @@ def test_a_run_from_the_start_keeps_the_previous_cut_for_a_rollback(sent):
     assert sent.service.rerun_from(sent.card.id, 0, confirm=True).status == "queued"
     assert sent.run().status == "approved"  # joined-2
     assert _read(_previous(sent)) == b"joined-1"
-    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, cut_id=1).status == "queued"
     assert sent.run().status == "approved"
     assert _read(sent.passes.get(sent.card.id).output.path) == b"joined-1"
 
@@ -665,8 +684,8 @@ def test_a_rollback_reposts_the_previous_cut_through_the_repost_path(sent):
 
     sent.client.upload = record_upload
     with pytest.raises(StateError, match="replaces the video on"):
-        sent.service.rerun_from(sent.card.id, 2, confirm=False, previous_cut=True)
-    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+        sent.service.rerun_from(sent.card.id, 2, confirm=False, cut_id=1)
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, cut_id=1).status == "queued"
     assert sent.run().status == "approved"
     assert sent.join.runs == 0
     assert uploaded == [b"joined-1"]
@@ -679,7 +698,7 @@ def test_a_rollback_records_the_duration_of_the_restored_cut(sent):
     sent.run()  # joined-1, 1 second
     _repost(sent)  # joined-2, 2 seconds
     assert sent.run().status == "approved"
-    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, cut_id=1).status == "queued"
     assert sent.run().status == "approved"
     rolled_back = sent.passes.get(sent.card.id).output
     assert _read(rolled_back.path) == b"joined-1"
@@ -700,7 +719,7 @@ def test_a_rollback_records_the_restored_cut_on_the_new_record(sent):
     _set_cut(sent, CUT_B, "b.mp4")
     assert sent.service.rerun_from(sent.card.id, 2, confirm=True).status == "queued"
     assert sent.run().status == "approved"  # cut B is posted
-    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True).status == "queued"
+    assert sent.service.rerun_from(sent.card.id, 2, confirm=True, cut_id=1).status == "queued"
     assert sent.run().status == "approved"
     record = sent.exports.for_card(sent.card.id)
     assert (record.trims, record.source) == (CUT_A, "a.mp4")  # the posts show cut A, so the record stores cut A
@@ -713,15 +732,15 @@ def test_a_rollback_needs_the_previous_cut_trims_to_be_saved_with_it(sent):
     _set_cut(sent, CUT_B, "b.mp4")
     sent.service.rerun_from(sent.card.id, 2, confirm=True)
     sent.run()
-    os.remove(os.path.join(os.path.dirname(_previous(sent)), "previous-cut-recipe.json"))
+    os.remove(os.path.join(os.path.dirname(_previous(sent)), "cut-1.json"))
     with pytest.raises(StateError, match="trims"):
-        sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True)
+        sent.service.rerun_from(sent.card.id, 2, confirm=True, cut_id=1)
 
 
 def test_a_rollback_needs_a_previous_cut(sent):
     sent.run()
-    with pytest.raises(StateError, match="no previous cut"):
-        sent.service.rerun_from(sent.card.id, 2, confirm=True, previous_cut=True)
+    with pytest.raises(StateError, match="no longer kept"):
+        sent.service.rerun_from(sent.card.id, 2, confirm=True, cut_id=1)
 
 
 @pytest.fixture

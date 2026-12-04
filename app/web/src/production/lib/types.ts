@@ -311,3 +311,18 @@ export interface BulkResult {
   created: Batch[];
   skipped: PreviewItem[];
 }
+
+/** One cut a card keeps: the one it uses now, or an earlier one a rollback can restore. */
+export interface CutEntry {
+  /** null for the current cut when it was made before ids were kept. */
+  id: number | null;
+  /** The cut the card uses now. */
+  current: boolean;
+  /** Made with its trims saved, so it can be rolled back to. */
+  restorable: boolean;
+  /** Clips with their own trims in this cut. */
+  trimmedClips: number;
+  /** The card's source video; '' is every video. */
+  source: string | null;
+  madeAt: string | null;
+}

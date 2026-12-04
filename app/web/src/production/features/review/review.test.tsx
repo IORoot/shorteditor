@@ -189,7 +189,7 @@ describe('ReviewPage layout', () => {
 
   it('puts Repost for a sent card in the right column, enabled only when the cut changed', () => {
     const onRepost = vi.fn();
-    drawer({ timeline, repost: { changed: true, onRepost } });
+    drawer({ timeline, repost: { changed: true, onRepost, cuts: [], onRollBack: vi.fn() } });
     const aside = screen.getByRole('complementary', { name: 'Output' });
     fireEvent.click(within(aside).getByRole('button', { name: 'Repost' }));
     expect(onRepost).toHaveBeenCalledTimes(1);

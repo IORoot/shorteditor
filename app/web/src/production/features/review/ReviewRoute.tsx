@@ -21,7 +21,7 @@ type Cuts = Record<string, Range[]>;
 const HISTORY_LIMIT = 100;
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cards' | 'approve' | 'rerunFrom' | 'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
+  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cuts' | 'cards' | 'approve' | 'rerunFrom' |'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -66,6 +66,8 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const exported = useLoad(async () => api.exportRecord(cardId), [cardId, card?.status]);
   // the newest record that queued posts: the cut a repost is compared against
   const queued = useLoad(async () => api.queuedExport(cardId), [cardId, card?.status]);
+  // the cuts the card keeps, for the repost panel's list: the one in use and the earlier ones to roll back to
+  const cuts = useLoad(async () => api.cuts(cardId), [cardId, card?.status]);
   // the batch gives the middle crumb, and the pass gives the stages, the timeline and the clips
   const live = usePassLive(api, card);
   // the stage whose settings modal is open on this card
@@ -175,19 +177,20 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   // undefined until the queued record is read; null when the card has none, which counts as changed
   const baseline = queued.state.status === 'ready' ? queued.state.data : undefined;
   const cutChanged = baseline !== undefined && live.pass ? baseline === null || !sameCut(live.pass.overrides, baseline) : false;
-  // Roll back reposts the card's previous cut from Apply my trims, through the same confirmation and result path as a repost.
-  const rollBack = async () => {
+  // Roll back reposts the chosen earlier cut from Apply my trims, through the same confirmation and result path as a repost.
+  const rollBack = async (cutId: number) => {
     if (!card) return;
     await maybeReplace(
-      () => api.rerunFrom(card.passId, trimsIndex, false, undefined, true),
-      (confirm) => api.rerunFrom(card.passId, trimsIndex, confirm, undefined, true),
+      () => api.rerunFrom(card.passId, trimsIndex, false, undefined, cutId),
+      (confirm) => api.rerunFrom(card.passId, trimsIndex, confirm, undefined, cutId),
     );
   };
   const repost = sent && card && trimsIndex >= 0
     ? {
       changed: cutChanged,
       onRepost: () => void runFrom(trimsIndex),
-      onRollBack: card.hasPreviousCut ? () => void rollBack() : undefined,
+      cuts: cuts.state.status === 'ready' ? cuts.state.data : [],
+      onRollBack: (cutId: number) => void rollBack(cutId),
     }
     : undefined;
   // the open clip's parts and selection, held here so its player (top panel) and its settings (right column) can sit apart
