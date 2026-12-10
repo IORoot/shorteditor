@@ -13,6 +13,7 @@ from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepositor
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
 from .model_catalog import ModelCatalog, ModelSuggestions
 from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository
+from .proxy_cache import ProxyCache, ProxyCacheCleared, ProxyCacheStats
 from .proposal_queue import AddAsNewTag, ApprovalChoice, BadProposalCursor, ProposalNotFound, ProposalPage, ProposalQueue, RewriteTo, UseSuggestion
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .review_queue import BadCursor, NotWaitingForReview, ReviewPage, ReviewQueue
@@ -71,6 +72,8 @@ class OptionsChange(CamelModel):
     video_frame_mode: object = None  # "spread" or "single"; anything else is refused with a 400 when applied
     video_frame_count: int | None = None
     video_frame_position: object = None  # a number from 0 to 100; anything else is refused with a 400 when applied
+    video_input: object = None  # "frames" or "proxy"; anything else is refused with a 400 when applied
+    proxy_quality: object = None  # "low", "medium" or "high"; anything else is refused with a 400 when applied
     model: object = None  # text; null or empty clears the choice; leaving it out keeps it. Anything else is refused with a 400 when applied.
 
 
@@ -94,7 +97,7 @@ class OptionsView(TaggingOptions):
 
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
-    review: ReviewQueue, proposals: ProposalQueue,
+    review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -191,6 +194,7 @@ def build_tagging_router(
             options.update(
                 max_tags=change.max_tags, image_max_edge=change.image_max_edge, threshold=change.threshold, model=change.model,
                 video_frame_mode=change.video_frame_mode, video_frame_count=change.video_frame_count, video_frame_position=change.video_frame_position,
+                video_input=change.video_input, proxy_quality=change.proxy_quality,
                 clear_model="model" in change.model_fields_set and change.model is None,
             )
         except InvalidOption as error:
@@ -262,6 +266,14 @@ def build_tagging_router(
     @router.post("/review/{file_id}/{tag_id}/reject", response_model=ReviewTotal)
     def reject(file_id: int, tag_id: int) -> ReviewTotal:
         return _review_one(review.reject, file_id, tag_id)
+
+    @router.get("/proxies", response_model=ProxyCacheStats)
+    def proxy_cache() -> ProxyCacheStats:
+        return proxies.stats()
+
+    @router.delete("/proxies", response_model=ProxyCacheCleared)
+    def clear_proxy_cache() -> ProxyCacheCleared:
+        return proxies.clear()
 
     @router.get("/models", response_model=ModelSuggestions)
     def list_models() -> ModelSuggestions:

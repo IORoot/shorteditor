@@ -27,6 +27,7 @@ export function confidenceText(confidence: number): string {
 export function inputSummary(settings: Record<string, unknown>): string | null {
   if (settings.kind !== 'video') return null;
   if (settings.mode === 'spread' && typeof settings.frames === 'number') return `${settings.frames} frames`;
+  if (settings.mode === 'proxy' && typeof settings.quality === 'string') return `${settings.quality} quality proxy`;
   if (settings.mode === 'single' && typeof settings.position === 'number') return `frame at ${settings.position}%`;
   return null;
 }

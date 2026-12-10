@@ -93,6 +93,12 @@ export interface FileQuery {
 
 export type VideoFrameMode = 'spread' | 'single';
 
+/** What a video is sent to the model as: sampled frames, or a low-resolution proxy of the whole video. */
+export type VideoInput = 'frames' | 'proxy';
+
+/** How small a proxy video is made. */
+export type ProxyQuality = 'low' | 'medium' | 'high';
+
 export interface TaggingOptions {
   /** The most tags kept on one file. */
   maxTags: number;
@@ -106,6 +112,10 @@ export interface TaggingOptions {
   videoFrameCount: number;
   /** In `single` mode, how far through the video the frame is taken, in percent from 0 to 100. */
   videoFramePosition: number;
+  /** What a video is sent as. `frames` uses the `videoFrame*` options; `proxy` sends a low-resolution copy of the whole video made at `proxyQuality`. */
+  videoInput: VideoInput;
+  /** How small the proxy is made: low is 240 px tall at 4 frames a second, medium 360 at 6, high 480 at 8. */
+  proxyQuality: ProxyQuality;
   /** The OpenRouter model id chosen for tagging. Null means no choice: the pipeline's model (`defaultModel`) is used. */
   model: string | null;
   /** The model used while none is chosen: the one the pipeline uses. */
@@ -116,6 +126,19 @@ export interface TaggingOptions {
 export interface VisionModel {
   id: string;
   name: string;
+  /** Whether OpenRouter lists the model as taking video, which a proxy needs. */
+  video: boolean;
+}
+
+/** The proxy videos kept for tagging. */
+export interface ProxyCacheStats {
+  count: number;
+  bytes: number;
+}
+
+export interface ProxyCacheCleared {
+  removed: number;
+  bytes: number;
 }
 
 export interface ModelSuggestions {
@@ -292,6 +315,16 @@ export class TaggingApi extends HttpClient {
   /** Vision models to suggest for tagging, from OpenRouter or a short built-in list. */
   models(): Promise<ModelSuggestions> {
     return this.request<ModelSuggestions>(`${BASE}/models`);
+  }
+
+  /** How many proxy videos are kept, and their size on disk. */
+  proxyCache(): Promise<ProxyCacheStats> {
+    return this.request<ProxyCacheStats>(`${BASE}/proxies`);
+  }
+
+  /** Removes every proxy video that is kept. The originals are never touched. */
+  clearProxyCache(): Promise<ProxyCacheCleared> {
+    return this.request<ProxyCacheCleared>(`${BASE}/proxies`, { method: 'DELETE' });
   }
 
   changeOptions(change: TaggingOptionsChange): Promise<TaggingOptions> {

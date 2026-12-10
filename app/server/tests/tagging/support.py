@@ -5,6 +5,8 @@ import os
 import shutil
 import struct
 import subprocess
+import tempfile
+import uuid
 import zlib
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from collector_server.shared.openrouter import VisionModel
 from collector_server.tagging.model_catalog import ModelCatalog
 from collector_server.tagging.options_repository import TaggingOptionsRepository
 from collector_server.tagging.proposal_queue import ProposalQueue
+from collector_server.tagging.proxy_cache import ProxyCache
 from collector_server.tagging.review_queue import ReviewQueue
 from collector_server.tagging.tag_repository import TagRepository
 from collector_server.tagging.tagger import Tagger
@@ -48,15 +51,24 @@ class FakeSend:
     def image_url(self) -> str:
         return self.calls[-1][1][0]["content"][1]["image_url"]["url"]
 
+    def video_url(self) -> str:
+        return self.calls[-1][1][0]["content"][1]["video_url"]["url"]
 
-def make_client(db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None, models: ModelCatalog | None = None) -> TestClient:
+
+def make_client(
+    db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None, models: ModelCatalog | None = None,
+    proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None,
+) -> TestClient:
+    """The Tagging API over a database. proxy_folder is where proxies are kept (a new folder name in the temporary folder when not given, made only if a proxy is)."""
     folders, files, tags, options = TaggingFolderRepository(db), FileRepository(db), tags or TagRepository(db), TaggingOptionsRepository(db)
     clock = SystemClock()
-    ffmpeg = FfmpegRunner(LocalWorker(), lambda line: None)
-    proposals = ProposalQueue(db, tags)
-    tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, send=send or FakeSend(), key=lambda: key, model=lambda: model)
+    ffmpeg = ffmpeg or FfmpegRunner(LocalWorker(), lambda line: None)
+    proxies = ProxyCache(str(proxy_folder or os.path.join(tempfile.gettempdir(), f"proxies-{uuid.uuid4().hex}")), db)  # a folder made only when a proxy is
+    proposals = ProposalQueue(db, tags, proxies=proxies)
+    tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, proxies, send=send or FakeSend(), key=lambda: key, model=lambda: model)
     app = FastAPI()
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock), ReviewQueue(db), proposals))
+    catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies))
     return TestClient(app)
 
 

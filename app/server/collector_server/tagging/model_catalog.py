@@ -9,7 +9,7 @@ from collector_server.shared.openrouter import OpenRouterError, VisionModel
 
 CACHE_FOR = timedelta(hours=1)
 FALLBACK_MODELS = [
-    VisionModel(id="nvidia/nemotron-3.5-super-vl", name="NVIDIA Nemotron 3.5 Super VL"),
+    VisionModel(id="nvidia/nemotron-3.5-super-vl", name="NVIDIA Nemotron 3.5 Super VL", video=True),
 ]
 FALLBACK_NOTE = "The live list of models could not be loaded, so only a short built-in list is shown. You can still type any model id."
 

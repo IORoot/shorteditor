@@ -37,7 +37,7 @@ def tag(client, file_id):
 # Option storage
 
 def test_the_model_option_starts_empty_and_shows_what_the_pipeline_model_is(db):
-    assert make_client(db, model="pipe/model").get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "defaultModel": "pipe/model"}
+    assert make_client(db, model="pipe/model").get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "defaultModel": "pipe/model"}
 
 
 def test_the_model_can_be_set_and_is_kept_with_the_other_options(db):
@@ -193,7 +193,7 @@ def test_an_empty_live_list_also_falls_back(clock):
 def test_the_models_endpoint_answers_with_the_suggestions(db, clock):
     fetch = FakeFetch([VisionModel(id="a/b", name="A B")])
     client = make_client(db, models=catalog(fetch, clock))
-    assert client.get(MODELS).json() == {"models": [{"id": "a/b", "name": "A B"}], "note": None}
+    assert client.get(MODELS).json() == {"models": [{"id": "a/b", "name": "A B", "video": False}], "note": None}
 
 
 def test_the_models_endpoint_does_not_fail_when_the_list_cannot_be_loaded(db, clock):
@@ -207,3 +207,13 @@ def test_the_models_endpoint_does_not_fail_when_the_list_cannot_be_loaded(db, cl
 def test_an_unexpected_fetch_failure_also_falls_back(db, clock):
     client = make_client(db, models=catalog(FakeFetch(error=ValueError("bad")), clock))
     assert client.get(MODELS).status_code == 200
+
+
+def test_the_models_endpoint_says_which_models_take_video(db, clock):
+    fetch = FakeFetch([VisionModel(id="a/b", name="A B", video=True), VisionModel(id="c/d", name="C D")])
+    assert [(m["id"], m["video"]) for m in make_client(db, models=catalog(fetch, clock)).get(MODELS).json()["models"]] == [("a/b", True), ("c/d", False)]
+
+
+def test_the_built_in_default_model_is_known_to_take_video(clock):
+    first = catalog(FakeFetch(error=OpenRouterError("x")), clock).suggestions()
+    assert [(m.id, m.video) for m in first.models] == [("nvidia/nemotron-3.5-super-vl", True)]

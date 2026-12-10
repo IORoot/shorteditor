@@ -5,6 +5,8 @@ import unicodedata
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
+from .proxy_video import DEFAULT_PROXY_QUALITY, PROXY_QUALITIES
+
 MAX_TAGS_RANGE = (1, 20)
 IMAGE_MAX_EDGE_RANGE = (256, 4096)
 DEFAULT_MAX_TAGS = 5
@@ -19,6 +21,9 @@ VIDEO_FRAME_COUNT_RANGE = (2, 16)
 DEFAULT_VIDEO_FRAME_COUNT = 6
 VIDEO_FRAME_POSITION_RANGE = (0.0, 100.0)  # percent of the way through the video
 DEFAULT_VIDEO_FRAME_POSITION = 50.0
+VIDEO_INPUT_FRAMES = "frames"  # a video is tagged from frames sampled from it
+VIDEO_INPUT_PROXY = "proxy"  # a video is tagged from a low-resolution proxy of the whole of it
+VIDEO_INPUTS = (VIDEO_INPUT_FRAMES, VIDEO_INPUT_PROXY)
 
 _MAX_TAGS = "max_tags"
 _IMAGE_MAX_EDGE = "image_max_edge"
@@ -27,6 +32,8 @@ _THRESHOLD = "threshold"
 _VIDEO_FRAME_MODE = "video_frame_mode"
 _VIDEO_FRAME_COUNT = "video_frame_count"
 _VIDEO_FRAME_POSITION = "video_frame_position"
+_VIDEO_INPUT = "video_input"
+_PROXY_QUALITY = "proxy_quality"
 
 
 class InvalidOption(ValueError):
@@ -44,6 +51,9 @@ class TaggingOptions(CamelModel):
     video_frame_mode: str = VIDEO_FRAME_MODE_SPREAD
     video_frame_count: int = DEFAULT_VIDEO_FRAME_COUNT
     video_frame_position: float = DEFAULT_VIDEO_FRAME_POSITION  # percent of the way through the video, 0 to 100
+    # What a video is sent as: "frames" (the three video_frame_* options apply) or "proxy" (a low-resolution copy of the whole video, made at proxy_quality).
+    video_input: str = VIDEO_INPUT_FRAMES
+    proxy_quality: str = DEFAULT_PROXY_QUALITY  # a name from PROXY_QUALITIES
 
 
 def _checked(label: str, value: int, allowed: tuple[int, int]) -> int:
@@ -65,6 +75,20 @@ def checked_video_frame_mode(value: object) -> str:
     """The frame mode: spread or single. Raises InvalidOption for anything else."""
     if not isinstance(value, str) or value not in VIDEO_FRAME_MODES:
         raise InvalidOption(f"Video frames must be one of: {', '.join(VIDEO_FRAME_MODES)}")
+    return value
+
+
+def checked_video_input(value: object) -> str:
+    """The video input: frames or proxy. Raises InvalidOption for anything else, including a value that is not text."""
+    if not isinstance(value, str) or value not in VIDEO_INPUTS:
+        raise InvalidOption(f"Video input must be one of: {', '.join(VIDEO_INPUTS)}")
+    return value
+
+
+def checked_proxy_quality(value: object) -> str:
+    """The proxy quality: low, medium or high. Raises InvalidOption for anything else, including a value that is not text."""
+    if not isinstance(value, str) or value not in PROXY_QUALITIES:
+        raise InvalidOption(f"Proxy quality must be one of: {', '.join(PROXY_QUALITIES)}")
     return value
 
 
@@ -108,11 +132,14 @@ class TaggingOptionsRepository:
             video_frame_mode=stored.get(_VIDEO_FRAME_MODE, defaults.video_frame_mode),
             video_frame_count=int(stored.get(_VIDEO_FRAME_COUNT, defaults.video_frame_count)),
             video_frame_position=float(stored.get(_VIDEO_FRAME_POSITION, defaults.video_frame_position)),
+            video_input=stored.get(_VIDEO_INPUT, defaults.video_input),
+            proxy_quality=stored.get(_PROXY_QUALITY, defaults.proxy_quality),
         )
 
     def update(
         self, *, max_tags: int | None = None, image_max_edge: int | None = None, threshold: object = None, model: str | None = None, clear_model: bool = False,
         video_frame_mode: object = None, video_frame_count: int | None = None, video_frame_position: object = None,
+        video_input: object = None, proxy_quality: object = None,
     ) -> TaggingOptions:
         """Change the given options and leave the others. An empty model id, or clear_model, removes the choice.
         Raises InvalidOption, changing nothing, when any value is not allowed."""
@@ -129,6 +156,10 @@ class TaggingOptionsRepository:
             changes[_VIDEO_FRAME_COUNT] = str(_checked("Frames per video", video_frame_count, VIDEO_FRAME_COUNT_RANGE))
         if video_frame_position is not None:
             changes[_VIDEO_FRAME_POSITION] = repr(checked_video_frame_position(video_frame_position))
+        if video_input is not None:
+            changes[_VIDEO_INPUT] = checked_video_input(video_input)
+        if proxy_quality is not None:
+            changes[_PROXY_QUALITY] = checked_proxy_quality(proxy_quality)
         chosen = checked_model(model) if model is not None else None
         if chosen is not None:
             changes[_MODEL] = chosen

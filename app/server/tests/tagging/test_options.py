@@ -1,3 +1,5 @@
+import pytest
+
 from collector_server.tagging.options_repository import TaggingOptionsRepository
 
 from .support import make_client
@@ -6,13 +8,13 @@ OPTIONS = "/api/tagging/options"
 
 
 def test_options_start_with_their_defaults(db):
-    assert make_client(db).get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "defaultModel": "some/model"}
+    assert make_client(db).get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "defaultModel": "some/model"}
 
 
 def test_options_can_be_changed_one_at_a_time_and_are_kept(db):
     client = make_client(db)
-    assert client.patch(OPTIONS, json={"maxTags": 3}).json() == {"maxTags": 3, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "defaultModel": "some/model"}
-    assert client.patch(OPTIONS, json={"imageMaxEdge": 512}).json() == {"maxTags": 3, "imageMaxEdge": 512, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "defaultModel": "some/model"}
+    assert client.patch(OPTIONS, json={"maxTags": 3}).json() == {"maxTags": 3, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "defaultModel": "some/model"}
+    assert client.patch(OPTIONS, json={"imageMaxEdge": 512}).json() == {"maxTags": 3, "imageMaxEdge": 512, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "defaultModel": "some/model"}
     assert TaggingOptionsRepository(db).get().image_max_edge == 512  # a new repository over the same database sees them
 
 
@@ -22,10 +24,10 @@ def test_options_out_of_range_are_refused_with_a_plain_message(db):
     assert response.status_code == 400
     assert "Tags per file" in response.json()["detail"]
     assert client.patch(OPTIONS, json={"imageMaxEdge": 10}).status_code == 400
-    assert client.get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "defaultModel": "some/model"}
+    assert client.get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "defaultModel": "some/model"}
 
 
-VIDEO_DEFAULTS = {"videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50}
+VIDEO_DEFAULTS = {"videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low"}
 
 
 def test_video_options_start_with_their_defaults(db):
@@ -77,3 +79,31 @@ def test_a_bad_video_option_changes_nothing_even_beside_good_ones(db):
     assert client.patch(OPTIONS, json={"maxTags": 3, "videoFrameCount": 99}).status_code == 400
     body = client.get(OPTIONS).json()
     assert body["maxTags"] == 5 and body["videoFrameCount"] == 6
+
+
+# --- the video input and proxy quality options ---
+
+
+def test_the_video_input_defaults_to_frames_and_the_proxy_quality_to_low(db):
+    body = make_client(db).get(OPTIONS).json()
+    assert (body["videoInput"], body["proxyQuality"]) == ("frames", "low")
+
+
+def test_the_video_input_and_proxy_quality_can_be_changed_and_are_kept(db):
+    client = make_client(db)
+    body = client.patch(OPTIONS, json={"videoInput": "proxy", "proxyQuality": "high"}).json()
+    assert (body["videoInput"], body["proxyQuality"]) == ("proxy", "high")
+    assert body["videoFrameMode"] == "spread" and body["videoFrameCount"] == 6  # the frame options are kept as they were
+    assert TaggingOptionsRepository(db).get().proxy_quality == "high"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("videoInput", "clip"), ("videoInput", ""), ("videoInput", "PROXY"), ("videoInput", 1), ("videoInput", True), ("videoInput", ["proxy"]), ("videoInput", {"a": 1}),
+    ("proxyQuality", "ultra"), ("proxyQuality", ""), ("proxyQuality", "Low"), ("proxyQuality", 240), ("proxyQuality", False), ("proxyQuality", ["low"]),
+])
+def test_a_bad_video_input_or_proxy_quality_is_a_plain_400_and_changes_nothing(db, field, value):
+    client = make_client(db)
+    before = client.get(OPTIONS).json()
+    response = client.patch(OPTIONS, json={"maxTags": 3, field: value})
+    assert response.status_code == 400 and isinstance(response.json()["detail"], str)
+    assert client.get(OPTIONS).json() == before

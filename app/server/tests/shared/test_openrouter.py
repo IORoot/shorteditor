@@ -153,3 +153,27 @@ GOOD = {"id": "g/vision", "name": "Good", "architecture": {"input_modalities": [
 def test_vision_models_skips_a_bad_entry_and_keeps_the_rest(monkeypatch, bad):
     answering(monkeypatch, {"data": [bad, GOOD]})
     assert [m.id for m in openrouter.vision_models()] == ["g/vision"]
+
+
+# Entries trimmed from the real public list (https://openrouter.ai/api/v1/models, fetched 2026-12-10): the default tagging model takes video, another model takes images only.
+REAL_ENTRIES = {
+    "data": [
+        {"id": "google/gemini-nano-banana-3", "name": "Google: Nano Banana 3", "architecture": {"modality": "text+image->text+image", "input_modalities": ["image", "text"], "output_modalities": ["image", "text"]}},
+        {"id": "nvidia/nemotron-3.5-super-vl", "name": "NVIDIA: Nemotron 3.5 Super VL", "architecture": {"modality": "text+image+video->text", "input_modalities": ["text", "image", "video"], "output_modalities": ["text"]}},
+        {"id": "~recursive/flint-latest:free", "name": "Recursive: Flint Latest (free)", "architecture": {"modality": "text->text", "input_modalities": ["text"], "output_modalities": ["text"]}},
+    ]
+}
+
+
+def test_each_vision_model_says_whether_it_also_takes_video(monkeypatch):
+    answering(monkeypatch, REAL_ENTRIES)
+    assert [(m.id, m.video) for m in openrouter.vision_models()] == [("google/gemini-nano-banana-3", False), ("nvidia/nemotron-3.5-super-vl", True)]
+
+
+def test_a_model_that_takes_video_but_no_images_is_still_left_out(monkeypatch):
+    answering(monkeypatch, MODEL_LIST)
+    assert "d/video" not in [m.id for m in openrouter.vision_models()]
+
+
+def test_a_vision_model_made_without_saying_is_not_known_to_take_video():
+    assert openrouter.VisionModel(id="a/b", name="A").video is False

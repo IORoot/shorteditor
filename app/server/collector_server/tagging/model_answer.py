@@ -34,6 +34,19 @@ Answer with only JSON in this form, with one entry for each frame:
 Tags:
 {TAGS}"""
 
+# The prompt for a whole video sent as one low-resolution proxy, answered like an image. {TAGS} is the offered names.
+PROXY_PROMPT = """This is one low-resolution video. Choose tags for the whole video, using names from the list below.
+Pick the tags that clearly show in the video, and give each a confidence from 0 to 1.
+If something clearly matters in the video but fits no tag in the list, you may propose a new tag for it, up to 3 in all.
+A proposal has a short name, a confidence, and "suggestedPrimary": the name of the tag from the list it is another wording of,
+or null when it is a genuinely new idea. A detail that deserves its own tag is a separate proposal.
+Never put a name that is not in the list under "tags". If nothing fits, use empty lists.
+Answer with only JSON in this form:
+{"tags": [{"name": "tag-name", "confidence": 0.9}], "proposals": [{"name": "new-tag", "confidence": 0.7, "suggestedPrimary": "tag-name"}]}
+
+Tags:
+{TAGS}"""
+
 MAX_PROPOSALS = 3  # proposals kept from one answer
 MAX_FRAME_PROPOSALS = 3  # proposals read from one frame of a video answer
 MAX_FRAME_ENTRIES = 100  # frame entries read from one video answer: more than the most frames that are ever sent
@@ -82,6 +95,12 @@ def build_video_messages(offered_names: Sequence[str], frame_data_urls: Sequence
     prompt = VIDEO_PROMPT.replace("{FRAMES}", str(len(frame_data_urls))).replace("{TAGS}", "\n".join(f"- {name}" for name in offered_names))
     frames = [{"type": "image_url", "image_url": {"url": url}} for url in frame_data_urls]
     return [{"role": "user", "content": [{"type": "text", "text": prompt}, *frames]}]
+
+
+def build_proxy_messages(offered_names: Sequence[str], video_data_url: str) -> list[dict[str, Any]]:
+    """One request holding the proxy video, as OpenRouter's video part, after the prompt."""
+    prompt = PROXY_PROMPT.replace("{TAGS}", "\n".join(f"- {name}" for name in offered_names))
+    return [{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "video_url", "video_url": {"url": video_data_url}}]}]
 
 
 def parse_answer(text: str, offered: Collection[str]) -> list[ChosenTag] | None:

@@ -10,6 +10,7 @@ from collector_server.shared.database import Database
 
 from .file_repository import APPLIED
 from .proposal_store import create_proposal_tables
+from .proxy_cache import ProxyCache
 from .tag_repository import TagRepository, is_valid_name, normal_form
 
 EXAMPLES = 3  # file names shown with a proposal
@@ -87,8 +88,9 @@ class ProposalQueue:
     Approving makes the wording another name of a tag (the alias) or a tag of its own, and applies that tag to every
     file that proposed it. Rejecting remembers the wording so it is not proposed again. Each is one transaction."""
 
-    def __init__(self, db: Database, tags: TagRepository) -> None:
+    def __init__(self, db: Database, tags: TagRepository, *, proxies: ProxyCache | None = None) -> None:
         self._db, self._tags = db, tags
+        self._proxies = proxies  # told which files a decision may have left with nothing waiting, to remove their proxies
         create_proposal_tables(db)
 
     def rejected_names(self) -> set[str]:
@@ -139,6 +141,7 @@ class ProposalQueue:
                 [(link["file_id"], tag_id, link["confidence"], APPLIED) for link in links],
             )
             conn.execute("DELETE FROM tagging_proposals WHERE name = ?", (name,))
+        self._release([link["file_id"] for link in links])
         return self.total()
 
     def reject(self, raw_name: str) -> int:
@@ -146,9 +149,15 @@ class ProposalQueue:
         name = normal_form(raw_name)
         with self._db.transaction() as conn:
             conn.execute("INSERT OR IGNORE INTO rejected_proposals (name) VALUES (?)", (name,))
+            file_ids = [row["file_id"] for row in conn.execute("SELECT file_id FROM tagging_proposals WHERE name = ?", (name,)).fetchall()]
             if conn.execute("DELETE FROM tagging_proposals WHERE name = ?", (name,)).rowcount == 0:
                 raise ProposalNotFound(name)
+        self._release(file_ids)
         return self.total()
+
+    def _release(self, file_ids: list[int]) -> None:
+        if self._proxies is not None:
+            self._proxies.release_if_settled(file_ids)
 
     def _target(self, name: str, choice: ApprovalChoice) -> int | None:
         """The tag to make the wording an alias of, or None to make it a tag of its own."""

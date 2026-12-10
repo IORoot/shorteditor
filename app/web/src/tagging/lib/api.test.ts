@@ -110,4 +110,15 @@ describe('TaggingApi', () => {
     await api.rejectProposal('a-b');
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/proposals/a-b/reject', expect.objectContaining({ method: 'POST' }));
   });
+
+  it('reads and clears the proxy cache', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      new Response(JSON.stringify(init?.method === 'DELETE' ? { removed: 2, bytes: 30 } : { count: 2, bytes: 30 }), { status: 200 }),
+    );
+    const api = new TaggingApi(fetchMock);
+    expect(await api.proxyCache()).toEqual({ count: 2, bytes: 30 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/proxies', undefined);
+    expect(await api.clearProxyCache()).toEqual({ removed: 2, bytes: 30 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/proxies', { method: 'DELETE' });
+  });
 });

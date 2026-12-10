@@ -46,10 +46,11 @@ def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str
 
 
 class VisionModel(CamelModel):
-    """A model that can be sent an image: its OpenRouter id and the name it is shown under."""
+    """A model that can be sent an image: its OpenRouter id, the name it is shown under, and whether it also takes video."""
 
     id: str
     name: str
+    video: bool = False
 
 
 def _vision_model(entry: object) -> VisionModel | None:
@@ -63,7 +64,7 @@ def _vision_model(entry: object) -> VisionModel | None:
     if not isinstance(modalities, list) or "image" not in modalities:
         return None
     name = entry.get("name")
-    return VisionModel(id=model_id, name=name if isinstance(name, str) and name else model_id)
+    return VisionModel(id=model_id, name=name if isinstance(name, str) and name else model_id, video="video" in modalities)
 
 
 def vision_models() -> list[VisionModel]:

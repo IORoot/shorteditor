@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ProposalsCard } from './ProposalsCard';
+import { ProxyCacheCard } from './ProxyCacheCard';
 import { TaggingPage } from './TaggingPage';
-import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ProposalQuery, ProposedTag, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
+import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ProxyCacheCleared, ProxyCacheStats, ProposalQuery, ProposedTag, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
@@ -12,6 +13,7 @@ function fakeApi(initial: TaggingFolder[] = []) {
     ...fakeFileApi(),
     ...fakeReviewApi(),
     ...fakeProposalApi(),
+    ...fakeProxyApi(),
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
       const folder = { id: nextId++, path, pendingCount: 0 };
@@ -52,20 +54,32 @@ function fakeTagApi(initial: Tag[] = [], initialVersion = 0) {
   };
 }
 
+function fakeProxyApi(initial: ProxyCacheStats = { count: 0, bytes: 0 }) {
+  let stats = initial;
+  return {
+    proxyCache: vi.fn(async (): Promise<ProxyCacheStats> => stats),
+    clearProxyCache: vi.fn(async (): Promise<ProxyCacheCleared> => {
+      const cleared = { removed: stats.count, bytes: stats.bytes };
+      stats = { count: 0, bytes: 0 };
+      return cleared;
+    }),
+  };
+}
+
 function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
   return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], reviewTags: [], waitingForReview: false, stamp: null, ...extra };
 }
 
-const VIDEO_DEFAULTS = { videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50 } as const;
+const VIDEO_DEFAULTS = { videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50, videoInput: 'frames', proxyQuality: 'low' } as const;
 // What a save sends in spread mode: only the field for the mode.
-const SPREAD_CHANGE = { videoFrameMode: 'spread', videoFrameCount: 6 } as const;
+const SPREAD_CHANGE = { videoInput: 'frames', videoFrameMode: 'spread', videoFrameCount: 6 } as const;
 
 function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...VIDEO_DEFAULTS, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
   let current = options;
   return {
     files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
     tagFile: vi.fn(async (id: number): Promise<FileEntry> => file(id, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })),
-    models: vi.fn(async (): Promise<ModelSuggestions> => ({ models: [{ id: 'vendor/vision', name: 'Vendor Vision' }, { id: 'other/seer', name: 'Other Seer' }], note: null })),
+    models: vi.fn(async (): Promise<ModelSuggestions> => ({ models: [{ id: 'vendor/vision', name: 'Vendor Vision', video: true }, { id: 'other/seer', name: 'Other Seer', video: false }], note: null })),
     options: vi.fn(async () => current),
     changeOptions: vi.fn(async (change: TaggingOptionsChange) => (current = { ...current, ...change })),
   };
@@ -551,7 +565,7 @@ describe('TaggingPage tag list', () => {
         fireEvent.change(screen.getByLabelText('Frame position (%)'), { target: { value: '25' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
         expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-        expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFramePosition: 25 });
+        expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoInput: 'frames', videoFrameMode: 'single', videoFramePosition: 25 });
         expect(screen.getByLabelText('Frame position (%)')).toHaveValue(25);
       });
 
@@ -585,7 +599,7 @@ describe('TaggingPage tag list', () => {
 
       it('shows the saved one-frame mode when the options load', async () => {
         const api = fakeApi();
-        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, defaultModel: 'pipe/model' });
+        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, videoInput: 'frames', proxyQuality: 'low', defaultModel: 'pipe/model' });
         render(<TaggingPage api={api} browse={browse} />);
         expect(await screen.findByLabelText('Frame position (%)')).toHaveValue(80);
       });
@@ -681,7 +695,7 @@ describe('TaggingPage tag list', () => {
 
     it('shows the note when the live list could not be loaded, and still lists the fallback', async () => {
       const api = fakeApi();
-      api.models.mockResolvedValue({ models: [{ id: 'nvidia/nemotron-3.5-super-vl', name: 'Nemotron' }], note: 'The live list of models could not be loaded' });
+      api.models.mockResolvedValue({ models: [{ id: 'nvidia/nemotron-3.5-super-vl', name: 'Nemotron', video: true }], note: 'The live list of models could not be loaded' });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByText('The live list of models could not be loaded')).toBeInTheDocument();
       expect(suggestions()).toEqual(['nvidia/nemotron-3.5-super-vl']);
@@ -1068,6 +1082,183 @@ describe('TaggingPage tag list', () => {
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByText('Proposed tags waiting')).toBeInTheDocument();
       expect(screen.queryByText('No tags fitted')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Proxy video options', () => {
+    const chooseProxy = async (api = fakeApi()) => {
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Video input'), { target: { value: 'proxy' } });
+      return api;
+    };
+
+    it('sends sampled frames by default, with no proxy quality shown', async () => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      expect(await screen.findByLabelText('Video input')).toHaveValue('frames');
+      expect(screen.queryByLabelText('Proxy quality')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Video frames')).toBeInTheDocument();
+    });
+
+    it('shows the proxy quality, and says its scores are less reliable, once a proxy is chosen', async () => {
+      await chooseProxy();
+      expect(screen.getByLabelText('Proxy quality')).toHaveValue('low');
+      expect(screen.getByText(/Scores from a whole-video proxy are less reliable than the share of frames/)).toBeInTheDocument();
+      expect(screen.queryByLabelText('Video frames')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Frames per video')).not.toBeInTheDocument();
+    });
+
+    it('offers the three qualities with their size', async () => {
+      await chooseProxy();
+      const options = within(screen.getByLabelText('Proxy quality')).getAllByRole('option').map((o) => o.textContent);
+      expect(options).toEqual(['Low (240 px tall, 4 frames a second)', 'Medium (360 px tall, 6 frames a second)', 'High (480 px tall, 8 frames a second)']);
+    });
+
+    it('saves the input and quality, and only those of the video settings', async () => {
+      const api = await chooseProxy();
+      fireEvent.change(screen.getByLabelText('Proxy quality'), { target: { value: 'medium' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoInput: 'proxy', proxyQuality: 'medium' });
+      expect(screen.getByLabelText('Proxy quality')).toHaveValue('medium');
+    });
+
+    it('is not held up by a bad frame count that is no longer shown', async () => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Frames per video'), { target: { value: '99' } });
+      fireEvent.change(screen.getByLabelText('Video input'), { target: { value: 'proxy' } });
+      expect(screen.getByRole('button', { name: 'Save options' })).toBeEnabled();
+    });
+
+    it('shows a saved proxy choice when the options load', async () => {
+      const api = fakeApi();
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...VIDEO_DEFAULTS, videoInput: 'proxy', proxyQuality: 'high', defaultModel: 'pipe/model' });
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByLabelText('Video input')).toHaveValue('proxy');
+      expect(screen.getByLabelText('Proxy quality')).toHaveValue('high');
+      expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+    });
+
+    it('shows the server message when the options are refused', async () => {
+      const api = await chooseProxy();
+      api.changeOptions.mockRejectedValueOnce(new Error('Proxy quality must be one of: low, medium, high'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Proxy quality must be one of');
+    });
+
+    describe('the model may not accept video', () => {
+      const HINT = 'This model may not accept video. Use frames instead, or pick another model.';
+
+      it('warns when the chosen model is known not to take video', async () => {
+        await chooseProxy();
+        fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'other/seer' } });
+        expect(await screen.findByText(HINT)).toBeInTheDocument();
+      });
+
+      it('does not warn for a model that takes video', async () => {
+        await chooseProxy();
+        fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'vendor/vision' } });
+        await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('vendor/vision'));
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+
+      it('does not warn for a model that is not on the list', async () => {
+        await chooseProxy();
+        fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'typed/unknown' } });
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+
+      it('warns about the pipeline model when no model is chosen and the list says it takes no video', async () => {
+        const api = fakeApi();
+        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...VIDEO_DEFAULTS, videoInput: 'proxy', defaultModel: 'other/seer' });
+        render(<TaggingPage api={api} browse={browse} />);
+        expect(await screen.findByText(HINT)).toBeInTheDocument();
+      });
+
+      it('says nothing while frames are chosen', async () => {
+        render(<TaggingPage api={fakeApi()} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'other/seer' } });
+        expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+      });
+    });
+  });
+
+  describe('Proxy cache card', () => {
+    const cachePageApi = (stats: ProxyCacheStats) => ({ ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { kind: 'video', name: 'run.mp4' })]), ...fakeProxyApi(stats) });
+
+    it('says how many proxies are kept and their size', async () => {
+      render(<TaggingPage api={cachePageApi({ count: 3, bytes: 5 * 1024 * 1024 })} browse={browse} />);
+      expect(await screen.findByText('3 proxies, 5.0 MB')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear proxy cache' })).toBeEnabled();
+    });
+
+    it('says so, and cannot clear, when none are kept', async () => {
+      render(<TaggingPage api={cachePageApi({ count: 0, bytes: 0 })} browse={browse} />);
+      expect(await screen.findByText('No proxies kept.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear proxy cache' })).toBeDisabled();
+    });
+
+    it('asks first, then clears and shows the empty cache', async () => {
+      const api = cachePageApi({ count: 1, bytes: 2048 });
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear proxy cache' }));
+      expect(api.clearProxyCache).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Clear proxy cache' })).getByRole('button', { name: 'Clear proxies' }));
+      expect(await screen.findByText('No proxies kept.')).toBeInTheDocument();
+      expect(api.clearProxyCache).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: 'Clear proxy cache' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the proxies when the question is cancelled', async () => {
+      const api = cachePageApi({ count: 1, bytes: 2048 });
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear proxy cache' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(api.clearProxyCache).not.toHaveBeenCalled();
+      expect(screen.getByText('1 proxy, 2.0 KB')).toBeInTheDocument();
+    });
+
+    it('is busy while clearing, and shows the message when it fails', async () => {
+      const api = cachePageApi({ count: 1, bytes: 2048 });
+      let fail: (error: Error) => void = () => {};
+      api.clearProxyCache.mockImplementationOnce(() => new Promise<ProxyCacheCleared>((_resolve, reject) => { fail = reject; }));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear proxy cache' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Clear proxies' }));
+      expect(await screen.findByRole('button', { name: 'Clearing…' })).toBeDisabled();
+      fail(new Error('Could not clear'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not clear');
+      expect(screen.getByText('1 proxy, 2.0 KB')).toBeInTheDocument();
+    });
+
+    it('keeps the last count on screen, and Clear enabled, while it is read again', async () => {
+      const api = fakeProxyApi({ count: 2, bytes: 4096 });
+      let resolve: (stats: ProxyCacheStats) => void = () => {};
+      const { rerender } = render(<ProxyCacheCard api={api} revision={0} />);
+      expect(await screen.findByText('2 proxies, 4.0 KB')).toBeInTheDocument();
+      api.proxyCache.mockImplementationOnce(() => new Promise<ProxyCacheStats>((r) => { resolve = r; }));
+      rerender(<ProxyCacheCard api={api} revision={1} />);
+      await waitFor(() => expect(api.proxyCache).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('2 proxies, 4.0 KB')).toBeInTheDocument();
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear proxy cache' })).toBeEnabled();
+      resolve({ count: 1, bytes: 2048 });
+      expect(await screen.findByText('1 proxy, 2.0 KB')).toBeInTheDocument();
+    });
+
+    it('reads the cache again after a file is tagged', async () => {
+      const api = cachePageApi({ count: 0, bytes: 0 });
+      render(<TaggingPage api={api} browse={browse} />);
+      await screen.findByText('No proxies kept.');
+      const before = api.proxyCache.mock.calls.length;
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag run.mp4' }));
+      await waitFor(() => expect(api.proxyCache.mock.calls.length).toBeGreaterThan(before));
+    });
+
+    it('shows a proxy file as tagged from a proxy', async () => {
+      const api = cachePageApi({ count: 0, bytes: 0 });
+      api.files.mockResolvedValue({ files: [file(2, { kind: 'video', name: 'p.mp4', status: 'tagged', stamp: { engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings: { kind: 'video', mode: 'proxy', quality: 'low', maxHeight: 240, fps: 4 }, taggedAt: '2026-12-10T10:00:00+00:00' } })], hasMore: false });
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('Input: low quality proxy')).toBeInTheDocument();
     });
   });
 });

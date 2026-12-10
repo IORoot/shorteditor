@@ -5,7 +5,7 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import { SelectField } from '../shared/components/ui/SelectField';
-import type { TaggingApi, TaggingOptions, VideoFrameMode } from './lib/api';
+import type { ProxyQuality, TaggingApi, TaggingOptions, TaggingOptionsChange, VideoFrameMode, VideoInput } from './lib/api';
 
 const MODEL_LIST_ID = 'tagging-model-suggestions';
 const MAX_MODEL_LENGTH = 200;
@@ -18,6 +18,15 @@ const INVISIBLE_OR_SPACE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}]/u;
 const FRAME_MODE_OPTIONS: { value: VideoFrameMode; label: string }[] = [
   { value: 'spread', label: 'Spread frames across the video' },
   { value: 'single', label: 'One frame' },
+];
+const VIDEO_INPUT_OPTIONS: { value: VideoInput; label: string }[] = [
+  { value: 'frames', label: 'Sampled frames' },
+  { value: 'proxy', label: 'Low-resolution proxy of the whole video' },
+];
+const PROXY_QUALITY_OPTIONS: { value: ProxyQuality; label: string }[] = [
+  { value: 'low', label: 'Low (240 px tall, 4 frames a second)' },
+  { value: 'medium', label: 'Medium (360 px tall, 6 frames a second)' },
+  { value: 'high', label: 'High (480 px tall, 8 frames a second)' },
 ];
 const FRAME_COUNT_RANGE = { min: 2, max: 16 };
 
@@ -37,6 +46,8 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const [frameMode, setFrameMode] = useState<VideoFrameMode>(saved.videoFrameMode);
   const [frameCount, setFrameCount] = useState(String(saved.videoFrameCount));
   const [framePosition, setFramePosition] = useState(String(saved.videoFramePosition));
+  const [videoInput, setVideoInput] = useState<VideoInput>(saved.videoInput);
+  const [proxyQuality, setProxyQuality] = useState<ProxyQuality>(saved.proxyQuality);
   const suggestions = useLoad(() => api.models(), [api]);
   const [justSaved, setJustSaved] = useState(false);
   const chosenModel = model.trim() === '' ? null : model.trim();
@@ -46,18 +57,27 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
     ? `${modelSaved ? 'Using' : 'Will use'} the pipeline's model${modelSaved ? '' : ' once saved'}: ${current.defaultModel}`
     : modelSaved ? `Using ${chosenModel} for tagging. Type any OpenRouter model id, or pick a suggestion.` : `Will use ${chosenModel} once saved. Type any OpenRouter model id, or pick a suggestion.`;
   const edited = maxTags !== String(current.maxTags) || imageMaxEdge !== String(current.imageMaxEdge) || threshold !== percentText(current.threshold) || chosenModel !== current.model
-    || frameMode !== current.videoFrameMode || frameCount !== String(current.videoFrameCount) || framePosition !== String(current.videoFramePosition);
+    || videoInput !== current.videoInput || proxyQuality !== current.proxyQuality || frameMode !== current.videoFrameMode || frameCount !== String(current.videoFrameCount) || framePosition !== String(current.videoFramePosition);
   const thresholdValid = threshold.trim() !== '' && Number.isFinite(Number(threshold)) && Number(threshold) >= 0 && Number(threshold) <= 100;
   const frameCountValid = isWholeNumberIn(frameCount, FRAME_COUNT_RANGE.min, FRAME_COUNT_RANGE.max);
   const framePositionValid = framePosition.trim() !== '' && Number.isFinite(Number(framePosition)) && Number(framePosition) >= 0 && Number(framePosition) <= 100;
   // Only the field for the chosen mode is shown, so only that one is checked and sent.
-  const videoValid = frameMode === 'spread' ? frameCountValid : framePositionValid;
+  const videoValid = videoInput === 'proxy' || (frameMode === 'spread' ? frameCountValid : framePositionValid);
+  // The model in use for tagging is the chosen one, else the pipeline's. It is only said not to take video when the list says so.
+  const modelInUse = suggestions.state.status === 'ready' ? suggestions.state.data.models.find((m) => m.id === (chosenModel ?? current.defaultModel)) : undefined;
+  const noVideoModel = videoInput === 'proxy' && modelInUse !== undefined && !modelInUse.video;
   const valid = videoValid && thresholdValid && modelError === undefined && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
+
+  // Only the settings for the chosen input are sent, and for frames only the field for the chosen mode.
+  const videoChange = (): TaggingOptionsChange => {
+    if (videoInput === 'proxy') return { videoInput, proxyQuality };
+    return { videoInput, videoFrameMode: frameMode, ...(frameMode === 'spread' ? { videoFrameCount: Number(frameCount) } : { videoFramePosition: Number(framePosition) }) };
+  };
 
   const save = async () => {
     setJustSaved(false);
     let result: TaggingOptions | null = null;
-    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel, videoFrameMode: frameMode, ...(frameMode === 'spread' ? { videoFrameCount: Number(frameCount) } : { videoFramePosition: Number(framePosition) }) }); });
+    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel, ...videoChange() }); });
     if (ok && result) {
       const done: TaggingOptions = result;
       setCurrent(done);
@@ -65,6 +85,8 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
       setImageMaxEdge(String(done.imageMaxEdge));
       setThreshold(percentText(done.threshold));
       setModel(done.model ?? '');
+      setVideoInput(done.videoInput);
+      setProxyQuality(done.proxyQuality);
       setFrameMode(done.videoFrameMode);
       setFrameCount(String(done.videoFrameCount));
       setFramePosition(String(done.videoFramePosition));
@@ -103,34 +125,44 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
       </div>
       <fieldset className="flex flex-col gap-2">
         <legend className="text-small font-semibold">Video</legend>
-        <div className="flex items-start gap-3">
-          <SelectField label="Video frames" value={frameMode} options={FRAME_MODE_OPTIONS} onChange={switchMode} className="mt-6" />
-          {frameMode === 'spread' ? (
-            <FormField
-              label="Frames per video"
-              type="number"
-              min={FRAME_COUNT_RANGE.min}
-              max={FRAME_COUNT_RANGE.max}
-              value={frameCount}
-              onChange={edit(setFrameCount)}
-              error={frameCountValid ? undefined : `Enter a whole number from ${FRAME_COUNT_RANGE.min} to ${FRAME_COUNT_RANGE.max}`}
-              helper={`Each video sends ${frameCountValid ? frameCount : 'this many'} images to the model per tag request, taken evenly across it. A tag's confidence is the share of frames that show it.`}
-              className="flex-1"
-            />
-          ) : (
-            <FormField
-              label="Frame position (%)"
-              type="number"
-              min={0}
-              max={100}
-              value={framePosition}
-              onChange={edit(setFramePosition)}
-              error={framePositionValid ? undefined : 'Enter a number from 0 to 100'}
-              helper="Each video sends 1 image to the model per tag request, taken this far through the video. 0 is the start, 100 the end."
-              className="flex-1"
-            />
-          )}
-        </div>
+        <SelectField label="Video input" value={videoInput} options={VIDEO_INPUT_OPTIONS} onChange={(value) => { setVideoInput(value); setJustSaved(false); change.clear(); }} className="self-start" />
+        {videoInput === 'proxy' ? (
+          <div className="flex flex-col gap-2">
+            <SelectField label="Proxy quality" value={proxyQuality} options={PROXY_QUALITY_OPTIONS} onChange={(value) => { setProxyQuality(value); setJustSaved(false); change.clear(); }} className="self-start" />
+            <p className="text-small text-text-3">The whole video is made smaller, without its sound, and sent in one request. A lower quality is a smaller file and a quicker request. A proxy is kept only while its file has tags or proposed tags waiting for review.</p>
+            <p className="text-small text-text-3">A tag’s confidence is the model’s own score. Scores from a whole-video proxy are less reliable than the share of frames.</p>
+            {noVideoModel ? <p role="status" className="text-small text-bad">This model may not accept video. Use frames instead, or pick another model.</p> : null}
+          </div>
+        ) : (
+          <div className="flex items-start gap-3">
+            <SelectField label="Video frames" value={frameMode} options={FRAME_MODE_OPTIONS} onChange={switchMode} className="mt-6" />
+            {frameMode === 'spread' ? (
+              <FormField
+                label="Frames per video"
+                type="number"
+                min={FRAME_COUNT_RANGE.min}
+                max={FRAME_COUNT_RANGE.max}
+                value={frameCount}
+                onChange={edit(setFrameCount)}
+                error={frameCountValid ? undefined : `Enter a whole number from ${FRAME_COUNT_RANGE.min} to ${FRAME_COUNT_RANGE.max}`}
+                helper={`Each video sends ${frameCountValid ? frameCount : 'this many'} images to the model per tag request, taken evenly across it. A tag's confidence is the share of frames that show it.`}
+                className="flex-1"
+              />
+            ) : (
+              <FormField
+                label="Frame position (%)"
+                type="number"
+                min={0}
+                max={100}
+                value={framePosition}
+                onChange={edit(setFramePosition)}
+                error={framePositionValid ? undefined : 'Enter a number from 0 to 100'}
+                helper="Each video sends 1 image to the model per tag request, taken this far through the video. 0 is the start, 100 the end."
+                className="flex-1"
+              />
+            )}
+          </div>
+        )}
       </fieldset>
       <div className="flex items-end gap-3">
         <FormField

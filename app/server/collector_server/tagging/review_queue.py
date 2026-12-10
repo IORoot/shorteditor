@@ -6,6 +6,7 @@ from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
 from .file_repository import APPLIED, REVIEW
+from .proxy_cache import ProxyCache
 
 
 class NotWaitingForReview(Exception):
@@ -45,8 +46,9 @@ class ReviewQueue:
 
     The queue is read newest file first, then by tag id, so a page can end inside one file's tags and the next page carries on."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, proxies: ProxyCache | None = None) -> None:
         self._db = db
+        self._proxies = proxies  # told which files an action may have left with nothing waiting, to remove their proxies
 
     def page(self, *, before: str | None = None, limit: int = 50) -> ReviewPage:
         conditions, params = ["ft.state = ?"], [REVIEW]
@@ -94,9 +96,17 @@ class ReviewQueue:
             changed = conn.execute(f"{statement} WHERE file_id = ? AND tag_id = ? AND state = ?", (*params, file_id, tag_id, REVIEW)).rowcount
         if changed == 0:
             raise NotWaitingForReview()
+        self._release([file_id])
         return self.total()
 
     def _act_on_many(self, statement: str, params: tuple[object, ...], file_id: int | None) -> int:
         where, extra = ("WHERE state = ?", (REVIEW,)) if file_id is None else ("WHERE state = ? AND file_id = ?", (REVIEW, file_id))
         with self._db.transaction() as conn:
-            return conn.execute(f"{statement} {where}", (*params, *extra)).rowcount
+            affected = [row["file_id"] for row in conn.execute(f"SELECT DISTINCT file_id FROM tagging_file_tags {where}", extra).fetchall()]
+            changed = conn.execute(f"{statement} {where}", (*params, *extra)).rowcount
+        self._release(affected)
+        return changed
+
+    def _release(self, file_ids: list[int]) -> None:
+        if self._proxies is not None:
+            self._proxies.release_if_settled(file_ids)

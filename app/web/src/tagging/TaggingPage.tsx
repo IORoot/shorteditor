@@ -9,13 +9,14 @@ import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
 import { FilesCard } from './FilesCard';
 import { ProposalsCard } from './ProposalsCard';
+import { ProxyCacheCard } from './ProxyCacheCard';
 import { ReviewCard } from './ReviewCard';
 import { TagListCard } from './TagListCard';
 import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -109,6 +110,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
       </SectionCard>
       <TagListCard api={api} revision={proposalRevision} onChanged={() => setVocabularyRevision((n) => n + 1)} />
       <TaggingOptionsCard api={api} />
+      <ProxyCacheCard api={api} revision={taggedRevision + reviewRevision + proposalRevision} />
       <ReviewCard api={api} taggedRevision={taggedRevision} onChanged={() => setReviewRevision((n) => n + 1)} />
       <ProposalsCard
         api={api}
