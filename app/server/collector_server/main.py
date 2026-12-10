@@ -33,6 +33,7 @@ from .production.wiring import build_library, build_production, build_usage
 from .tagging.api import build_tagging_router
 from .tagging.file_repository import FileRepository
 from .tagging.folder_repository import TaggingFolderRepository
+from .tagging.tag_repository import TagRepository
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
@@ -93,7 +94,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), clock))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), TagRepository(db), clock))
     return app
 
 

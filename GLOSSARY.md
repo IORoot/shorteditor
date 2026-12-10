@@ -35,3 +35,12 @@
 **Registered file**: a video or image that a scan of a Tagging folder has found and recorded, with its fingerprint, current path and status. Scans include subfolders and skip hidden files.
 
 **Pending file**: a registered file that has not been tagged yet. Every file starts pending. The Tagging tab shows each folder's pending count.
+
+**Tag**: an entry on the Tagging tab's controlled tag list, with a primary name, optional aliases and an "offered to the AI model" flag. The list is flat: there are no parents or tree. A name is lowercase letters and digits (any script) joined by single hyphens, at most 40 characters; typing spaces or capitals is fine, as "Balance Beam" is stored as "balance-beam". A name is unique across all primary names and aliases. Names starting with `apple-` are reserved for labels imported from Apple's classifier, so hand-made tags and aliases cannot use them.
+
+**Alias**: another wording of a tag, such as "balance" for "rail". It will rewrite to its tag when the model's answers are read, and is never put on a file itself. Searching the tag list also matches aliases.
+
+**Offered to the AI model**: a tag's flag for whether the model is shown the tag as an option when it tags a file. On by default for hand-made tags.
+
+**Vocabulary version**: a single number kept in the database that goes up by one each time a change could alter what the model is asked or how its answers are rewritten: adding a tag, renaming a tag, adding or removing an alias, or changing an offered flag. Saving unchanged values does not change it. Later work will record it with each file's tags to show which files were tagged with an older vocabulary.
+

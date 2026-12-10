@@ -20,4 +20,28 @@ describe('TaggingApi', () => {
     expect(await new TaggingApi(fetchMock).scanFolder(3)).toEqual(result);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/folders/3/scan', expect.objectContaining({ method: 'POST' }));
   });
+
+  it('lists tags, searching with encoded text', async () => {
+    const list = { tags: [], vocabularyVersion: 2 };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(list), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    expect(await api.tags()).toEqual(list);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags', undefined);
+    await api.tags('a b&c');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags?search=a%20b%26c', undefined);
+  });
+
+  it('adds and changes tags and their aliases', async () => {
+    const tag = { id: 4, name: 'rail', aliases: [], offered: true };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(tag), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.addTag('rail');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags', expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'rail' }) }));
+    await api.changeTag(4, { offered: false });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/4', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ offered: false }) }));
+    await api.addAlias(4, 'pole');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/4/aliases', expect.objectContaining({ method: 'POST', body: JSON.stringify({ alias: 'pole' }) }));
+    await api.removeAlias(4, 'café');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/4/aliases/caf%C3%A9', { method: 'DELETE' });
+  });
 });

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 _SCHEMA = """
@@ -81,6 +82,19 @@ class Database:
             cursor = self._conn.execute(sql, tuple(params))
             self._conn.commit()
             return cursor
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Several statements that succeed or fail together, with no other use of the database in between.
+
+        Do not call execute() or executemany() inside it on the same thread: they commit, ending the transaction early."""
+        with self._lock:
+            try:
+                yield self._conn
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
 
     def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
         with self._lock:

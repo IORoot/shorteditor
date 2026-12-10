@@ -7,10 +7,11 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
+import { TagListCard } from './TagListCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -96,6 +97,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           ) : null}
         </div>
       </SectionCard>
+      <TagListCard api={api} />
       {picking ? (
         <FolderPicker
           startPath={draft}
