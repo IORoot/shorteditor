@@ -48,7 +48,10 @@ function Dialog({ label, children, onClose }: DialogProps) {
   );
 }
 
-type Confirming = { kind: 'start'; preview: RunPreview; model: string } | { kind: 'stop' } | null;
+/** What chooses the tags in a run: the model named, or Apple Vision on this Mac. */
+type RunEngine = { kind: 'ai'; model: string } | { kind: 'apple' };
+
+type Confirming = { kind: 'start'; preview: RunPreview; engine: RunEngine } | { kind: 'stop' } | null;
 
 export function RunCard({ api, onProgress }: RunCardProps) {
   const [run, setRun] = useState<TaggingRun | null | undefined>(undefined); // undefined until first read
@@ -111,7 +114,7 @@ export function RunCard({ api, onProgress }: RunCardProps) {
   const openStart = async () => {
     await acting.run(async () => {
       const [preview, options] = await Promise.all([api.runPreview(), api.options()]);
-      setConfirming({ kind: 'start', preview, model: options.model ?? options.defaultModel });
+      setConfirming({ kind: 'start', preview, engine: options.engine === 'apple' ? { kind: 'apple' } : { kind: 'ai', model: options.model ?? options.defaultModel } });
     });
   };
   const start = async () => {
@@ -183,8 +186,17 @@ export function RunCard({ api, onProgress }: RunCardProps) {
             <p className="text-small text-text-2">Nothing to tag: there are no pending files. Scan a folder first.</p>
           ) : (
             <>
-              <p className="text-small text-text-2">{previewText(confirming.preview).what} {previewText(confirming.preview).sent} The model is {confirming.model}.</p>
-              <p className="text-small text-text-3">The model charges for each request, so a big run can cost real money. You can pause or stop it at any time.</p>
+              {confirming.engine.kind === 'apple' ? (
+                <>
+                  <p className="text-small text-text-2">{previewText(confirming.preview).what} Apple Vision classifies them on this Mac. Nothing is sent over the internet, and it costs nothing.</p>
+                  <p className="text-small text-text-3">You can pause or stop it at any time.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-small text-text-2">{previewText(confirming.preview).what} {previewText(confirming.preview).sent} The model is {confirming.engine.model}.</p>
+                  <p className="text-small text-text-3">The model charges for each request, so a big run can cost real money. You can pause or stop it at any time.</p>
+                </>
+              )}
             </>
           )}
           <div className="flex justify-end gap-2.5">

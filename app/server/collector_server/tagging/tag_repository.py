@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Sequence
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
@@ -53,6 +54,13 @@ def hand_made_name(raw: str) -> str:
     if name.startswith(APPLE_PREFIX):
         raise InvalidTagName(f"Names starting with {APPLE_PREFIX} are kept for labels imported from Apple")
     return name
+
+
+def apple_tag_name(label: str) -> str | None:
+    """The tag name for a label from Apple's classifier: the prefix, then the label lowercase with each run of spaces and underscores
+    turned into one hyphen ("sports_car" is "apple-sports-car"). None when the result would not be a valid name."""
+    name = APPLE_PREFIX + normal_form(re.sub(r"[_\s]+", " ", label))
+    return name if len(name) <= MAX_NAME_LENGTH and _VALID_NAME.fullmatch(name) else None
 
 
 def is_valid_name(raw: str) -> bool:
@@ -121,6 +129,23 @@ class TagRepository:
             raise self._clash(name) from error
         _bump_version(conn)
         return tag_id
+
+    def import_apple(self, names: Sequence[str]) -> dict[str, int]:
+        """The id of the tag for each of these names (see apple_tag_name), making each one that is not in the list yet, not offered to the AI model.
+        The vocabulary version does not change: it counts changes to what the model is offered or how its answers are read, and neither is affected."""
+        ids: dict[str, int] = {}
+        with self._db.transaction() as conn:
+            for name in names:
+                if not name.startswith(APPLE_PREFIX):
+                    raise InvalidTagName(f"Imported names start with {APPLE_PREFIX}")
+                row = conn.execute("SELECT tag_id FROM tag_names WHERE name = ?", (name,)).fetchone()
+                if row is None:
+                    tag_id = int(conn.execute("INSERT INTO tags (offered) VALUES (0)").lastrowid)
+                    conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 1)", (name, tag_id))
+                else:
+                    tag_id = int(row["tag_id"])
+                ids[name] = tag_id
+        return ids
 
     def update(self, tag_id: int, *, name: str | None = None, offered: bool | None = None) -> Tag:
         """Rename the tag and or change its offered flag. Values that match what is stored change nothing."""

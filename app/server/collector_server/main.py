@@ -34,6 +34,7 @@ from .shared.worker import LocalWorker
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage
 from .tagging.api import build_tagging_router
+from .tagging.apple_vision import AppleVision
 from .tagging.proposal_queue import ProposalQueue
 from .tagging.proxy_cache import ProxyCache
 from .tagging.review_queue import ReviewQueue
@@ -79,9 +80,10 @@ def create_default_app() -> FastAPI:
     tagging_files, tagging_tags, tagging_options = FileRepository(db), TagRepository(db), TaggingOptionsRepository(db)
     tagging_proxies = ProxyCache(os.path.join(os.path.dirname(os.path.abspath(db_path)), "tagging-proxies"), db)  # in the app's data folder, never beside the originals
     tagging_proposals = ProposalQueue(db, tagging_tags, proxies=tagging_proxies)
+    apple_vision = AppleVision(os.path.join(os.path.dirname(os.path.abspath(db_path)), "tagging-apple"))  # its compiled helper, in the app's data folder
     tagger = Tagger(
         tagging_files, tagging_tags, tagging_proposals, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None), tagging_proxies,
-        send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL,
+        send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, apple=apple_vision,
     )
     tagging_runs = RunManager(db, tagging_options, tagger.tag, clock)
 

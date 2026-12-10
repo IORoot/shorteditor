@@ -23,6 +23,9 @@ export function confidenceText(confidence: number): string {
   return `${Math.round(confidence * 100)}%`;
 }
 
+/** The engine named in the stamp of a file Apple Vision tagged. */
+const APPLE_ENGINE = 'apple';
+
 /** What a file's tagging stamp says was sent to the model, for a video ("6 frames", "frame at 50%"), or null when there is nothing to add. */
 export function inputSummary(settings: Record<string, unknown>): string | null {
   if (settings.kind !== 'video') return null;
@@ -121,7 +124,8 @@ export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesC
                     ))}
                   </ul>
                 ) : null}
-                {file.stamp ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
+                {file.stamp?.engine === APPLE_ENGINE ? <p className="truncate text-caption text-text-3">Engine: Apple Vision</p> : null}
+                {file.stamp && file.stamp.engine !== APPLE_ENGINE ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
                 {file.stamp && inputSummary(file.stamp.inputSettings) ? <p className="truncate text-caption text-text-3">Input: {inputSummary(file.stamp.inputSettings)}</p> : null}
                 <p className="truncate text-caption text-text-3">{file.folderPath ?? 'A folder that is no longer listed'}</p>
               </li>

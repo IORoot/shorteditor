@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import TypeVar
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 
 from .image_input import ImageUnreadable, resized_jpeg_data_url
 
+T = TypeVar("T")
 LAST_FRAME_END_MARGIN = 0.05  # seconds: a frame at "the very end" is taken this far inside the video
 LAST_FRAME_RETRY_BACK = 0.5  # seconds: the last frame is tried this much earlier when the end gives no picture
 
@@ -54,20 +56,25 @@ def single_frame_time(duration: float, position: float) -> float:
     return max(0.0, min(duration * position / 100.0, duration - min(LAST_FRAME_END_MARGIN, duration / 2)))
 
 
-def frame_urls(ffmpeg: FfmpegRunner, path: str, times: Sequence[float], max_edge: int) -> list[str]:
-    """The frame at each moment as a JPEG data URL (longest edge at most max_edge), in the same order.
-    Raises VideoUnreadable when any frame cannot be taken: a video is never tagged from some of its frames.
+def take_frames(times: Sequence[float], take: Callable[[float], T]) -> list[T]:
+    """take(moment) for each moment, in the same order. take raises ImageUnreadable when it cannot get a frame.
+    Raises NoFrameTaken when any frame cannot be taken: a video is never tagged from some of its frames.
     The last frame is tried once a little earlier too, as a video's stated length can run past its last picture."""
-    urls: list[str] = []
+    taken: list[T] = []
     for index, moment in enumerate(times):
         is_last = index == len(times) - 1
         attempts = [moment, max(0.0, moment - LAST_FRAME_RETRY_BACK)] if is_last else [moment]
         for attempt in attempts:
             try:
-                urls.append(resized_jpeg_data_url(ffmpeg, path, max_edge, at_seconds=attempt))
+                taken.append(take(attempt))
                 break
             except ImageUnreadable:
                 continue
         else:
-            raise NoFrameTaken(path)
-    return urls
+            raise NoFrameTaken(f"{len(taken)} of {len(times)} frames")
+    return taken
+
+
+def frame_urls(ffmpeg: FfmpegRunner, path: str, times: Sequence[float], max_edge: int) -> list[str]:
+    """The frame at each moment as a JPEG data URL (longest edge at most max_edge), in the same order. Raises NoFrameTaken (see take_frames)."""
+    return take_frames(times, lambda moment: resized_jpeg_data_url(ffmpeg, path, max_edge, at_seconds=moment))

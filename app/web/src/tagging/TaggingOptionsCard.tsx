@@ -6,7 +6,7 @@ import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import { Checkbox } from '../shared/components/ui/Checkbox';
 import { SelectField } from '../shared/components/ui/SelectField';
-import type { ProxyQuality, TaggingApi, TaggingOptions, TaggingOptionsChange, VideoFrameMode, VideoInput } from './lib/api';
+import type { Engine, Engines, ProxyQuality, TaggingApi, TaggingOptions, TaggingOptionsChange, VideoFrameMode, VideoInput } from './lib/api';
 
 const MODEL_LIST_ID = 'tagging-model-suggestions';
 const MAX_MODEL_LENGTH = 200;
@@ -15,6 +15,10 @@ const MAX_MODEL_LENGTH = 200;
 const percentText = (threshold: number) => String(Number((threshold * 100).toFixed(2)));
 // Whitespace, control, format (zero-width and the like) and separator characters: none belongs in a model id.
 const INVISIBLE_OR_SPACE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}]/u;
+
+const APPLE_NOTE = 'Apple Vision runs on this Mac only. It tags with its own fixed list of labels, prefixed apple-, and sends nothing over the internet.';
+const APPLE_UNAVAILABLE = 'Apple Vision cannot be used on this computer';
+const APPLE_UNCHECKED = 'Could not check whether Apple Vision is available.';
 
 const FRAME_MODE_OPTIONS: { value: VideoFrameMode; label: string }[] = [
   { value: 'spread', label: 'Spread frames across the video' },
@@ -35,12 +39,13 @@ const CONCURRENCY_RANGE = { min: 1, max: 8 };
 const isWholeNumberIn = (text: string, min: number, max: number) => text.trim() !== '' && Number.isInteger(Number(text)) && Number(text) >= min && Number(text) <= max;
 
 export interface TaggingOptionsCardProps {
-  api: Pick<TaggingApi, 'options' | 'changeOptions' | 'models'>;
+  api: Pick<TaggingApi, 'options' | 'changeOptions' | 'models' | 'engines'>;
 }
 
-function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOptionsCardProps['api'] }) {
+function OptionsForm({ saved, api, engines, enginesFailed }: { saved: TaggingOptions; api: TaggingOptionsCardProps['api']; engines: Engines | null; enginesFailed: boolean }) {
   const change = useAction();
   const [current, setCurrent] = useState(saved);
+  const [engine, setEngine] = useState<Engine>(saved.engine);
   const [maxTags, setMaxTags] = useState(String(saved.maxTags));
   const [imageMaxEdge, setImageMaxEdge] = useState(String(saved.imageMaxEdge));
   const [threshold, setThreshold] = useState(percentText(saved.threshold));
@@ -60,7 +65,9 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const modelHelper = chosenModel === null
     ? `${modelSaved ? 'Using' : 'Will use'} the pipeline's model${modelSaved ? '' : ' once saved'}: ${current.defaultModel}`
     : modelSaved ? `Using ${chosenModel} for tagging. Type any OpenRouter model id, or pick a suggestion.` : `Will use ${chosenModel} once saved. Type any OpenRouter model id, or pick a suggestion.`;
-  const edited = maxTags !== String(current.maxTags) || imageMaxEdge !== String(current.imageMaxEdge) || threshold !== percentText(current.threshold) || chosenModel !== current.model
+  const apple = engine === 'apple';
+  const appleAvailable = engines?.apple.available === true;
+  const edited = engine !== current.engine || maxTags !== String(current.maxTags) || imageMaxEdge !== String(current.imageMaxEdge) || threshold !== percentText(current.threshold) || chosenModel !== current.model
     || videoInput !== current.videoInput || proxyQuality !== current.proxyQuality || frameMode !== current.videoFrameMode || frameCount !== String(current.videoFrameCount) || framePosition !== String(current.videoFramePosition)
     || concurrency !== String(current.concurrency) || autoResume !== current.autoResume;
   const concurrencyValid = isWholeNumberIn(concurrency, CONCURRENCY_RANGE.min, CONCURRENCY_RANGE.max);
@@ -71,8 +78,9 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const videoValid = videoInput === 'proxy' || (frameMode === 'spread' ? frameCountValid : framePositionValid);
   // The model in use for tagging is the chosen one, else the pipeline's. It is only said not to take video when the list says so.
   const modelInUse = suggestions.state.status === 'ready' ? suggestions.state.data.models.find((m) => m.id === (chosenModel ?? current.defaultModel)) : undefined;
-  const noVideoModel = videoInput === 'proxy' && modelInUse !== undefined && !modelInUse.video;
-  const valid = videoValid && thresholdValid && concurrencyValid && modelError === undefined && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
+  const noVideoModel = !apple && videoInput === 'proxy' && modelInUse !== undefined && !modelInUse.video;
+  // The model is not shown, or sent as a change, when Apple Vision is chosen, so a bad model id does not hold up saving; Apple Vision needs to be usable.
+  const valid = videoValid && thresholdValid && concurrencyValid && (apple ? appleAvailable || engine === current.engine : modelError === undefined) && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
 
   // Only the settings for the chosen input are sent, and for frames only the field for the chosen mode.
   const videoChange = (): TaggingOptionsChange => {
@@ -89,10 +97,11 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const save = async () => {
     setJustSaved(false);
     let result: TaggingOptions | null = null;
-    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel, ...videoChange(), ...runChange() }); });
+    const ok = await change.run(async () => { result = await api.changeOptions({ ...(engine !== current.engine ? { engine } : {}), maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: apple ? current.model : chosenModel, ...videoChange(), ...runChange() }); });
     if (ok && result) {
       const done: TaggingOptions = result;
       setCurrent(done);
+      setEngine(done.engine);
       setMaxTags(String(done.maxTags));
       setImageMaxEdge(String(done.imageMaxEdge));
       setThreshold(percentText(done.threshold));
@@ -115,10 +124,32 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
     setJustSaved(false);
     change.clear();
   };
+  // Apple Vision classifies sampled frames, so a saved choice of a proxy moves to frames when it is chosen.
+  const chooseEngine = (next: Engine) => {
+    setEngine(next);
+    if (next === 'apple') setVideoInput('frames');
+    setJustSaved(false);
+    change.clear();
+  };
   const edit = (set: (value: string) => void) => (event: { target: { value: string } }) => { set(event.target.value); setJustSaved(false); change.clear(); };
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <SelectField
+          label="Engine"
+          value={engine}
+          options={[
+            { value: 'ai', label: 'AI model' },
+            { value: 'apple', label: 'Apple Vision (this Mac only)', disabled: !appleAvailable && engine !== 'apple' },
+          ]}
+          onChange={chooseEngine}
+          className="self-start"
+        />
+        <p className="text-small text-text-3">{APPLE_NOTE}</p>
+        {engines !== null && !engines.apple.available ? <p className="text-small text-text-3">{engines.apple.reason ?? APPLE_UNAVAILABLE}</p> : null}
+        {enginesFailed ? <p className="text-small text-text-3">{APPLE_UNCHECKED}</p> : null}
+      </div>
       <div className="flex items-end gap-3">
         <FormField label="Tags per file" type="number" min={1} value={maxTags} onChange={edit(setMaxTags)} helper="The most tags kept on one file." className="flex-1" />
         <FormField label="Image longest edge (px)" type="number" min={256} value={imageMaxEdge} onChange={edit(setImageMaxEdge)} helper="Larger images are made smaller before they are sent." className="flex-1" />
@@ -139,7 +170,7 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
       </div>
       <fieldset className="flex flex-col gap-2">
         <legend className="text-small font-semibold">Video</legend>
-        <SelectField label="Video input" value={videoInput} options={VIDEO_INPUT_OPTIONS} onChange={(value) => { setVideoInput(value); setJustSaved(false); change.clear(); }} className="self-start" />
+        <SelectField label="Video input" value={videoInput} options={VIDEO_INPUT_OPTIONS.map((option) => ({ ...option, disabled: apple && option.value === 'proxy' }))} onChange={(value) => { setVideoInput(value); setJustSaved(false); change.clear(); }} className="self-start" />
         {videoInput === 'proxy' ? (
           <div className="flex flex-col gap-2">
             <SelectField label="Proxy quality" value={proxyQuality} options={PROXY_QUALITY_OPTIONS} onChange={(value) => { setProxyQuality(value); setJustSaved(false); change.clear(); }} className="self-start" />
@@ -178,22 +209,24 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
           </div>
         )}
       </fieldset>
-      <div className="flex items-end gap-3">
-        <FormField
-          label="Model"
-          list={MODEL_LIST_ID}
-          value={model}
-          placeholder={current.defaultModel}
-          onChange={edit(setModel)}
-          error={modelError}
-          helper={modelHelper}
-          className="flex-1 font-mono"
-        />
-        <Button disabled={model === ''} onClick={() => { setModel(''); setJustSaved(false); change.clear(); }}>Use the pipeline's model</Button>
-        <datalist id={MODEL_LIST_ID}>
-          {suggestions.state.status === 'ready' ? suggestions.state.data.models.map((m) => <option key={m.id} value={m.id} label={m.name} />) : null}
-        </datalist>
-      </div>
+      {apple ? null : (
+        <div className="flex items-end gap-3">
+          <FormField
+            label="Model"
+            list={MODEL_LIST_ID}
+            value={model}
+            placeholder={current.defaultModel}
+            onChange={edit(setModel)}
+            error={modelError}
+            helper={modelHelper}
+            className="flex-1 font-mono"
+          />
+          <Button disabled={model === ''} onClick={() => { setModel(''); setJustSaved(false); change.clear(); }}>Use the pipeline's model</Button>
+          <datalist id={MODEL_LIST_ID}>
+            {suggestions.state.status === 'ready' ? suggestions.state.data.models.map((m) => <option key={m.id} value={m.id} label={m.name} />) : null}
+          </datalist>
+        </div>
+      )}
       <fieldset className="flex flex-col gap-2">
         <legend className="text-small font-semibold">Runs</legend>
         <FormField
@@ -219,11 +252,13 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
 
 export function TaggingOptionsCard({ api }: TaggingOptionsCardProps) {
   const options = useLoad(() => api.options(), [api]);
+  // Where the engines cannot be read, Apple Vision is treated as unavailable: the AI model still works.
+  const engines = useLoad(() => api.engines(), [api]);
   return (
     <SectionCard title="Tagging options" description="How files are tagged. Choose the model here, or use the pipeline's model chosen in Settings. The OpenRouter key is kept in Settings.">
       {options.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
       {options.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the options</p> : null}
-      {options.state.status === 'ready' ? <OptionsForm saved={options.state.data} api={api} /> : null}
+      {options.state.status === 'ready' ? <OptionsForm saved={options.state.data} api={api} engines={engines.state.status === 'ready' ? engines.state.data : null} enginesFailed={engines.state.status === 'error'} /> : null}
     </SectionCard>
   );
 }

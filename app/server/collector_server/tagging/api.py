@@ -9,10 +9,11 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.clock import Clock
 
+from .apple_vision import AppleAvailability
 from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepository, FileStatus
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
 from .model_catalog import ModelCatalog, ModelSuggestions
-from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository, checked_concurrency
+from .options_repository import ENGINE_APPLE, InvalidOption, TaggingOptions, TaggingOptionsRepository, check_engine_takes_video_input, checked_concurrency, checked_engine, checked_video_input
 from .proxy_cache import ProxyCache, ProxyCacheCleared, ProxyCacheStats
 from .proposal_queue import AddAsNewTag, ApprovalChoice, BadProposalCursor, ProposalNotFound, ProposalPage, ProposalQueue, RewriteTo, UseSuggestion
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
@@ -67,6 +68,7 @@ class NewAlias(CamelModel):
 
 
 class OptionsChange(CamelModel):
+    engine: object = None  # "ai" or "apple" ("apple" only where Apple Vision can be used); anything else is refused with a 400 when applied
     max_tags: int | None = None
     image_max_edge: int | None = None
     threshold: object = None  # a number from 0 to 1; anything else is refused with a 400 when applied
@@ -91,6 +93,10 @@ class ReviewChanged(ReviewTotal):
 class ProposalDecision(CamelModel):
     # The tag to make the proposed wording another name of; null adds it as a tag of its own. Leaving it out uses the model's suggestion.
     primary_tag_id: int | None = None
+
+
+class EnginesView(CamelModel):
+    apple: AppleAvailability
 
 
 class OptionsView(TaggingOptions):
@@ -187,6 +193,10 @@ def build_tagging_router(
     def _options_view() -> OptionsView:
         return OptionsView(**options.get().model_dump(), default_model=tagger.pipeline_model())
 
+    @router.get("/engines", response_model=EnginesView)
+    def get_engines() -> EnginesView:
+        return EnginesView(apple=tagger.apple_availability())
+
     @router.get("/options", response_model=OptionsView)
     def get_options() -> OptionsView:
         return _options_view()
@@ -196,12 +206,22 @@ def build_tagging_router(
         if change.model is not None and not isinstance(change.model, str):
             raise HTTPException(status_code=400, detail="Model must be text")
         try:
+            if change.engine is not None or change.video_input is not None:  # only a change to either is checked, so stored data never blocks unrelated changes
+                stored = options.get()
+                check_engine_takes_video_input(
+                    stored.engine if change.engine is None else checked_engine(change.engine),
+                    stored.video_input if change.video_input is None else checked_video_input(change.video_input),
+                )
+            if change.engine is not None and checked_engine(change.engine) == ENGINE_APPLE:
+                availability = tagger.apple_availability()
+                if not availability.available:
+                    raise InvalidOption(availability.reason or "Apple Vision cannot be used on this computer")
             if "concurrency" in change.model_fields_set:  # null is not "leave it": the others ignore null, but a sent concurrency must be a number
                 checked_concurrency(change.concurrency)
             options.update(
                 max_tags=change.max_tags, image_max_edge=change.image_max_edge, threshold=change.threshold, model=change.model,
                 video_frame_mode=change.video_frame_mode, video_frame_count=change.video_frame_count, video_frame_position=change.video_frame_position,
-                video_input=change.video_input, proxy_quality=change.proxy_quality, concurrency=change.concurrency, auto_resume=change.auto_resume,
+                video_input=change.video_input, proxy_quality=change.proxy_quality, concurrency=change.concurrency, auto_resume=change.auto_resume, engine=change.engine,
                 clear_model="model" in change.model_fields_set and change.model is None,
             )
         except InvalidOption as error:

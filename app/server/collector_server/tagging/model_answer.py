@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -289,6 +289,16 @@ class _FrameCandidate:
     frames: list[dict[str, Any]]  # the entries of the "frames" list (a bare list of objects with a "frame" is all frames)
 
 
+def share_of_frames(shown: Iterable[Collection[str]], frame_count: int) -> list[ChosenTag]:
+    """Each tag that shows in at least one frame, with the share of the frame_count frames it shows in as its confidence, best first (equal shares by name).
+    shown holds the tags showing in each frame that showed any; frames that are not in it show nothing, and count in the share."""
+    counts: dict[str, int] = {}
+    for tags in shown:
+        for tag in tags:
+            counts[tag] = counts.get(tag, 0) + 1
+    return [ChosenTag(name, count / frame_count) for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+
+
 def parse_frames_reply(text: str, known: KnownNames, frame_count: int) -> ParsedAnswer | None:
     """What the model chose and proposed for a video sent as frame_count frames, or None when the answer holds no list of frames.
 
@@ -348,17 +358,13 @@ def _read_frames(candidate: _FrameCandidate, known: KnownNames, frame_count: int
                 tags.add(outcome.tag)
             elif outcome.is_new and (name in proposals or len(proposals) < MAX_FRAME_PROPOSALS):
                 proposals[name] = proposals.get(name) or _suggested(item.get("suggestedPrimary"), known)
-    tag_counts: dict[str, int] = {}
-    for tags in shown.values():
-        for tag in tags:
-            tag_counts[tag] = tag_counts.get(tag, 0) + 1
     proposal_counts: dict[str, int] = {}
     suggestions: dict[str, str | None] = {}
     for proposals in proposed.values():
         for name, suggested in proposals.items():
             proposal_counts[name] = proposal_counts.get(name, 0) + 1
             suggestions[name] = suggestions.get(name) or suggested
-    tags_out = [ChosenTag(name, count / frame_count) for name, count in sorted(tag_counts.items(), key=lambda item: (-item[1], item[0]))]
+    tags_out = share_of_frames(shown.values(), frame_count)
     proposals_out = [ProposedTag(name, count / frame_count, suggestions[name]) for name, count in sorted(proposal_counts.items(), key=lambda item: (-item[1], item[0]))]
     return ParsedAnswer(tags_out, proposals_out[:MAX_PROPOSALS])
 

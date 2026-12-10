@@ -37,7 +37,7 @@ def tag(client, file_id):
 # Option storage
 
 def test_the_model_option_starts_empty_and_shows_what_the_pipeline_model_is(db):
-    assert make_client(db, model="pipe/model").get(OPTIONS).json() == {"maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "concurrency": 2, "autoResume": True, "defaultModel": "pipe/model"}
+    assert make_client(db, model="pipe/model").get(OPTIONS).json() == {"engine": "ai", "maxTags": 5, "imageMaxEdge": 1024, "threshold": 0.6, "model": None, "videoFrameMode": "spread", "videoFrameCount": 6, "videoFramePosition": 50, "videoInput": "frames", "proxyQuality": "low", "concurrency": 2, "autoResume": True, "defaultModel": "pipe/model"}
 
 
 def test_the_model_can_be_set_and_is_kept_with_the_other_options(db):
