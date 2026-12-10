@@ -594,12 +594,27 @@ class ProductionService:
             if caption is not None:
                 setting["caption_override"] = caption
             overrides = {**current.overrides, current.stage_key: {**current.overrides.get(current.stage_key, {}), **setting}}  # a caption edited earlier stays
-            updated = self._passes.update(pass_id, only_if_status="blocked", status="queued", overrides=overrides, blocked_reason=None, blocked_choices=[], blocked_items=[])
+            again = self._resume_point(current)
+            updated = self._passes.update(pass_id, only_if_status="blocked", status="queued", overrides=overrides, blocked_reason=None, blocked_choices=[], blocked_items=[], **again)
             if updated is None:
                 raise StateError("The pass changed while you were choosing")
             if choice == TRY_AGAIN:
                 self._exports.mark_checked(pass_id)
             return updated
+
+    def _resume_point(self, card: Pass) -> dict:
+        """Where a blocked card carries on once a choice is made: the stage that blocked, with the stages before it kept.
+        Nothing is returned (the whole card runs again) when that stage cannot be found or a kept stage's output is gone or changed."""
+        batch = self._need_batch(card.batch_id)
+        steps = card.steps_used or self._steps_now(batch)
+        active = [s for s in steps if s.enabled]
+        index = card.stage_index
+        if not 0 < index < len(active) or active[index].key != card.stage_key:
+            return {}
+        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+        if not points.allowed[index]:
+            return {}
+        return {"resume_at": index, "stages": [row.model_dump(mode="json") for row in card.stages[:index]]}
 
     _CUTS_CHANGEABLE = ("failed", "review", "approved", "stopped", "blocked")
 

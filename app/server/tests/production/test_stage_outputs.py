@@ -134,3 +134,26 @@ def test_deleting_the_card_removes_the_hidden_folder(env):
     assert os.path.isdir(os.path.join(output, HIDDEN))
     env.service.card_action(env.card.id, "delete")
     assert not os.path.exists(output)
+
+
+def test_choosing_after_a_block_runs_only_the_blocked_stage_again(env):
+    from collector_server.production.stage_api import BlockedError
+
+    counts = {"scan": 0, "join": 0, "render": 0}
+    for name in counts:
+        stage = getattr(env, name)
+        original = stage.run
+
+        def counted(data, settings, ctx, name=name, original=original):
+            counts[name] += 1
+            if name == "render" and counts[name] == 1:
+                raise BlockedError("Check Postiz first", ["I checked Postiz: try again"])
+            return original(data, settings, ctx)
+
+        stage.run = counted
+    blocked = env.run()
+    assert blocked.status == "blocked"
+    env.service.resolve_block(blocked.id, "I checked Postiz: try again")
+    done = env.run()
+    assert done.status == "approved"
+    assert counts == {"scan": 1, "join": 1, "render": 2}
