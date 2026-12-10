@@ -18,14 +18,31 @@ _FIT = {
         "[fg]scale={w}:{h}:force_original_aspect_ratio=decrease[f];"
         "[b][f]overlay=(W-w)/2:(H-h)/2[fit]"
     ),
+    "contain": "[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={bar}[fit]",
+    "stretch": "[0:v]scale={w}:{h}[fit]",
 }
+
+_SIZE_PRESETS = [
+    {"label": "Portrait", "width": 1080, "height": 1920},
+    {"label": "Landscape", "width": 1920, "height": 1080},
+    {"label": "Square", "width": 1080, "height": 1080},
+    {"label": "Portrait 4:5", "width": 1080, "height": 1350},
+]
+
+_FIT_OPTIONS = [
+    {"value": "crop", "label": "Fill", "caption": "Covers the whole frame and cuts off whatever overflows."},
+    {"value": "blur", "label": "Blur", "caption": "Keeps the whole clip in the frame over a blurred, enlarged copy of itself."},
+    {"value": "contain", "label": "Fit", "caption": "Keeps the whole clip in the frame, with solid bars of the colour you pick."},
+    {"value": "stretch", "label": "Stretch", "caption": "Squashes the clip to the exact frame size. Shapes will look distorted."},
+]
 
 
 class JoinSettings(CamelModel):
-    width: int = Field(1080, ge=16, le=7680, multiple_of=2, title="Width (pixels)", description="Every clip is shaped to this width.")
-    height: int = Field(1920, ge=16, le=7680, multiple_of=2, title="Height (pixels)", description="Every clip is shaped to this height.")
+    width: int = Field(1080, ge=16, le=7680, multiple_of=2, title="Width (pixels)", description="Every clip is shaped to this width.", json_schema_extra={"presets": _SIZE_PRESETS})
+    height: int = Field(1920, ge=16, le=7680, multiple_of=2, title="Height (pixels)", description="Every clip is shaped to this height.", json_schema_extra={"presets": _SIZE_PRESETS})
     fps: int = Field(30, ge=1, le=120, title="Frame rate", description="Frames per second in the joined video.")
-    fit: Literal["crop", "blur"] = Field("crop", title="Fit", description="Crop cuts the edges off. Blur fills the spare space with a blurred copy.")
+    fit: Literal["crop", "blur", "contain", "stretch"] = Field("crop", title="Fit", description="How a clip that is not the frame's shape is fitted to it.", json_schema_extra={"options": _FIT_OPTIONS})
+    bar_color: str = Field("#000000", pattern=r"^#[0-9A-Fa-f]{6}$", title="Bar colour", description="The colour of the bars around a clip that is fitted to the frame.", json_schema_extra={"showWhen": {"field": "fit", "equals": "contain"}})
     loudness: bool = Field(True, title="Level the loudness", description="Evens out the volume between clips.")
 
 
@@ -68,7 +85,7 @@ class JoinPieces:
 
     @staticmethod
     def _cut(piece: Piece, out: str, settings: JoinSettings, ctx: StageContext) -> None:
-        shape = _FIT[settings.fit].format(w=settings.width, h=settings.height)
+        shape = _FIT[settings.fit].format(w=settings.width, h=settings.height, bar="0x" + settings.bar_color[1:])
         graph = f"{shape};[fit]fps={settings.fps},setsar=1,format=yuv420p[v]"
         args = ["-ss", f"{piece.start:.3f}", "-i", piece.clip]
         if ctx.ffmpeg.has_audio(piece.clip):
