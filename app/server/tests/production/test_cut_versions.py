@@ -11,7 +11,7 @@ from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageStep
 from collector_server.production.stages import detect_action as detect
-from collector_server.production.worker import LocalWorker
+from collector_server.shared.worker import LocalWorker
 from tests.production.helpers import FakePipelines, FakeStage
 
 NOW = "2026-11-24T10:00:00+00:00"

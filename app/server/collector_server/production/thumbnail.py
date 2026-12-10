@@ -4,7 +4,7 @@ import os
 import subprocess
 from collections.abc import Callable
 
-from .ffmpeg import _binary
+from collector_server.shared.ffmpeg import _binary
 
 VIDEO_ENDINGS = (".mp4", ".mov")
 THUMB_WIDTH = 640

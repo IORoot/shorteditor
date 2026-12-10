@@ -7,7 +7,7 @@ from pydantic import Field, StringConstraints
 
 from collector_server.shared.camel_model import CamelModel
 
-from ..ffmpeg import FfmpegError
+from collector_server.shared.ffmpeg import FfmpegError
 from ..pieces import Piece, PiecesData
 from ..stage_api import StageContext, StageError
 

@@ -3,8 +3,8 @@ import sys
 
 import pytest
 
-from collector_server.production.ffmpeg import FfmpegError, FfmpegRunner
-from collector_server.production.worker import LocalWorker
+from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
+from collector_server.shared.worker import LocalWorker
 from tests.production.helpers import FakeWorker
 
 

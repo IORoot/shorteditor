@@ -4,7 +4,7 @@ import hashlib
 import os
 import subprocess
 
-from .ffmpeg import _binary
+from collector_server.shared.ffmpeg import _binary
 from .thumbnail import VIDEO_ENDINGS
 
 STILL_WIDTH = 320
