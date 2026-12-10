@@ -48,8 +48,16 @@
 
 **Tagging stamp**: the record kept with a tagged file's tags of how they were made: the engine (`openrouter`), the model id used, the vocabulary version at the time, the input settings as JSON (for an image: the kind `image` and the `maxEdge` it was resized to) and when. Later work compares it with the current settings to tell which files are out of date.
 
-**File tag**: a tag applied to a file, stored with a confidence from 0 to 1. For an image the confidence is the model's own score. A file keeps at most the tagging option "tags per file" (default 5), best first.
+**File tag**: a tag stored against a file with a confidence from 0 to 1. For an image the confidence is the model's own score. It is either an *applied tag* or a *queued tag*. A file keeps at most the tagging option "tags per file" (default 5) of each kind, best first.
 
-**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5), image longest edge (default 1024 pixels) and the tagging model. The OpenRouter key comes from Settings, not from here.
+**Threshold**: the tagging option (0 to 1, shown as a percentage, default 60%) that decides where a new file tag goes when a file is tagged: a confidence at or above it makes an applied tag, a lower one a queued tag. Changing it does not re-sort tags already stored.
+
+**Applied tag**: a file tag the file carries: one that met the threshold, or a queued tag the user approved.
+
+**Queued tag**: a file tag that fell below the threshold and waits for the user. It keeps its confidence. A file with any queued tags is still `tagged` but is *waiting for review*. Tagging the file again replaces its queued tags along with its applied ones.
+
+**Review queue**: every queued tag, newest file first, shown in the Tagging tab's Review card. The user approves a queued tag (it becomes applied, even past the tags-per-file limit) or rejects it (it is removed), one at a time or all at once, optionally for one file.
+
+**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5), image longest edge (default 1024 pixels), the threshold (default 60%) and the tagging model. The OpenRouter key comes from Settings, not from here.
 
 **Tagging model**: the OpenRouter vision model id used to tag files. It is a tagging option; when none is chosen (the default) tagging uses the pipeline's model: the model chosen in Settings, else `nvidia/nemotron-3.5-super-vl`. The model is read each time a file is tagged, so changing it affects only files tagged afterwards, and each file's tagging stamp records the model id actually used. The user may type any model id (no spaces, at most 200 characters); the Tagging tab also suggests vision-capable models from OpenRouter's public list, or a short built-in list when that cannot be loaded.

@@ -10,7 +10,7 @@ def test_files_are_listed_newest_first_with_their_details(db, tmp_path):
     assert [f["id"] for f in page["files"]] == [second, first]
     assert page["files"][0] == {
         "id": second, "name": "b.mp4", "path": str(tmp_path / "b.mp4"), "folderId": 1, "folderPath": str(tmp_path),
-        "kind": "video", "status": "pending", "tags": [], "stamp": None,
+        "kind": "video", "status": "pending", "tags": [], "reviewTags": [], "waitingForReview": False, "stamp": None,
     }
     assert page["hasMore"] is False
 
@@ -45,12 +45,12 @@ def test_the_list_can_be_filtered_by_folder_and_status(db, tmp_path):
 def test_tagged_files_list_their_tags_by_confidence_and_their_stamp(db, tmp_path):
     write_png(tmp_path / "a.png", 10, 10)
     a = register(db, tmp_path, "a.png")
-    client = make_client(db, FakeSend('[{"name": "rail", "confidence": 0.4}, {"name": "balance", "confidence": 0.9}]'))
+    client = make_client(db, FakeSend('[{"name": "rail", "confidence": 0.7}, {"name": "balance", "confidence": 0.9}]'))
     client.post("/api/tagging/tags", json={"name": "balance"})
     client.post("/api/tagging/tags", json={"name": "rail"})
     client.post(f"{FILES}/{a}/tag")
     (entry,) = client.get(FILES).json()["files"]
-    assert entry["tags"] == [{"name": "balance", "confidence": 0.9}, {"name": "rail", "confidence": 0.4}]
+    assert entry["tags"] == [{"name": "balance", "confidence": 0.9}, {"name": "rail", "confidence": 0.7}]
     assert entry["stamp"]["engine"] == "openrouter"
 
 

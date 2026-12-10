@@ -8,12 +8,13 @@ import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
 import { FilesCard } from './FilesCard';
+import { ReviewCard } from './ReviewCard';
 import { TagListCard } from './TagListCard';
 import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -32,6 +33,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   const change = useAction();
   const [draft, setDraft] = useState('');
   const [picking, setPicking] = useState(false);
+  // Each goes up when the other card should read again: the queue changes when a file is tagged, and the files when the queue does.
+  const [taggedRevision, setTaggedRevision] = useState(0);
+  const [reviewRevision, setReviewRevision] = useState(0);
   const scanning = useAction();
   const [scanned, setScanned] = useState<{ id: number; message: string } | null>(null);
   const [scanningId, setScanningId] = useState<number | null>(null);
@@ -101,7 +105,13 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
       </SectionCard>
       <TagListCard api={api} />
       <TaggingOptionsCard api={api} />
-      <FilesCard api={api} folders={list.state.status === 'ready' ? list.state.data : []} onTagged={list.reload} />
+      <ReviewCard api={api} taggedRevision={taggedRevision} onChanged={() => setReviewRevision((n) => n + 1)} />
+      <FilesCard
+        api={api}
+        folders={list.state.status === 'ready' ? list.state.data : []}
+        onTagged={() => { list.reload(); setTaggedRevision((n) => n + 1); }}
+        reviewRevision={reviewRevision}
+      />
       {picking ? (
         <FolderPicker
           startPath={draft}

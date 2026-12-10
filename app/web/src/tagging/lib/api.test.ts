@@ -71,4 +71,27 @@ describe('TaggingApi', () => {
     await api.changeOptions({ maxTags: 3 });
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/options', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ maxTags: 3 }) }));
   });
+
+  it('reads the review queue with only the given query, and encodes nothing it does not need', async () => {
+    const page = { items: [], total: 0, hasMore: false };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(page), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    expect(await api.reviewQueue()).toEqual(page);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review', undefined);
+    await api.reviewQueue({ before: '4:9', limit: 20 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review?before=4%3A9&limit=20', undefined);
+  });
+
+  it('approves and rejects one queued tag, or all of them, optionally for one file', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ total: 0, changed: 0 }), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.approveReview(3, 8);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/3/8/approve', expect.objectContaining({ method: 'POST' }));
+    await api.rejectReview(3, 8);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/3/8/reject', expect.objectContaining({ method: 'POST' }));
+    await api.approveAllReview();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/approve-all', expect.objectContaining({ method: 'POST' }));
+    await api.rejectAllReview(5);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/reject-all?fileId=5', expect.objectContaining({ method: 'POST' }));
+  });
 });

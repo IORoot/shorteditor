@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaggingPage } from './TaggingPage';
-import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
+import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
@@ -9,6 +9,7 @@ function fakeApi(initial: TaggingFolder[] = []) {
   return {
     ...fakeTagApi(),
     ...fakeFileApi(),
+    ...fakeReviewApi(),
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
       const folder = { id: nextId++, path, pendingCount: 0 };
@@ -50,10 +51,10 @@ function fakeTagApi(initial: Tag[] = [], initialVersion = 0) {
 }
 
 function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
-  return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], stamp: null, ...extra };
+  return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], reviewTags: [], waitingForReview: false, stamp: null, ...extra };
 }
 
-function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, model: null, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
+function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
   let current = options;
   return {
     files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
@@ -61,6 +62,27 @@ function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxT
     models: vi.fn(async (): Promise<ModelSuggestions> => ({ models: [{ id: 'vendor/vision', name: 'Vendor Vision' }, { id: 'other/seer', name: 'Other Seer' }], note: null })),
     options: vi.fn(async () => current),
     changeOptions: vi.fn(async (change: TaggingOptionsChange) => (current = { ...current, ...change })),
+  };
+}
+
+function reviewItem(fileId: number, tagId: number, extra: Partial<ReviewItem> = {}): ReviewItem {
+  return { fileId, fileName: `clip-${fileId}.jpg`, filePath: `/Volumes/a/clip-${fileId}.jpg`, folderPath: '/Volumes/a', tagId, tagName: `tag-${tagId}`, confidence: 0.3, ...extra };
+}
+
+/** A queue that behaves like the server's: newest first, shrinking as items are approved or rejected. */
+function fakeReviewApi(initial: ReviewItem[] = []) {
+  let queue = [...initial];
+  const key = (item: ReviewItem) => `${item.fileId}:${item.tagId}`;
+  return {
+    reviewQueue: vi.fn(async (query: ReviewQuery = {}) => {
+      const start = query.before === undefined ? 0 : queue.findIndex((i) => key(i) === query.before) + 1;
+      const limit = query.limit ?? 50;
+      return { items: queue.slice(start, start + limit), total: queue.length, hasMore: start + limit < queue.length };
+    }),
+    approveReview: vi.fn(async (fileId: number, tagId: number) => { queue = queue.filter((i) => !(i.fileId === fileId && i.tagId === tagId)); return { total: queue.length }; }),
+    rejectReview: vi.fn(async (fileId: number, tagId: number) => { queue = queue.filter((i) => !(i.fileId === fileId && i.tagId === tagId)); return { total: queue.length }; }),
+    approveAllReview: vi.fn(async (fileId?: number) => { const before = queue.length; queue = queue.filter((i) => fileId !== undefined && i.fileId !== fileId); return { changed: before - queue.length, total: queue.length }; }),
+    rejectAllReview: vi.fn(async (fileId?: number) => { const before = queue.length; queue = queue.filter((i) => fileId !== undefined && i.fileId !== fileId); return { changed: before - queue.length, total: queue.length }; }),
   };
 }
 
@@ -435,7 +457,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(screen.getByLabelText('Tags per file'), { target: { value: '3' } });
       fireEvent.click(save);
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024, model: null });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024, threshold: 0.6, model: null });
     });
 
     it('shows the server message when the options are refused', async () => {
@@ -465,7 +487,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(await screen.findByLabelText('Model'), { target: { value: '  vendor/vision ' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, model: 'vendor/vision' });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision' });
       expect(screen.getByLabelText('Model')).toHaveValue('vendor/vision');
       expect(screen.getByText(/Using vendor\/vision for tagging/)).toBeInTheDocument();
     });
@@ -479,7 +501,7 @@ describe('TaggingPage tag list', () => {
 
     it('says the pipeline model will be used once saved when a saved model is cleared', async () => {
       const api = fakeApi();
-      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, model: 'vendor/vision', defaultModel: 'pipe/model' });
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', defaultModel: 'pipe/model' });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByText(/Using vendor\/vision for tagging/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: "Use the pipeline's model" }));
@@ -488,13 +510,13 @@ describe('TaggingPage tag list', () => {
 
     it('shows a saved model and clears it back to the pipeline model', async () => {
       const api = fakeApi();
-      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, model: 'vendor/vision', defaultModel: 'pipe/model' });
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', defaultModel: 'pipe/model' });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByLabelText('Model')).toHaveValue('vendor/vision');
       fireEvent.click(screen.getByRole('button', { name: "Use the pipeline's model" }));
       expect(screen.getByLabelText('Model')).toHaveValue('');
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-      await waitFor(() => expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, model: null }));
+      await waitFor(() => expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null }));
     });
 
     it('does not save a model id with spaces', async () => {
@@ -530,7 +552,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(model, { target: { value: 'typed/model' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, model: 'typed/model' });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'typed/model' });
     });
 
     it('shows the server message when a model is refused', async () => {
@@ -540,6 +562,189 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'a/b' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Model must not contain spaces');
+    });
+  });
+
+  describe('Threshold option', () => {
+    it('shows the threshold as a percentage and saves it as a number from 0 to 1', async () => {
+      const api = fakeApi();
+      render(<TaggingPage api={api} browse={browse} />);
+      const field = await screen.findByLabelText('Review threshold (%)');
+      expect(field).toHaveValue(60);
+      expect(screen.getByText(/does not move tags already stored/)).toBeInTheDocument();
+      fireEvent.change(field, { target: { value: '75' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.75, model: null });
+      expect(screen.getByLabelText('Review threshold (%)')).toHaveValue(75);
+    });
+
+    it.each(['101', '-1', ''])('does not save a threshold of "%s"', async (bad) => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Review threshold (%)'), { target: { value: bad } });
+      expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+    });
+
+    it('shows the server message when a threshold is refused', async () => {
+      const api = fakeApi();
+      api.changeOptions.mockRejectedValueOnce(new Error('Threshold must be a number between 0 and 1'));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Review threshold (%)'), { target: { value: '50' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Threshold must be a number between 0 and 1');
+    });
+  });
+
+  describe('Review card', () => {
+    const queueList = () => screen.findByRole('list', { name: 'Review queue' });
+
+    function reviewPageApi(items: ReviewItem[], files: FileEntry[] = []) {
+      return { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi(files), ...fakeReviewApi(items) };
+    }
+
+    it('says so when nothing is waiting for review', async () => {
+      render(<TaggingPage api={reviewPageApi([])} browse={browse} />);
+      expect(await screen.findByText(/Nothing is waiting for review/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Approve all' })).not.toBeInTheDocument();
+    });
+
+    it('shows the count and each queued tag with its file and confidence', async () => {
+      render(<TaggingPage api={reviewPageApi([reviewItem(2, 7, { tagName: 'rail', confidence: 0.45 }), reviewItem(1, 8, { tagName: 'vault', confidence: 0.3 })])} browse={browse} />);
+      const rows = within(await queueList()).getAllByRole('listitem');
+      expect(rows.map((r) => r.textContent)).toEqual(['clip-2.jpgrail 45%ApproveReject', 'clip-1.jpgvault 30%ApproveReject']);
+      expect(screen.getByText('2 tags waiting for review')).toBeInTheDocument();
+    });
+
+    it('approves one tag: it leaves the queue and the count drops', async () => {
+      const api = reviewPageApi([reviewItem(2, 7, { tagName: 'rail' }), reviewItem(1, 8, { tagName: 'vault' })]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve rail on clip-2.jpg' }));
+      await waitFor(() => expect(screen.queryByText('rail 30%')).not.toBeInTheDocument());
+      expect(api.approveReview).toHaveBeenCalledWith(2, 7);
+      expect(screen.getByText('1 tag waiting for review')).toBeInTheDocument();
+      expect(screen.getByText('vault 30%')).toBeInTheDocument();
+    });
+
+    it('rejects one tag the same way', async () => {
+      const api = reviewPageApi([reviewItem(2, 7, { tagName: 'rail' })]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Reject rail on clip-2.jpg' }));
+      expect(await screen.findByText(/Nothing is waiting for review/)).toBeInTheDocument();
+      expect(api.rejectReview).toHaveBeenCalledWith(2, 7);
+    });
+
+    it('shows the plain message when an action fails and keeps the item', async () => {
+      const api = reviewPageApi([reviewItem(2, 7, { tagName: 'rail' })]);
+      api.approveReview.mockRejectedValueOnce(new Error('That tag is not waiting for review'));
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve rail on clip-2.jpg' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That tag is not waiting for review');
+      expect(screen.getByText('rail 30%')).toBeInTheDocument();
+    });
+
+    it('disables the buttons while an action runs', async () => {
+      const api = reviewPageApi([reviewItem(2, 7, { tagName: 'rail' }), reviewItem(1, 8, { tagName: 'vault' })]);
+      const pending = deferred<{ total: number }>();
+      api.approveReview.mockImplementationOnce(() => pending.promise);
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve rail on clip-2.jpg' }));
+      expect(screen.getByRole('button', { name: 'Reject vault on clip-1.jpg' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Approve all' })).toBeDisabled();
+      pending.resolve({ total: 1 });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Reject vault on clip-1.jpg' })).toBeEnabled());
+    });
+
+    it('approves everything in one action', async () => {
+      const api = reviewPageApi([reviewItem(2, 7), reviewItem(1, 8)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve all' }));
+      expect(await screen.findByText(/Nothing is waiting for review/)).toBeInTheDocument();
+      expect(api.approveAllReview).toHaveBeenCalledWith();
+    });
+
+    it('asks before rejecting everything, and does nothing when cancelled', async () => {
+      const api = reviewPageApi([reviewItem(2, 7), reviewItem(1, 8)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Reject all' }));
+      const dialog = screen.getByRole('dialog', { name: 'Reject all queued tags' });
+      expect(dialog).toHaveTextContent('2 tags');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(api.rejectAllReview).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Reject all' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reject all tags' }));
+      expect(await screen.findByText(/Nothing is waiting for review/)).toBeInTheDocument();
+      expect(api.rejectAllReview).toHaveBeenCalledWith();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('loads more after the last item shown', async () => {
+      const api = reviewPageApi([reviewItem(3, 1), reviewItem(2, 2), reviewItem(1, 3)]);
+      api.reviewQueue.mockImplementation(async (query: ReviewQuery = {}) =>
+        query.before === undefined
+          ? { items: [reviewItem(3, 1), reviewItem(2, 2)], total: 3, hasMore: true }
+          : { items: [reviewItem(1, 3)], total: 3, hasMore: false },
+      );
+      render(<TaggingPage api={api} browse={browse} />);
+      await queueList();
+      fireEvent.click(screen.getByRole('button', { name: 'Load more tags' }));
+      expect(await screen.findByText('clip-1.jpg')).toBeInTheDocument();
+      expect(api.reviewQueue).toHaveBeenLastCalledWith({ before: '2:2' });
+      expect(screen.queryByRole('button', { name: 'Load more tags' })).not.toBeInTheDocument();
+    });
+
+    it('says when the queue cannot be read', async () => {
+      const api = reviewPageApi([]);
+      api.reviewQueue.mockRejectedValue(new Error('down'));
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('Could not read the review queue')).toBeInTheDocument();
+    });
+
+    it('updates the Files card after an approval', async () => {
+      const api = reviewPageApi([reviewItem(1, 7, { tagName: 'rail', confidence: 0.3 })]);
+      let approved = false;
+      api.files.mockImplementation(async () => ({
+        files: [file(1, { status: 'tagged', tags: approved ? [{ name: 'rail', confidence: 0.3 }] : [], reviewTags: approved ? [] : [{ name: 'rail', confidence: 0.3 }], waitingForReview: !approved })],
+        hasMore: false,
+      }));
+      api.approveReview.mockImplementation(async () => { approved = true; return { total: 0 }; });
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('rail 30% to review')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve rail on clip-1.jpg' }));
+      await waitFor(() => expect(screen.queryByText('rail 30% to review')).not.toBeInTheDocument());
+      const tags = within(screen.getByRole('list', { name: 'Tags of clip-1.jpg' }));
+      expect(tags.getByText('rail 30%')).toBeInTheDocument();
+    });
+
+    it('reads the queue again after a file is tagged', async () => {
+      const api = reviewPageApi([], [file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await screen.findByText(/Nothing is waiting for review/);
+      const calls = api.reviewQueue.mock.calls.length;
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag clip-1.jpg' }));
+      await waitFor(() => expect(api.reviewQueue.mock.calls.length).toBeGreaterThan(calls));
+    });
+  });
+
+  describe('Files card queued tags', () => {
+    it('shows queued tags apart from applied ones, with the words to review', async () => {
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }], reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
+      render(<TaggingPage api={api} browse={browse} />);
+      const tags = within(await screen.findByRole('list', { name: 'Tags of clip-1.jpg' }));
+      expect(tags.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['balance 90%', 'rail 40% to review']);
+    });
+
+    it('does not say "No tags fitted" when only queued tags exist', async () => {
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
+      render(<TaggingPage api={api} browse={browse} />);
+      await screen.findByText('rail 40% to review');
+      expect(screen.queryByText('No tags fitted')).not.toBeInTheDocument();
     });
   });
 });

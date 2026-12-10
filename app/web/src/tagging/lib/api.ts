@@ -69,7 +69,12 @@ export interface FileEntry {
   folderPath: string | null;
   kind: 'video' | 'image';
   status: FileStatus;
+  /** The applied tags. */
   tags: FileTag[];
+  /** Tags queued for review: below the threshold when the file was tagged, and not yet approved or rejected. */
+  reviewTags: FileTag[];
+  /** Whether any tag is queued for review. */
+  waitingForReview: boolean;
   stamp: TaggingStamp | null;
 }
 
@@ -91,6 +96,8 @@ export interface TaggingOptions {
   maxTags: number;
   /** The longest edge, in pixels, an image is resized to before it is sent. */
   imageMaxEdge: number;
+  /** From 0 to 1. A tag with at least this confidence is applied; a lower one goes to the review queue. */
+  threshold: number;
   /** The OpenRouter model id chosen for tagging. Null means no choice: the pipeline's model (`defaultModel`) is used. */
   model: string | null;
   /** The model used while none is chosen: the one the pipeline uses. */
@@ -107,6 +114,36 @@ export interface ModelSuggestions {
   models: VisionModel[];
   /** Plain words about the list, such as that the live list could not be loaded. Null when there is nothing to say. */
   note: string | null;
+}
+
+/** A tag in the review queue, with the file it is on. */
+export interface ReviewItem {
+  fileId: number;
+  fileName: string;
+  filePath: string;
+  /** Null when the folder has since been removed from the list. */
+  folderPath: string | null;
+  tagId: number;
+  tagName: string;
+  confidence: number;
+}
+
+export interface ReviewPage {
+  items: ReviewItem[];
+  /** How many tags are queued in all, not only on this page. */
+  total: number;
+  hasMore: boolean;
+}
+
+export interface ReviewQuery {
+  /** Only items after this one: `reviewCursor` of the last item of the page before. */
+  before?: string;
+  limit?: number;
+}
+
+/** The place after this item in the queue, to pass as `before`. */
+export function reviewCursor(item: ReviewItem): string {
+  return `${item.fileId}:${item.tagId}`;
 }
 
 /** What can be changed: the model may be null to go back to the pipeline's model. defaultModel is read-only. */
@@ -161,6 +198,34 @@ export class TaggingApi extends HttpClient {
   /** Sends the image to the model and stores the tags it chose. Takes several seconds. */
   tagFile(id: number): Promise<FileEntry> {
     return this.send<FileEntry>(`${BASE}/files/${id}/tag`, 'POST', {});
+  }
+
+  /** Tags waiting for review, newest file first, a page at a time. */
+  reviewQueue(query: ReviewQuery = {}): Promise<ReviewPage> {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) if (value !== undefined) params.set(name, String(value));
+    const text = params.toString();
+    return this.request<ReviewPage>(text === '' ? `${BASE}/review` : `${BASE}/review?${text}`);
+  }
+
+  /** Applies the queued tag. Answers with how many are still queued. */
+  approveReview(fileId: number, tagId: number): Promise<{ total: number }> {
+    return this.send<{ total: number }>(`${BASE}/review/${fileId}/${tagId}/approve`, 'POST', {});
+  }
+
+  /** Removes the queued tag. Answers with how many are still queued. */
+  rejectReview(fileId: number, tagId: number): Promise<{ total: number }> {
+    return this.send<{ total: number }>(`${BASE}/review/${fileId}/${tagId}/reject`, 'POST', {});
+  }
+
+  /** Applies every queued tag, or only those of one file. */
+  approveAllReview(fileId?: number): Promise<{ changed: number; total: number }> {
+    return this.send<{ changed: number; total: number }>(`${BASE}/review/approve-all${fileId === undefined ? '' : `?fileId=${fileId}`}`, 'POST', {});
+  }
+
+  /** Removes every queued tag, or only those of one file. */
+  rejectAllReview(fileId?: number): Promise<{ changed: number; total: number }> {
+    return this.send<{ changed: number; total: number }>(`${BASE}/review/reject-all${fileId === undefined ? '' : `?fileId=${fileId}`}`, 'POST', {});
   }
 
   options(): Promise<TaggingOptions> {

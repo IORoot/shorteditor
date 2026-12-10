@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { SelectField } from '../shared/components/ui/SelectField';
@@ -9,8 +9,10 @@ import type { FileEntry, FileStatus, TaggingApi, TaggingFolder } from './lib/api
 export interface FilesCardProps {
   api: Pick<TaggingApi, 'files' | 'tagFile'>;
   folders: TaggingFolder[];
-  /** Called after a file has been tagged, so the folders' pending counts can be read again. */
+  /** Called after a file has been tagged, so the folders' pending counts and the review queue can be read again. */
   onTagged: () => void;
+  /** Goes up each time the review queue changed elsewhere, so the list is read again. */
+  reviewRevision?: number;
 }
 
 export const VIDEO_NOT_AVAILABLE = 'Video tagging is not available yet';
@@ -23,15 +25,17 @@ export function confidenceText(confidence: number): string {
   return `${Math.round(confidence * 100)}%`;
 }
 
-export function FilesCard({ api, folders, onTagged }: FilesCardProps) {
+export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesCardProps) {
   const [folder, setFolder] = useState<string>(ALL_FOLDERS);
   const [status, setStatus] = useState<string>(ALL_STATUSES);
   const query = { folderId: folder === ALL_FOLDERS ? undefined : Number(folder), status: status === ALL_STATUSES ? undefined : (status as FileStatus) };
-  const first = useLoad(() => api.files(query), [api, folder, status]);
+  const first = useLoad(() => api.files(query), [api, folder, status, reviewRevision]);
   // Pages after the first, kept with the first page they follow, so changing the filter or reloading drops them.
   const [later, setLater] = useState<{ after: unknown; files: FileEntry[]; hasMore: boolean } | null>(null);
   // Files tagged since the list was read, so a row shows its new tags without reading the pages again.
   const [tagged, setTagged] = useState<Record<number, FileEntry>>({});
+  // What the list says now is newer than those, so drop them when the review queue has changed.
+  useEffect(() => setTagged({}), [reviewRevision]);
   const tagging = useAction();
   const loadingMore = useAction();
   const [taggingId, setTaggingId] = useState<number | null>(null);
@@ -104,9 +108,12 @@ export function FilesCard({ api, folders, onTagged }: FilesCardProps) {
                 </div>
                 {file.status === 'tagged' ? (
                   <ul aria-label={`Tags of ${file.name}`} className="flex flex-wrap gap-2">
-                    {file.tags.length === 0 ? <li className="text-caption text-text-3">No tags fitted</li> : null}
+                    {file.tags.length === 0 && file.reviewTags.length === 0 ? <li className="text-caption text-text-3">No tags fitted</li> : null}
                     {file.tags.map((t) => (
                       <li key={t.name} className="rounded-full bg-surface px-2 py-0.5 font-mono text-caption">{t.name} {confidenceText(t.confidence)}</li>
+                    ))}
+                    {file.reviewTags.map((t) => (
+                      <li key={`review-${t.name}`} className="rounded-full border border-dashed border-text-3 px-2 py-0.5 font-mono text-caption text-text-2">{t.name} {confidenceText(t.confidence)} to review</li>
                     ))}
                   </ul>
                 ) : null}

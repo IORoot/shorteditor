@@ -27,14 +27,14 @@ def add_tags(client, *names, offered=True):
 
 
 def test_an_image_is_tagged_with_the_offered_tags_the_model_chose(db, image):
-    send = FakeSend(answer(("balance", 0.9), ("rail", 0.4)))
+    send = FakeSend(answer(("balance", 0.9), ("rail", 0.7)))
     client = make_client(db, send)
     add_tags(client, "balance", "rail", "vault")
     response = tag(client, image)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "tagged"
-    assert body["tags"] == [{"name": "balance", "confidence": 0.9}, {"name": "rail", "confidence": 0.4}]
+    assert body["tags"] == [{"name": "balance", "confidence": 0.9}, {"name": "rail", "confidence": 0.7}]
 
 
 def test_the_model_is_sent_the_chosen_model_and_key_and_a_resized_jpeg(db, image):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from collector_server.shared.clock import Clock
@@ -9,7 +9,7 @@ from collector_server.shared.openrouter import OpenRouterError, OpenRouterRefuse
 
 from .file_repository import FileListing, FileRepository, TaggingStamp
 from .image_input import ImageUnreadable, resized_jpeg_data_url
-from .model_answer import build_messages, parse_answer
+from .model_answer import ChosenTag, build_messages, parse_answer
 from .options_repository import TaggingOptionsRepository
 from .tag_repository import TagRepository
 
@@ -18,6 +18,13 @@ UNREADABLE_REPLY = "OpenRouter sent an answer that could not be read, so the fil
 
 # Sends one chat request to OpenRouter: (model, messages, key) -> (answer text, finish reason).
 Send = Callable[[str, list[dict[str, Any]], str], tuple[str, str]]
+
+
+def split_by_threshold(chosen: Sequence[ChosenTag], threshold: float, max_tags: int) -> tuple[list[ChosenTag], list[ChosenTag]]:
+    """The tags to apply (confidence at or above the threshold) and the tags to queue for review (below it), best first,
+    each group cut to at most max_tags."""
+    ranked = sorted(chosen, key=lambda tag: -tag.confidence)
+    return [t for t in ranked if t.confidence >= threshold][:max_tags], [t for t in ranked if t.confidence < threshold][:max_tags]
 
 
 class TaggingError(Exception):
@@ -77,7 +84,10 @@ class Tagger:
             engine=ENGINE_OPENROUTER, model=model, vocabulary_version=version,
             input_settings={"kind": "image", "maxEdge": options.image_max_edge}, tagged_at=self._clock.now().isoformat(),
         )
-        self._files.replace_tags(file_id, [(offered[tag.name], tag.confidence) for tag in chosen[: options.max_tags]], stamp)
+        applied, queued = split_by_threshold(chosen, options.threshold, options.max_tags)
+        self._files.replace_tags(
+            file_id, applied=[(offered[tag.name], tag.confidence) for tag in applied], queued=[(offered[tag.name], tag.confidence) for tag in queued], stamp=stamp,
+        )
         listing = self._files.listing(file_id)
         assert listing is not None
         return listing

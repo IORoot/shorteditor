@@ -16,6 +16,12 @@ TAGGED: FileStatus = "tagged"
 FILE_STATUSES: tuple[FileStatus, ...] = (PENDING, TAGGED)
 
 
+# A tag stored against a file is either applied, or queued for the user to approve or reject.
+TagState = Literal["applied", "review"]
+APPLIED: TagState = "applied"
+REVIEW: TagState = "review"
+
+
 class FileAlreadyRegistered(Exception):
     pass
 
@@ -54,7 +60,9 @@ class FileListing(CamelModel):
     folder_path: str | None  # None when the folder has since been removed from the list
     kind: MediaKind
     status: FileStatus
-    tags: list[FileTag]
+    tags: list[FileTag]  # the applied tags
+    review_tags: list[FileTag]  # the queued tags, waiting for the user
+    waiting_for_review: bool  # whether any tag is queued
     stamp: TaggingStamp | None
 
 
@@ -76,8 +84,12 @@ class FileRepository:
         # tag_id points at the tags table, which TagRepository creates, so it is not declared as a foreign key here.
         db.execute(
             "CREATE TABLE IF NOT EXISTS tagging_file_tags ("
-            "file_id INTEGER NOT NULL REFERENCES tagging_files(id), tag_id INTEGER NOT NULL, confidence REAL NOT NULL, PRIMARY KEY (file_id, tag_id))"
+            "file_id INTEGER NOT NULL REFERENCES tagging_files(id), tag_id INTEGER NOT NULL, confidence REAL NOT NULL, "
+            "state TEXT NOT NULL DEFAULT 'applied', PRIMARY KEY (file_id, tag_id))"
         )
+        # A table made before tags could be queued has no state column; its rows were all applied.
+        if "state" not in {row["name"] for row in db.query("PRAGMA table_info(tagging_file_tags)")}:
+            db.execute(f"ALTER TABLE tagging_file_tags ADD COLUMN state TEXT NOT NULL DEFAULT '{APPLIED}'")
         db.execute(
             "CREATE TABLE IF NOT EXISTS tagging_stamps ("
             "file_id INTEGER PRIMARY KEY REFERENCES tagging_files(id), engine TEXT NOT NULL, model TEXT NOT NULL, "
@@ -103,11 +115,15 @@ class FileRepository:
         rows = self._db.query(f"{_LISTING_SQL}{where} ORDER BY f.id DESC LIMIT ?", (*params, limit + 1))
         return FilePage(files=self._listings(rows[:limit]), has_more=len(rows) > limit)
 
-    def replace_tags(self, file_id: int, tags: list[tuple[int, float]], stamp: TaggingStamp) -> None:
-        """Make these the file's tags and stamp, dropping any it had before, and mark it tagged, all in one transaction."""
+    def replace_tags(self, file_id: int, *, applied: list[tuple[int, float]], queued: list[tuple[int, float]], stamp: TaggingStamp) -> None:
+        """Make these the file's applied and queued tags (tag id and confidence) and its stamp, dropping any it had before,
+        and mark it tagged, all in one transaction."""
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM tagging_file_tags WHERE file_id = ?", (file_id,))
-            conn.executemany("INSERT INTO tagging_file_tags (file_id, tag_id, confidence) VALUES (?, ?, ?)", [(file_id, tag_id, confidence) for tag_id, confidence in tags])
+            conn.executemany(
+                "INSERT INTO tagging_file_tags (file_id, tag_id, confidence, state) VALUES (?, ?, ?, ?)",
+                [(file_id, tag_id, confidence, state) for state, tags in ((APPLIED, applied), (REVIEW, queued)) for tag_id, confidence in tags],
+            )
             conn.execute(
                 "INSERT OR REPLACE INTO tagging_stamps (file_id, engine, model, vocabulary_version, input_settings, tagged_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (file_id, stamp.engine, stamp.model, stamp.vocabulary_version, json.dumps(stamp.input_settings, sort_keys=True), stamp.tagged_at),
@@ -117,15 +133,15 @@ class FileRepository:
     def _listings(self, rows: list[sqlite3.Row]) -> list[FileListing]:
         ids = [row["id"] for row in rows]
         marks = ",".join("?" * len(ids))
-        tags: dict[int, list[FileTag]] = {}
+        tags: dict[tuple[int, str], list[FileTag]] = {}
         stamps: dict[int, TaggingStamp] = {}
         if ids:
             for row in self._db.query(
-                "SELECT ft.file_id AS file_id, n.name AS name, ft.confidence AS confidence FROM tagging_file_tags ft "
+                "SELECT ft.file_id AS file_id, ft.state AS state, n.name AS name, ft.confidence AS confidence FROM tagging_file_tags ft "
                 f"JOIN tag_names n ON n.tag_id = ft.tag_id AND n.is_primary = 1 WHERE ft.file_id IN ({marks}) ORDER BY ft.confidence DESC, n.name",
                 ids,
             ):
-                tags.setdefault(row["file_id"], []).append(FileTag(name=row["name"], confidence=row["confidence"]))
+                tags.setdefault((row["file_id"], row["state"]), []).append(FileTag(name=row["name"], confidence=row["confidence"]))
             for row in self._db.query(f"SELECT * FROM tagging_stamps WHERE file_id IN ({marks})", ids):
                 stamps[row["file_id"]] = TaggingStamp(
                     engine=row["engine"], model=row["model"], vocabulary_version=row["vocabulary_version"],
@@ -134,7 +150,8 @@ class FileRepository:
         return [
             FileListing(
                 id=row["id"], name=os.path.basename(row["path"]), path=row["path"], folder_id=row["folder_id"], folder_path=row["folder_path"],
-                kind=row["kind"], status=row["status"], tags=tags.get(row["id"], []), stamp=stamps.get(row["id"]),
+                kind=row["kind"], status=row["status"], tags=tags.get((row["id"], APPLIED), []), review_tags=tags.get((row["id"], REVIEW), []),
+                waiting_for_review=(row["id"], REVIEW) in tags, stamp=stamps.get(row["id"]),
             )
             for row in rows
         ]

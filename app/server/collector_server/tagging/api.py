@@ -14,6 +14,7 @@ from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolder
 from .model_catalog import ModelCatalog, ModelSuggestions
 from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
+from .review_queue import BadCursor, NotWaitingForReview, ReviewPage, ReviewQueue
 from .scanner import FolderMissing, FolderScanner, ScanResult
 from .tagger import Tagger, TaggingError
 
@@ -65,7 +66,16 @@ class NewAlias(CamelModel):
 class OptionsChange(CamelModel):
     max_tags: int | None = None
     image_max_edge: int | None = None
+    threshold: object = None  # a number from 0 to 1; anything else is refused with a 400 when applied
     model: object = None  # text; null or empty clears the choice; leaving it out keeps it. Anything else is refused with a 400 when applied.
+
+
+class ReviewTotal(CamelModel):
+    total: int
+
+
+class ReviewChanged(ReviewTotal):
+    changed: int
 
 
 class OptionsView(TaggingOptions):
@@ -74,7 +84,8 @@ class OptionsView(TaggingOptions):
 
 
 def build_tagging_router(
-    folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog
+    folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
+    review: ReviewQueue,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -169,12 +180,45 @@ def build_tagging_router(
             raise HTTPException(status_code=400, detail="Model must be text")
         try:
             options.update(
-                max_tags=change.max_tags, image_max_edge=change.image_max_edge, model=change.model,
+                max_tags=change.max_tags, image_max_edge=change.image_max_edge, threshold=change.threshold, model=change.model,
                 clear_model="model" in change.model_fields_set and change.model is None,
             )
         except InvalidOption as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return _options_view()
+
+    @router.get("/review", response_model=ReviewPage)
+    def list_review(before: str | None = None, limit: int = DEFAULT_PAGE_SIZE) -> ReviewPage:
+        if not 1 <= limit <= MAX_PAGE_SIZE:
+            raise HTTPException(status_code=400, detail=f"Limit must be between 1 and {MAX_PAGE_SIZE}")
+        try:
+            return review.page(before=before, limit=limit)
+        except BadCursor as error:
+            raise HTTPException(status_code=400, detail="That place in the review queue is not valid") from error
+
+    def _review_one(action: Callable[[int, int], int], file_id: int, tag_id: int) -> ReviewTotal:
+        try:
+            return ReviewTotal(total=action(file_id, tag_id))
+        except NotWaitingForReview as error:
+            raise HTTPException(status_code=404, detail="That tag is not waiting for review") from error
+
+    @router.post("/review/approve-all", response_model=ReviewChanged)
+    def approve_all(file_id: int | None = Query(None, alias="fileId")) -> ReviewChanged:
+        changed = review.approve_all(file_id)
+        return ReviewChanged(changed=changed, total=review.total())
+
+    @router.post("/review/reject-all", response_model=ReviewChanged)
+    def reject_all(file_id: int | None = Query(None, alias="fileId")) -> ReviewChanged:
+        changed = review.reject_all(file_id)
+        return ReviewChanged(changed=changed, total=review.total())
+
+    @router.post("/review/{file_id}/{tag_id}/approve", response_model=ReviewTotal)
+    def approve(file_id: int, tag_id: int) -> ReviewTotal:
+        return _review_one(review.approve, file_id, tag_id)
+
+    @router.post("/review/{file_id}/{tag_id}/reject", response_model=ReviewTotal)
+    def reject(file_id: int, tag_id: int) -> ReviewTotal:
+        return _review_one(review.reject, file_id, tag_id)
 
     @router.get("/models", response_model=ModelSuggestions)
     def list_models() -> ModelSuggestions:
