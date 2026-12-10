@@ -39,10 +39,10 @@ from tests.production.helpers import FFMPEG, make_ctx, probe, requires_ffmpeg
 W, H = 180, 320  # a small portrait frame
 
 
-def split_clip(path, width, height):
+def split_clip(path, width, height, pix_fmt="yuv420p"):
     """A clip whose left half is pure red and right half pure blue, so the picture's edges are known."""
     graph = f"color=c=red:size={width}x{height}:rate=30:duration=1,drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=blue:t=fill"
-    subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", graph, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "10", str(path)], check=True)
+    subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", graph, "-pix_fmt", pix_fmt, "-c:v", "libx264", "-crf", "10", str(path)], check=True)
     return str(path)
 
 
@@ -73,7 +73,7 @@ def test_every_fit_mode_gives_exactly_the_requested_size(tmp_path, fit, shape):
 @requires_ffmpeg
 @pytest.mark.parametrize("fit", ["contain", "stretch"])
 def test_an_odd_ratio_source_still_gives_exactly_the_requested_even_size(tmp_path, fit):
-    clip = split_clip(tmp_path / "in.mp4", 101, 57)
+    clip = split_clip(tmp_path / "in.mp4", 101, 57, pix_fmt="yuv444p")  # 4:2:0 cannot hold an odd size
     assert probe(join(tmp_path, clip, fit=fit), "stream=width,height", "v:0") == f"{W},{H}"
 
 
