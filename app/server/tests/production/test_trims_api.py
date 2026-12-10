@@ -99,3 +99,10 @@ def test_saved_trims_are_what_the_stage_cuts_to(card):
     data = PiecesData(items=[Piece(clip="/in/b.mp4", clip_duration=6), Piece(clip="/in/a.mp4", clip_duration=4)])
     out = STAGE.run(data, settings, StageContext("/in", "/w", "/o", None, lambda line: None))
     assert [(p.clip, p.start, p.end) for p in out.items] == [("/in/b.mp4", 1, 2), ("/in/b.mp4", 4, 5), ("/in/a.mp4", 0, None)]  # an untrimmed piece keeps its own end, None meaning the whole clip
+
+
+def test_a_card_with_no_cut_lists_no_cuts(card):
+    client, _, pass_id = card
+    response = client.get(f"/api/production/passes/{pass_id}/cuts")
+    assert response.status_code == 200
+    assert response.json() == []

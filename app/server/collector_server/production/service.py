@@ -17,14 +17,15 @@ from .catalog import StageLibrary
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
 from .folder_scan import Candidate, scan_parent
 from .postiz_client import PostizClient, PostizError
-from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
+from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
 from .export_repository import ExportRepository
 from .stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN
 from .repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from .stage_api import Stage, StageStep
 from . import stills
-from .runner import ROLLBACK, previous_cut_path, previous_cut_recipe
+from .pieces import VideoData
+from .runner import ROLLBACK, archived_cut, archived_cuts, current_cut_recipe
 from .stages import cut_versions
 from .stages.scan_folder import ScanFolder, ScanSettings
 from .stages.postiz_export import post_blocker, replaceable_posts
@@ -709,10 +710,25 @@ class ProductionService:
         options = stage.source_names(folder, stage.settings_model(**{**step.settings, **own})) if os.path.isdir(folder) else []
         return {"current": own.get("source", ""), "options": options}
 
-    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, source: str | None = None, previous_cut: bool = False) -> Pass:
+    def list_cuts(self, pass_id: int) -> list[CutEntry]:
+        """The cuts a card keeps: the one it uses now, then the earlier ones, newest first. A rollback restores one of the earlier ones."""
+        card = self._need_pass(pass_id)
+        folder = output_paths(self._need_batch(card.batch_id), card.id, card.number)[0]
+        entries = []
+        if isinstance(card.output, VideoData):
+            recipe = current_cut_recipe(folder) or {}
+            entries.append(CutEntry(id=recipe.get("id"), current=True, restorable=False, trimmed_clips=len(recipe.get("trims") or {}),
+                                    source=recipe.get("source"), made_at=recipe.get("madeAt")))
+        for cut in archived_cuts(folder):
+            recipe = cut["recipe"] or {}
+            entries.append(CutEntry(id=cut["id"], current=False, restorable=cut["recipe"] is not None, trimmed_clips=len(recipe.get("trims") or {}),
+                                    source=recipe.get("source"), made_at=recipe.get("madeAt")))
+        return entries
+
+    def rerun_from(self, pass_id: int, stage_index: int, confirm: bool = False, source: str | None = None, cut_id: int | None = None) -> Pass:
         """Run a card again from one stage. The stages before it keep their saved output and are not run again.
         source, when given, is the card's one source video: the run starts at the scan, which reads it.
-        previous_cut restores the card's previous cut in place of the cut this run would make: a rollback, through the same replace path.
+        cut_id restores that earlier cut in place of the cut this run would make: a rollback, through the same replace path.
         The card's trims and source become the restored cut's, so the record the rollback queues stores the cut that is posted."""
         with self._lock:
             card = self._need_pass(pass_id)
@@ -739,14 +755,14 @@ class ProductionService:
                 raise StateError(needs)
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
             overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in card.overrides.items()}
-            if previous_cut:
-                folder = output_paths(batch, card.id, card.number)[0]
-                if previous_cut_path(folder) is None:
-                    raise StateError("There is no previous cut to restore yet")
-                recipe = previous_cut_recipe(folder)
+            if cut_id is not None:
+                kept = archived_cut(output_paths(batch, card.id, card.number)[0], cut_id)
+                if kept is None:
+                    raise StateError("That cut is no longer kept, so it cannot be restored")
+                recipe = kept["recipe"]
                 if recipe is None:
-                    raise StateError("The previous cut was made before its trims were saved, so it cannot be restored with them. Set the trims by hand and repost")
-                overrides[ROLLBACK] = {"previous_cut": True}
+                    raise StateError("That cut was made before its trims were saved, so it cannot be restored with them. Set the trims by hand and repost")
+                overrides[ROLLBACK] = {"cut_id": cut_id}
                 overrides["apply_trims"] = {**overrides.get("apply_trims", {}), "trims": recipe["trims"]}
                 overrides["scan_folder"] = {**overrides.get("scan_folder", {}), "source": recipe["source"]}
             if source is not None:
@@ -996,7 +1012,7 @@ class ProductionService:
                     queue_position=waiting.index(latest.id) if latest.id in waiting else None,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
-                    has_previous_cut=previous_cut_path(output_paths(batch, latest.id, latest.number)[0]) is not None,
+                    has_previous_cut=bool(archived_cuts(output_paths(batch, latest.id, latest.number)[0])),
                 ))
         return cards
 

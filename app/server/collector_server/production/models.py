@@ -104,10 +104,20 @@ class BatchesDeleted(CamelModel):
     deleted: int
 
 
+class CutEntry(CamelModel):
+    """One cut a card keeps: the one it uses now, or an earlier one a rollback can restore."""
+    id: int | None = None  # None for the current cut when it was made before ids were kept
+    current: bool  # the cut the card uses now
+    restorable: bool  # made with its trims saved, so it can be rolled back to
+    trimmed_clips: int = 0  # clips with their own trims in this cut
+    source: str | None = None  # the card's source video; '' is every video
+    made_at: str | None = None
+
+
 class RerunFrom(CamelModel):
     stage_index: Annotated[int, Field(ge=0, le=1000)]
     confirm: bool = False  # needed when the run would replace the video on queued Postiz posts
-    previous_cut: bool = False  # roll back: repost the card's previous cut instead of the cut this run would make
+    cut_id: Annotated[int, Field(ge=1)] | None = None  # roll back: repost this earlier cut instead of the cut this run would make
     source: Annotated[str, Field(max_length=260)] | None = None  # repost with this video as the card's source; '' is every video
 
 

@@ -31,18 +31,91 @@ _FFMPEG_LINES_KEPT = 3000
 OWNER_MARKER = ".short-editor-pass"  # written into a pass's result folder: which pass made it
 STAGE_FILES = ".stage-files"  # hidden folder in the result folder: videos a later stage reads, kept for the latest run only
 ROLLBACK = "rollback"  # card overrides key: a one-run rollback to the previous cut, set by the repost flow
-PREVIOUS_CUT = "previous-cut"  # the one earlier cut a card keeps, in the same folder; a re-cut replaces it, so a repost of it is a rollback
-CUT_RECIPE = "cut-recipe.json"  # the trims and source the card's cut was made from, kept beside the cut in the hidden folder
-PREVIOUS_RECIPE = "previous-cut-recipe.json"  # the recipe of the previous cut; named so it is not taken for the previous cut video
+PREVIOUS_CUT = "previous-cut"  # a cut kept before cuts were a list: moved into the cuts folder when the card next re-cuts
+CUT_RECIPE = "cut-recipe.json"  # the cut the card uses now: its id, the trims and source it was made from, kept beside the cut in the hidden folder
+PREVIOUS_RECIPE = "previous-cut-recipe.json"  # the recipe of a kept cut from before cuts were a list
+CUTS = "cuts"  # hidden folder in the stage-files folder: each earlier cut as cut-<id>.<ext`>, with its recipe as cut-<id>.json
+HELD_CUT = "held-cut"  # a cut moved aside in the work folder while the result folder is cleared
+KEPT_CUTS = 10  # earlier cuts a card keeps; the oldest is dropped when a re-cut would keep more
 
 
-def previous_cut_path(output_dir: str) -> str | None:
-    """The card's previous cut version, or None when a re-cut has not replaced one yet."""
+def _cut_folder(output_dir: str) -> str:
+    return os.path.join(output_dir, STAGE_FILES, CUTS)
+
+
+def _read_json(path: str) -> dict | None:
+    try:
+        with open(path) as recipe:
+            return json.load(recipe)
+    except (OSError, ValueError):
+        return None
+
+
+def current_cut_id(output_dir: str) -> int | None:
+    """The id of the cut the card uses now, or None when it was made before ids were kept."""
+    value = (_read_json(os.path.join(output_dir, STAGE_FILES, CUT_RECIPE)) or {}).get("id")
+    return value if isinstance(value, int) else None
+
+
+def current_cut_recipe(output_dir: str) -> dict | None:
+    """The id, trims and source of the cut the card uses now, or None when its recipe was not saved."""
+    return _read_json(os.path.join(output_dir, STAGE_FILES, CUT_RECIPE))
+
+
+def _stored_cuts(output_dir: str) -> list[dict]:
+    folder = _cut_folder(output_dir)
+    if not os.path.isdir(folder):
+        return []
+    cuts = []
+    for name in os.listdir(folder):
+        found = re.fullmatch(r"cut-(\d+)\.(?!json$)[^.]+", name)  # the video, not its recipe
+        if found:
+            cut_id = int(found.group(1))
+            cuts.append({"id": cut_id, "path": os.path.join(folder, name), "recipe": _read_json(os.path.join(folder, f"cut-{cut_id}.json"))})
+    return sorted(cuts, key=lambda cut: cut["id"], reverse=True)
+
+
+def _next_cut_id(output_dir: str) -> int:
+    return max([cut["id"] for cut in _stored_cuts(output_dir)] + [current_cut_id(output_dir) or 0]) + 1
+
+
+def _adopt_legacy_cut(output_dir: str) -> None:
+    """Moves a cut kept under the old single-slot name into the cuts folder, so it is listed like the others."""
     folder = os.path.join(output_dir, STAGE_FILES)
     if not os.path.isdir(folder):
-        return None
+        return
     name = next((n for n in sorted(os.listdir(folder)) if n.startswith(PREVIOUS_CUT + ".")), None)
-    return os.path.join(folder, name) if name else None
+    if name is None:
+        return
+    _store_cut(output_dir, os.path.join(folder, name), os.path.join(folder, PREVIOUS_RECIPE), _next_cut_id(output_dir))
+
+
+def archived_cuts(output_dir: str) -> list[dict]:
+    """The earlier cuts the card keeps, newest first, each with its id, path and recipe (None when it was made before recipes were saved)."""
+    _adopt_legacy_cut(output_dir)
+    return _stored_cuts(output_dir)
+
+
+def archived_cut(output_dir: str, cut_id: int) -> dict | None:
+    return next((cut for cut in archived_cuts(output_dir) if cut["id"] == cut_id), None)
+
+
+def _store_cut(output_dir: str, path: str, recipe_path: str, cut_id: int) -> None:
+    """Moves a cut and its recipe into the cuts folder under its id, then drops the oldest cuts beyond KEPT_CUTS."""
+    folder = _cut_folder(output_dir)
+    os.makedirs(folder, exist_ok=True)
+    os.replace(path, os.path.join(folder, f"cut-{cut_id}{os.path.splitext(path)[1]}"))
+    if os.path.isfile(recipe_path):
+        os.replace(recipe_path, os.path.join(folder, f"cut-{cut_id}.json"))
+    for cut in _stored_cuts(output_dir)[KEPT_CUTS:]:
+        _drop_cut(output_dir, cut["id"])
+
+
+def _drop_cut(output_dir: str, cut_id: int) -> None:
+    folder = _cut_folder(output_dir)
+    for name in (f"cut-{cut_id}.json",) + tuple(os.path.basename(c["path"]) for c in _stored_cuts(output_dir) if c["id"] == cut_id):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(folder, name))
 
 
 def _move_recipe(src_dir: str, src_name: str, dst_name: str, dest_dir: str | None = None) -> None:
@@ -50,15 +123,6 @@ def _move_recipe(src_dir: str, src_name: str, dst_name: str, dest_dir: str | Non
     source = os.path.join(src_dir, src_name)
     if os.path.isfile(source):
         os.replace(source, os.path.join(dest_dir or src_dir, dst_name))
-
-
-def previous_cut_recipe(output_dir: str) -> dict | None:
-    """The trims and source of the card's previous cut, or None when it was made before its recipe was saved."""
-    path = os.path.join(output_dir, STAGE_FILES, PREVIOUS_RECIPE)
-    if not os.path.isfile(path):
-        return None
-    with open(path) as recipe:
-        return json.load(recipe)
 
 
 def _read_owner(folder: str) -> str | None:
@@ -93,7 +157,7 @@ class _Held(Exception):
         self.video, self.title = video, title
 
 
-_ONE_RUN = ("resend", "use_stored_once", "previous_cut")
+_ONE_RUN = ("resend", "use_stored_once", "cut_id")
 
 
 def _cut_index(plan: list) -> int | None:
@@ -256,8 +320,8 @@ class PassRunner:
 
     @staticmethod
     def _keep_previous_cut(current: Pass, plan: list, resume: int, output_dir: str) -> None:
-        """A run from a stage at or before the cut makes a new cut, so the old one moves aside as the previous version.
-        Any older previous version is dropped. A run from after the cut leaves the cut and its previous version alone."""
+        """A run from a stage at or before the cut makes a new cut, so the old one is kept in the list of earlier cuts.
+        A run from after the cut leaves the cut alone."""
         cut = _cut_index(plan)
         old = current.output.path if isinstance(current.output, VideoData) else None
         if cut is None or resume > cut or not old or not os.path.isfile(old):
@@ -266,42 +330,35 @@ class PassRunner:
             return  # only a cut this card made is kept
         folder = os.path.join(output_dir, STAGE_FILES)
         os.makedirs(folder, exist_ok=True)
-        for name in os.listdir(folder):
-            if name.startswith(PREVIOUS_CUT + ".") or name == PREVIOUS_RECIPE:
-                os.remove(os.path.join(folder, name))
-        os.replace(old, os.path.join(folder, PREVIOUS_CUT + os.path.splitext(old)[1]))
-        _move_recipe(folder, CUT_RECIPE, PREVIOUS_RECIPE)
+        _store_cut(output_dir, old, os.path.join(folder, CUT_RECIPE), current_cut_id(output_dir) or _next_cut_id(output_dir))
 
     @staticmethod
-    def _write_recipe(output_dir: str, cut: dict) -> None:
-        """Saves the trims and source the cut was made from, beside it, so a rollback can restore them."""
+    def _write_recipe(output_dir: str, cut: dict, cut_id: int | None = None) -> None:
+        """Saves the id, trims and source the cut was made from, beside it, so a rollback can restore them.
+        A rollback passes the id of the cut it restores; a new cut gets the next id."""
         folder = os.path.join(output_dir, STAGE_FILES)
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, CUT_RECIPE), "w") as recipe:
-            json.dump(cut, recipe)
+            json.dump({**cut, "id": cut_id if cut_id is not None else _next_cut_id(output_dir)}, recipe)
 
     @staticmethod
     def _hold_previous_cut(before: Pass | None, output_dir: str, work_dir: str) -> str | None:
         """A run from the first stage (a source change, for one) clears the result folder. The card's cut moves to the work folder
-        first, and _place_previous_cut puts it back as the previous version once the folder is ready."""
+        first, and _place_previous_cut puts it back among the kept cuts once the folder is ready."""
         old = before.output.path if before is not None and isinstance(before.output, VideoData) else None
         if not old or not os.path.isfile(old) or not os.path.abspath(old).startswith(os.path.abspath(output_dir) + os.sep):
             return None
         os.makedirs(work_dir, exist_ok=True)
-        held = os.path.join(work_dir, PREVIOUS_CUT + os.path.splitext(old)[1])
+        held = os.path.join(work_dir, HELD_CUT + os.path.splitext(old)[1])
         os.replace(old, held)
-        _move_recipe(os.path.join(output_dir, STAGE_FILES), CUT_RECIPE, PREVIOUS_RECIPE, dest_dir=work_dir)
+        _move_recipe(os.path.join(output_dir, STAGE_FILES), CUT_RECIPE, HELD_CUT + ".json", dest_dir=work_dir)
         return held
 
     @staticmethod
     def _place_previous_cut(held: str, output_dir: str) -> None:
-        folder = os.path.join(output_dir, STAGE_FILES)
-        os.makedirs(folder, exist_ok=True)
-        for name in os.listdir(folder):
-            if name.startswith(PREVIOUS_CUT + ".") or name == PREVIOUS_RECIPE:
-                os.remove(os.path.join(folder, name))
-        os.replace(held, os.path.join(folder, os.path.basename(held)))
-        _move_recipe(os.path.dirname(held), PREVIOUS_RECIPE, PREVIOUS_RECIPE, dest_dir=folder)
+        recipe = os.path.join(os.path.dirname(held), HELD_CUT + ".json")
+        cut_id = (_read_json(recipe) or {}).get("id")
+        _store_cut(output_dir, held, recipe, cut_id if isinstance(cut_id, int) else _next_cut_id(output_dir))
 
     @staticmethod
     def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:
@@ -327,7 +384,8 @@ class PassRunner:
         for step in (s for s in steps if s.enabled):
             stage = self._registry.get(step.key)
             plan.append((step, stage, build_settings(stage, {**step.settings, **current.overrides.get(step.key, {})})))
-        restore = bool(current.overrides.get(ROLLBACK, {}).get("previous_cut"))  # read before the one-run flags are cleared
+        restore_id = current.overrides.get(ROLLBACK, {}).get("cut_id")  # read before the one-run flags are cleared
+        restore = isinstance(restore_id, int)
         cut = _cut_index(plan)
         if restore and (not resume or cut is None or resume > cut):
             raise StageError("A rollback runs from Apply my trims or a stage before the cut")
@@ -347,12 +405,14 @@ class PassRunner:
             data = kept[-1].output if kept[-1].output is not None else kept[-1].video
             stages = [row.model_dump(mode="json") for row in kept]
             if restore:  # copied out before the current cut moves aside, which replaces the previous version
-                previous = previous_cut_path(ctx.output_dir)
-                if previous is None:
-                    raise StageError("There is no previous cut to restore")
-                restored = os.path.join(ctx.work_dir, "restored-cut" + os.path.splitext(previous)[1])
-                shutil.copy2(previous, restored)
+                kept = archived_cut(ctx.output_dir, restore_id)
+                if kept is None:
+                    raise StageError("That cut is no longer kept, so it cannot be restored")
+                restored = os.path.join(ctx.work_dir, "restored-cut" + os.path.splitext(kept["path"])[1])
+                shutil.copy2(kept["path"], restored)
             self._keep_previous_cut(current, plan, resume, ctx.output_dir)
+            if restore:  # the restored cut is the card's cut again, so it leaves the list of earlier cuts
+                _drop_cut(ctx.output_dir, restore_id)
             self._drop_stage_files(ctx.output_dir, resume)
             ctx.log(f"Running again from {plan[resume][1].title}")
         for index, (step, stage, settings) in enumerate(plan):  # the index counts enabled stages only
@@ -385,7 +445,7 @@ class PassRunner:
             if isinstance(data, VideoData):
                 data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index)
             if index == cut and isinstance(data, VideoData):
-                self._write_recipe(ctx.output_dir, cut_of(ctx.overrides))  # the cut's own trims and source, for a later rollback
+                self._write_recipe(ctx.output_dir, {**cut_of(ctx.overrides), "madeAt": self._now()}, restore_id if restore else None)  # the cut's id, trims and source, for a later rollback
             stages[-1].update(status="done", finished_at=self._now(), details=details, output=data.model_dump(mode="json") if data is not None else None,
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
                               fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))

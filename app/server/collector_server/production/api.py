@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import Approval, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from .models import Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
 
 from .service import ProductionService
@@ -150,7 +150,11 @@ def build_router(service: ProductionService) -> APIRouter:
 
     @router.post("/passes/{pass_id}/rerun-from", response_model=Pass)
     def rerun_from(pass_id: Id, request: RerunFrom) -> Pass:
-        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, source=request.source, previous_cut=request.previous_cut))
+        return guarded(lambda: service.rerun_from(pass_id, request.stage_index, request.confirm, source=request.source, cut_id=request.cut_id))
+
+    @router.get("/passes/{pass_id}/cuts", response_model=list[CutEntry])
+    def cuts(pass_id: Id) -> list[CutEntry]:
+        return guarded(lambda: service.list_cuts(pass_id))
 
     @router.get("/passes/{pass_id}/sources")
     def sources(pass_id: Id) -> dict:
