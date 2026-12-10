@@ -25,3 +25,7 @@
 **Stored cut points / New cut points**: the card view's label for a clip in Detect action. *Stored* means the card reused a version made earlier; *New* means the model was asked in the card's latest run.
 
 **Selected version**: the cut-point version a card uses for a clip. Each card has its own; the newest version is used until the card chooses another, and sending a clip again selects the new version.
+
+**Tagging (tab)**: the first tab. It holds the list of Tagging folders and, in later work, the tagging of the files in them.
+
+**Tagging folder**: a folder the user has added to the Tagging tab's list so its videos and images can be tagged. It is only read, never changed, and stays on the list until the user removes it. Not the same as a Collection source or a Production input folder.
