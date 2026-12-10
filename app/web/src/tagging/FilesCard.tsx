@@ -110,6 +110,7 @@ export function FilesCard({ api, folders, onTagged }: FilesCardProps) {
                     ))}
                   </ul>
                 ) : null}
+                {file.stamp ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
                 <p className="truncate text-caption text-text-3">{file.folderPath ?? 'A folder that is no longer listed'}</p>
               </li>
             ))}

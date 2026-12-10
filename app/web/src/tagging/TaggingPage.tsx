@@ -13,7 +13,7 @@ import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 

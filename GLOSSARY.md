@@ -50,4 +50,6 @@
 
 **File tag**: a tag applied to a file, stored with a confidence from 0 to 1. For an image the confidence is the model's own score. A file keeps at most the tagging option "tags per file" (default 5), best first.
 
-**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5) and image longest edge (default 1024 pixels). The model and the OpenRouter key come from Settings, not from here.
+**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5), image longest edge (default 1024 pixels) and the tagging model. The OpenRouter key comes from Settings, not from here.
+
+**Tagging model**: the OpenRouter vision model id used to tag files. It is a tagging option; when none is chosen (the default) tagging uses the pipeline's model: the model chosen in Settings, else `nvidia/nemotron-3.5-super-vl`. The model is read each time a file is tagged, so changing it affects only files tagged afterwards, and each file's tagging stamp records the model id actually used. The user may type any model id (no spaces, at most 200 characters); the Tagging tab also suggests vision-capable models from OpenRouter's public list, or a short built-in list when that cannot be loaded.

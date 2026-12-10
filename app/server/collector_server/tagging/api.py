@@ -11,6 +11,7 @@ from collector_server.shared.clock import Clock
 
 from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepository, FileStatus
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
+from .model_catalog import ModelCatalog, ModelSuggestions
 from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .scanner import FolderMissing, FolderScanner, ScanResult
@@ -64,10 +65,16 @@ class NewAlias(CamelModel):
 class OptionsChange(CamelModel):
     max_tags: int | None = None
     image_max_edge: int | None = None
+    model: object = None  # text; null or empty clears the choice; leaving it out keeps it. Anything else is refused with a 400 when applied.
+
+
+class OptionsView(TaggingOptions):
+    # What tagging uses while no model is chosen: the model the pipeline uses.
+    default_model: str
 
 
 def build_tagging_router(
-    folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock
+    folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -149,15 +156,28 @@ def build_tagging_router(
         except TaggingError as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
-    @router.get("/options", response_model=TaggingOptions)
-    def get_options() -> TaggingOptions:
-        return options.get()
+    def _options_view() -> OptionsView:
+        return OptionsView(**options.get().model_dump(), default_model=tagger.pipeline_model())
 
-    @router.patch("/options", response_model=TaggingOptions)
-    def change_options(change: OptionsChange) -> TaggingOptions:
+    @router.get("/options", response_model=OptionsView)
+    def get_options() -> OptionsView:
+        return _options_view()
+
+    @router.patch("/options", response_model=OptionsView)
+    def change_options(change: OptionsChange) -> OptionsView:
+        if change.model is not None and not isinstance(change.model, str):
+            raise HTTPException(status_code=400, detail="Model must be text")
         try:
-            return options.update(max_tags=change.max_tags, image_max_edge=change.image_max_edge)
+            options.update(
+                max_tags=change.max_tags, image_max_edge=change.image_max_edge, model=change.model,
+                clear_model="model" in change.model_fields_set and change.model is None,
+            )
         except InvalidOption as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+        return _options_view()
+
+    @router.get("/models", response_model=ModelSuggestions)
+    def list_models() -> ModelSuggestions:
+        return models.suggestions()
 
     return router

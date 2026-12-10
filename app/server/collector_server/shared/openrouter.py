@@ -5,7 +5,12 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .camel_model import CamelModel
+
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+MODELS_URL = "https://openrouter.ai/api/v1/models"
+MODELS_TIMEOUT_SECONDS = 10
+LOAD_FAILED = "Could not load the list of models from OpenRouter"
 
 
 class OpenRouterError(Exception):
@@ -38,3 +43,37 @@ def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str
         return str(choice["message"]["content"] or ""), str(choice.get("finish_reason") or "")
     except (KeyError, IndexError, TypeError) as error:
         raise OpenRouterError("OpenRouter sent an answer the stage could not read") from error
+
+
+class VisionModel(CamelModel):
+    """A model that can be sent an image: its OpenRouter id and the name it is shown under."""
+
+    id: str
+    name: str
+
+
+def _vision_model(entry: object) -> VisionModel | None:
+    """The model an entry on OpenRouter's list describes, or None when it takes no images or is not shaped as expected."""
+    if not isinstance(entry, dict):
+        return None
+    model_id, architecture = entry.get("id"), entry.get("architecture")
+    if not isinstance(model_id, str) or not model_id or not isinstance(architecture, dict):
+        return None
+    modalities = architecture.get("input_modalities")
+    if not isinstance(modalities, list) or "image" not in modalities:
+        return None
+    name = entry.get("name")
+    return VisionModel(id=model_id, name=name if isinstance(name, str) and name else model_id)
+
+
+def vision_models() -> list[VisionModel]:
+    """The models on OpenRouter's public list that take images, sorted by name. Sends no key and nothing else about the user. An entry that is not shaped as expected is skipped."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(MODELS_URL), timeout=MODELS_TIMEOUT_SECONDS) as response:
+            listed = json.loads(response.read().decode("utf-8"))["data"]
+        if not isinstance(listed, list):
+            raise ValueError("The model list is not a list")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+        raise OpenRouterError(LOAD_FAILED) from error
+    found = [model for model in map(_vision_model, listed) if model is not None]
+    return sorted(found, key=lambda model: (model.name.casefold(), model.id))

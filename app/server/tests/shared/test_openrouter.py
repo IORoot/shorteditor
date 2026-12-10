@@ -93,3 +93,63 @@ def test_an_unreadable_reply_is_an_error(monkeypatch, body):
     answering(monkeypatch, body)
     with pytest.raises(openrouter.OpenRouterError, match="sent an answer the stage could not read"):
         openrouter.send("m", [], "k")
+
+
+MODEL_LIST = {
+    "data": [
+        {"id": "z/vision", "name": "Zed Vision", "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "a/text-only", "name": "Alpha Text", "architecture": {"input_modalities": ["text"]}},
+        {"id": "b/vision", "name": "alpha Vision", "architecture": {"input_modalities": ["image", "text"]}},
+        {"id": "c/no-architecture", "name": "Charlie"},
+        {"id": "d/video", "name": "Delta", "architecture": {"input_modalities": ["video"]}},
+        {"id": "e/unnamed", "architecture": {"input_modalities": ["image"]}},
+    ]
+}
+
+
+def test_vision_models_keeps_only_models_that_take_images_sorted_by_name(monkeypatch):
+    answering(monkeypatch, MODEL_LIST)
+    assert [(m.id, m.name) for m in openrouter.vision_models()] == [("b/vision", "alpha Vision"), ("e/unnamed", "e/unnamed"), ("z/vision", "Zed Vision")]
+
+
+def test_vision_models_sends_no_key_and_no_body_to_the_public_list(monkeypatch):
+    sent = answering(monkeypatch, MODEL_LIST)
+    openrouter.vision_models()
+    request = sent["request"]
+    assert request.full_url == "https://openrouter.ai/api/v1/models"
+    assert request.data is None
+    assert request.get_header("Authorization") is None
+    assert sent["timeout"] == 10
+
+
+@pytest.mark.parametrize("error", [urllib.error.URLError("down"), TimeoutError(), OSError("reset"), http_error(500)])
+def test_vision_models_failing_to_load_is_an_error_with_a_message(monkeypatch, error):
+    failing(monkeypatch, error)
+    with pytest.raises(openrouter.OpenRouterError, match="Could not load"):
+        openrouter.vision_models()
+
+
+@pytest.mark.parametrize("body", [{}, [], {"data": "x"}, b"not json"])
+def test_vision_models_an_unreadable_list_is_an_error(monkeypatch, body):
+    answering(monkeypatch, body)
+    with pytest.raises(openrouter.OpenRouterError, match="Could not load"):
+        openrouter.vision_models()
+
+
+GOOD = {"id": "g/vision", "name": "Good", "architecture": {"input_modalities": ["image"]}}
+
+
+@pytest.mark.parametrize("bad", [
+    {"name": "No id", "architecture": {"input_modalities": ["image"]}},
+    {"id": None, "architecture": {"input_modalities": ["image"]}},
+    {"id": "x/arch-list", "architecture": ["image"]},
+    {"id": "x/arch-string", "architecture": "image"},
+    {"id": "x/null-modalities", "architecture": {"input_modalities": None}},
+    {"id": "x/modalities-number", "architecture": {"input_modalities": 5}},
+    "not a dict",
+    None,
+    7,
+])
+def test_vision_models_skips_a_bad_entry_and_keeps_the_rest(monkeypatch, bad):
+    answering(monkeypatch, {"data": [bad, GOOD]})
+    assert [m.id for m in openrouter.vision_models()] == ["g/vision"]

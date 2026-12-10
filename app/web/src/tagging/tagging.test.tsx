@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaggingPage } from './TaggingPage';
-import type { FileEntry, FilePage, FileQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions } from './lib/api';
+import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
@@ -53,13 +53,14 @@ function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
   return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], stamp: null, ...extra };
 }
 
-function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024 }) {
+function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, model: null, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
   let current = options;
   return {
     files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
     tagFile: vi.fn(async (id: number): Promise<FileEntry> => file(id, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })),
+    models: vi.fn(async (): Promise<ModelSuggestions> => ({ models: [{ id: 'vendor/vision', name: 'Vendor Vision' }, { id: 'other/seer', name: 'Other Seer' }], note: null })),
     options: vi.fn(async () => current),
-    changeOptions: vi.fn(async (change: Partial<TaggingOptions>) => (current = { ...current, ...change })),
+    changeOptions: vi.fn(async (change: TaggingOptionsChange) => (current = { ...current, ...change })),
   };
 }
 
@@ -353,6 +354,14 @@ describe('TaggingPage tag list', () => {
       expect(rows[1]).toHaveTextContent('/Volumes/a');
     });
 
+    it('shows the model id a tagged file was tagged with, under its tags', async () => {
+      const stamp = { engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings: {}, taggedAt: '2026-12-10T10:00:00+00:00' };
+      const api = pageApi([file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }], stamp }), file(2)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('Model: vendor/vision')).toBeInTheDocument();
+      expect(screen.getAllByText(/^Model: /)).toHaveLength(1);
+    });
+
     it('says so when there are no files', async () => {
       render(<TaggingPage api={pageApi([])} browse={browse} />);
       expect(await screen.findByText(/No files here yet/)).toBeInTheDocument();
@@ -426,7 +435,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(screen.getByLabelText('Tags per file'), { target: { value: '3' } });
       fireEvent.click(save);
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024 });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024, model: null });
     });
 
     it('shows the server message when the options are refused', async () => {
@@ -436,6 +445,101 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(await screen.findByLabelText('Tags per file'), { target: { value: '99' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Tags per file must be between 1 and 20');
+    });
+
+    const suggestions = () => Array.from(document.querySelectorAll('datalist option')).map((o) => o.getAttribute('value'));
+
+    it('shows that the pipeline model is used when no model is chosen, and offers suggestions', async () => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      const model = await screen.findByLabelText('Model');
+      expect(model).toHaveValue('');
+      expect(model).toHaveAttribute('placeholder', 'nvidia/nemotron-3.5-super-vl');
+      expect(screen.getByText(/Using the pipeline's model: nvidia\/nemotron-3\.5-super-vl/)).toBeInTheDocument();
+      await waitFor(() => expect(suggestions()).toEqual(['vendor/vision', 'other/seer']));
+      expect(screen.getByRole('button', { name: "Use the pipeline's model" })).toBeDisabled();
+    });
+
+    it('saves a chosen model and then shows it', async () => {
+      const api = fakeApi();
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: '  vendor/vision ' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, model: 'vendor/vision' });
+      expect(screen.getByLabelText('Model')).toHaveValue('vendor/vision');
+      expect(screen.getByText(/Using vendor\/vision for tagging/)).toBeInTheDocument();
+    });
+
+    it('says a typed model will be used once saved, not before', async () => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'vendor/vision' } });
+      expect(screen.getByText(/Will use vendor\/vision once saved/)).toBeInTheDocument();
+      expect(screen.queryByText(/Using vendor\/vision/)).not.toBeInTheDocument();
+    });
+
+    it('says the pipeline model will be used once saved when a saved model is cleared', async () => {
+      const api = fakeApi();
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, model: 'vendor/vision', defaultModel: 'pipe/model' });
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText(/Using vendor\/vision for tagging/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: "Use the pipeline's model" }));
+      expect(screen.getByText(/Will use the pipeline's model once saved: pipe\/model/)).toBeInTheDocument();
+    });
+
+    it('shows a saved model and clears it back to the pipeline model', async () => {
+      const api = fakeApi();
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, model: 'vendor/vision', defaultModel: 'pipe/model' });
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByLabelText('Model')).toHaveValue('vendor/vision');
+      fireEvent.click(screen.getByRole('button', { name: "Use the pipeline's model" }));
+      expect(screen.getByLabelText('Model')).toHaveValue('');
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      await waitFor(() => expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, model: null }));
+    });
+
+    it('does not save a model id with spaces', async () => {
+      const api = fakeApi();
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'two words' } });
+      expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+      expect(screen.getByText('A model id has no spaces')).toBeInTheDocument();
+    });
+
+    it.each([['a zero-width space', 'a\u200bb'], ['a no-break space', 'a\u00a0b'], ['a control character', 'a\u0001b'], ['a line separator', 'a\u2028b']])('does not save a model id with %s', async (_name, bad) => {
+      const api = fakeApi();
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: bad } });
+      expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+      expect(screen.getByText('A model id has no spaces')).toBeInTheDocument();
+    });
+
+    it('shows the note when the live list could not be loaded, and still lists the fallback', async () => {
+      const api = fakeApi();
+      api.models.mockResolvedValue({ models: [{ id: 'nvidia/nemotron-3.5-super-vl', name: 'Nemotron' }], note: 'The live list of models could not be loaded' });
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('The live list of models could not be loaded')).toBeInTheDocument();
+      expect(suggestions()).toEqual(['nvidia/nemotron-3.5-super-vl']);
+    });
+
+    it('still lets a model be typed when the suggestions cannot be read', async () => {
+      const api = fakeApi();
+      api.models.mockRejectedValue(new Error('down'));
+      render(<TaggingPage api={api} browse={browse} />);
+      const model = await screen.findByLabelText('Model');
+      expect(model).toBeEnabled();
+      fireEvent.change(model, { target: { value: 'typed/model' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, model: 'typed/model' });
+    });
+
+    it('shows the server message when a model is refused', async () => {
+      const api = fakeApi();
+      api.changeOptions.mockRejectedValueOnce(new Error('Model must not contain spaces'));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'a/b' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Model must not contain spaces');
     });
   });
 });

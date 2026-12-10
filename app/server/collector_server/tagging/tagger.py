@@ -38,6 +38,10 @@ class Tagger:
         self._files, self._tags, self._options, self._clock, self._ffmpeg = files, tags, options, clock, ffmpeg
         self._send, self._key, self._model = send, key, model
 
+    def pipeline_model(self) -> str:
+        """The model the pipeline uses (Settings, else the default): what tagging uses when no model is chosen for it."""
+        return self._model()
+
     def tag(self, file_id: int) -> FileListing:
         """Tag the file, replacing any tags it had. Raises TaggingError, changing nothing, when it cannot be done."""
         file = self._files.get(file_id)
@@ -57,7 +61,7 @@ class Tagger:
             image = resized_jpeg_data_url(self._ffmpeg, file.path, options.image_max_edge)
         except ImageUnreadable as error:
             raise TaggingError("That image could not be read", status=400) from error
-        model = self._model()
+        model = options.model or self._model()
         try:
             text, _ = self._send(model, build_messages(sorted(offered), image), key)
         except OpenRouterRefused as error:

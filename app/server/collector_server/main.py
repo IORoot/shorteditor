@@ -36,6 +36,7 @@ from .production.wiring import build_library, build_production, build_usage
 from .tagging.api import build_tagging_router
 from .tagging.file_repository import FileRepository
 from .tagging.folder_repository import TaggingFolderRepository
+from .tagging.model_catalog import ModelCatalog
 from .tagging.options_repository import TaggingOptionsRepository
 from .tagging.tag_repository import TagRepository
 from .tagging.tagger import Tagger
@@ -104,7 +105,7 @@ def create_default_app() -> FastAPI:
         tagging_files, tagging_tags, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None),
         send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL,
     )
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock)))
     return app
 
 

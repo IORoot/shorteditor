@@ -64,6 +64,10 @@ describe('TaggingApi', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files/7/tag', expect.objectContaining({ method: 'POST' }));
     await api.options();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/options', undefined);
+    await api.models();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/models', undefined);
+    await api.changeOptions({ model: null });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/options', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ model: null }) }));
     await api.changeOptions({ maxTags: 3 });
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/options', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ maxTags: 3 }) }));
   });

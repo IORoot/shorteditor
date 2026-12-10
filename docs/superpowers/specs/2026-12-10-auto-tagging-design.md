@@ -19,7 +19,7 @@ Tag large folders of videos and images automatically with what is in them (for e
 ## Engines
 
 - **Default: `nvidia/nemotron-3.5-super-vl` via OpenRouter**, the same model the pipeline uses (`DEFAULT_AI_MODEL` in `app/server/collector_server/production/stage_api.py`). Uses the existing OpenRouter key from Settings.
-- **Model choice:** the user can pick any other vision-capable model on OpenRouter, for example NVIDIA Nemotron Nano 12B 2 VL (`nvidia/nemotron-nano-12b-v2-vl`). The tab stores the chosen model ID per run, and each file's tags record the model used (see Re-tagging).
+- **Model choice:** the user can pick any vision-capable model from OpenRouter's current list. The tab stores the chosen model ID per run, and each file's tags record the model used (see Re-tagging).
 - **Optional: Apple's built-in classifier.** Available on macOS only; the UI marks it so. Its labels are imported as tags with the prefix `apple-`, in lowercase with hyphens for spaces (for example `apple-sports-car`). Imported labels are applied automatically, with no mapping.
 
 ## Vocabulary and tags

@@ -91,7 +91,26 @@ export interface TaggingOptions {
   maxTags: number;
   /** The longest edge, in pixels, an image is resized to before it is sent. */
   imageMaxEdge: number;
+  /** The OpenRouter model id chosen for tagging. Null means no choice: the pipeline's model (`defaultModel`) is used. */
+  model: string | null;
+  /** The model used while none is chosen: the one the pipeline uses. */
+  defaultModel: string;
 }
+
+/** A model that can be sent an image. */
+export interface VisionModel {
+  id: string;
+  name: string;
+}
+
+export interface ModelSuggestions {
+  models: VisionModel[];
+  /** Plain words about the list, such as that the live list could not be loaded. Null when there is nothing to say. */
+  note: string | null;
+}
+
+/** What can be changed: the model may be null to go back to the pipeline's model. defaultModel is read-only. */
+export type TaggingOptionsChange = Partial<Omit<TaggingOptions, 'defaultModel'>>;
 
 export class TaggingApi extends HttpClient {
   folders(): Promise<TaggingFolder[]> {
@@ -148,7 +167,12 @@ export class TaggingApi extends HttpClient {
     return this.request<TaggingOptions>(`${BASE}/options`);
   }
 
-  changeOptions(change: Partial<TaggingOptions>): Promise<TaggingOptions> {
+  /** Vision models to suggest for tagging, from OpenRouter or a short built-in list. */
+  models(): Promise<ModelSuggestions> {
+    return this.request<ModelSuggestions>(`${BASE}/models`);
+  }
+
+  changeOptions(change: TaggingOptionsChange): Promise<TaggingOptions> {
     return this.send<TaggingOptions>(`${BASE}/options`, 'PATCH', change);
   }
 }
