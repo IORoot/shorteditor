@@ -2,14 +2,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from collector_server.main import create_default_app
+from collector_server.shared.clock import SystemClock
 from collector_server.shared.database import Database
 from collector_server.tagging.api import build_tagging_router
+from collector_server.tagging.file_repository import FileRepository
 from collector_server.tagging.folder_repository import TaggingFolderRepository
 
 
 def make_client(db: Database) -> TestClient:
     app = FastAPI()
-    app.include_router(build_tagging_router(TaggingFolderRepository(db)))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), SystemClock()))
     return TestClient(app)
 
 
@@ -46,6 +48,38 @@ def test_adding_a_folder_twice_is_refused_and_listed_once(db, tmp_path):
     assert again.status_code == 409
     assert again.json()["detail"] == "That folder is already in the list"
     assert len(client.get("/api/tagging/folders").json()) == 1
+
+
+def test_a_link_to_a_listed_folder_is_refused_and_the_folder_listed_once(db, tmp_path):
+    client = make_client(db)
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert client.post("/api/tagging/folders", json={"path": str(real)}).status_code == 201
+    again = client.post("/api/tagging/folders", json={"path": str(link)})
+    assert again.status_code == 409
+    assert again.json()["detail"] == "That folder is already in the list"
+    assert [f["path"] for f in client.get("/api/tagging/folders").json()] == [str(real)]
+
+
+def test_a_listed_link_keeps_the_path_that_was_typed_and_blocks_the_real_folder(db, tmp_path):
+    client = make_client(db)
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert client.post("/api/tagging/folders", json={"path": f"{link}/"}).json()["path"] == str(link)
+    assert client.post("/api/tagging/folders", json={"path": str(real)}).status_code == 409
+
+
+def test_a_listed_folder_that_has_gone_does_not_block_adding_another(db, tmp_path):
+    client = make_client(db)
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    client.post("/api/tagging/folders", json={"path": str(gone)})
+    gone.rmdir()
+    assert client.post("/api/tagging/folders", json={"path": str(tmp_path)}).status_code == 201
 
 
 def test_a_path_that_does_not_exist_is_refused(db, tmp_path):

@@ -1,4 +1,4 @@
-import { FolderOpen, FolderSearch, Plus, Trash2 } from 'lucide-react';
+import { FolderOpen, FolderSearch, Plus, ScanSearch, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { FolderPicker } from '../shared/components/FolderPicker';
 import { Button } from '../shared/components/ui/Button';
@@ -7,11 +7,21 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
-import type { TaggingApi } from './lib/api';
+import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder'>;
   browse: (path?: string) => Promise<BrowseResult>;
+}
+
+/** The scan's counts in plain words, leaving out what is zero. */
+export function scanMessage(result: ScanResult): string {
+  const parts = [`${result.new} new`];
+  if (result.moved > 0) parts.push(`${result.moved} moved or renamed`);
+  parts.push(`${result.alreadyKnown} already known`);
+  if (result.duplicateCopies > 0) parts.push(`${result.duplicateCopies} skipped as ${result.duplicateCopies === 1 ? 'a copy' : 'copies'}`);
+  if (result.unreadable > 0) parts.push(`${result.unreadable} could not be read`);
+  return `Scan finished: ${parts.join(', ')}.`;
 }
 
 export function TaggingPage({ api, browse }: TaggingPageProps) {
@@ -19,6 +29,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   const change = useAction();
   const [draft, setDraft] = useState('');
   const [picking, setPicking] = useState(false);
+  const scanning = useAction();
+  const [scanned, setScanned] = useState<{ id: number; message: string } | null>(null);
+  const [scanningId, setScanningId] = useState<number | null>(null);
 
   const add = async () => {
     const added = await change.run(() => api.addFolder(draft.trim()));
@@ -31,10 +44,20 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
     if (await change.run(() => api.removeFolder(id))) list.reload();
   };
 
+  const scan = async (id: number) => {
+    setScanned(null);
+    setScanningId(id);
+    let result: ScanResult | null = null;
+    const ok = await scanning.run(async () => { result = await api.scanFolder(id); });
+    setScanningId(null);
+    if (ok && result) setScanned({ id, message: scanMessage(result) });
+    list.reload();
+  };
+
   return (
     <main className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
       <h1 className="text-[30px] font-bold tracking-[-0.6px]">Tagging</h1>
-      <SectionCard title="Folders" description="The folders of videos and images to tag. Folders are only read, never changed.">
+      <SectionCard title="Folders" description="The folders of videos and images to tag. Scanning a folder registers the videos and images in it and in its subfolders. Folders are only read, never changed.">
         <div className="flex flex-col gap-4">
           <div className="flex items-end gap-3">
             <FormField
@@ -49,6 +72,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
             <Button icon={<FolderSearch size={15} aria-hidden="true" />} aria-label="Browse for folder path" onClick={() => setPicking(true)}>Browse…</Button>
             <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add folder</Button>
           </div>
+          {scanning.error ? <p role="alert" className="text-small text-bad">{scanning.error}</p> : null}
           {change.error ? <p role="alert" className="text-small text-bad">{change.error}</p> : null}
           {list.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
           {list.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the folder list</p> : null}
@@ -56,9 +80,16 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           {list.state.status === 'ready' && list.state.data.length > 0 ? (
             <ul aria-label="Tagging folders" className="flex flex-col gap-1">
               {list.state.data.map((folder) => (
-                <li key={folder.id} className="flex items-center justify-between gap-3 rounded-lg bg-fill-2 px-3 py-2">
-                  <span className="truncate font-mono text-small">{folder.path}</span>
-                  <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${folder.path}`} disabled={change.busy} onClick={() => void remove(folder.id)}>Remove</Button>
+                <li key={folder.id} className="flex flex-col gap-1 rounded-lg bg-fill-2 px-3 py-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="truncate font-mono text-small">{folder.path}</span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="text-small text-text-3">{folder.pendingCount} pending</span>
+                      <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void scan(folder.id)}>{scanningId === folder.id ? 'Scanning…' : 'Scan'}</Button>
+                      <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void remove(folder.id)}>Remove</Button>
+                    </div>
+                  </div>
+                  {scanned?.id === folder.id ? <p role="status" className="text-small text-text-3">{scanned.message}</p> : null}
                 </li>
               ))}
             </ul>

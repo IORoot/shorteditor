@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaggingPage } from './TaggingPage';
-import type { TaggingFolder } from './lib/api';
+import type { ScanResult, TaggingFolder } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
@@ -9,9 +9,13 @@ function fakeApi(initial: TaggingFolder[] = []) {
   return {
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
-      const folder = { id: nextId++, path };
+      const folder = { id: nextId++, path, pendingCount: 0 };
       folders = [...folders, folder];
       return folder;
+    }),
+    scanFolder: vi.fn(async (id: number): Promise<ScanResult> => {
+      folders = folders.map((f) => (f.id === id ? { ...f, pendingCount: f.pendingCount + 3 } : f));
+      return { new: 3, moved: 0, alreadyKnown: 0, duplicateCopies: 0, unreadable: 0 };
     }),
     removeFolder: vi.fn(async (id: number) => {
       folders = folders.filter((f) => f.id !== id);
@@ -28,9 +32,9 @@ describe('TaggingPage', () => {
   });
 
   it('lists the saved folders', async () => {
-    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a' }, { id: 2, path: '/Volumes/b' }])} browse={browse} />);
+    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4 }])} browse={browse} />);
     const items = await screen.findAllByRole('listitem');
-    expect(items.map((li) => li.textContent)).toEqual(['/Volumes/aRemove', '/Volumes/bRemove']);
+    expect(items.map((li) => li.textContent)).toEqual(['/Volumes/a0 pendingScanRemove', '/Volumes/b4 pendingScanRemove']);
   });
 
   it('adds a typed folder, shows it and clears the field', async () => {
@@ -58,7 +62,7 @@ describe('TaggingPage', () => {
   });
 
   it('removes a folder from the list', async () => {
-    const api = fakeApi([{ id: 1, path: '/Volumes/a' }, { id: 2, path: '/Volumes/b' }]);
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4 }]);
     render(<TaggingPage api={api} browse={browse} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove /Volumes/a' }));
     await waitFor(() => expect(screen.queryByText('/Volumes/a')).not.toBeInTheDocument());
@@ -78,5 +82,44 @@ describe('TaggingPage', () => {
     await screen.findByText('No subfolders.');
     fireEvent.click(screen.getByRole('button', { name: 'Choose this folder' }));
     expect(screen.getByLabelText('Folder path')).toHaveValue('/Volumes/Footage');
+  });
+
+  it('shows the pending count for each folder', async () => {
+    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 12 }])} browse={browse} />);
+    expect(await screen.findByText('12 pending')).toBeInTheDocument();
+    expect(screen.getByText('0 pending')).toBeInTheDocument();
+  });
+
+  it('scans a folder, shows Scanning while it runs, then the result and the new pending count', async () => {
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]);
+    let finish: (result: ScanResult) => void = () => {};
+    api.scanFolder.mockImplementationOnce(() => new Promise<ScanResult>((resolve) => { finish = resolve; }));
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByRole('button', { name: 'Scan /Volumes/a' })).toHaveTextContent('Scanning…');
+    expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toBeDisabled();
+    expect(api.scanFolder).toHaveBeenCalledWith(1);
+    api.folders.mockImplementationOnce(async () => [{ id: 1, path: '/Volumes/a', pendingCount: 5 }]);
+    finish({ new: 5, moved: 0, alreadyKnown: 2, duplicateCopies: 0, unreadable: 0 });
+    expect(await screen.findByText('Scan finished: 5 new, 2 already known.')).toBeInTheDocument();
+    expect(await screen.findByText('5 pending')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toHaveTextContent('Scan');
+  });
+
+  it('mentions moved files, copies and unreadable files in the scan result', async () => {
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]);
+    api.scanFolder.mockResolvedValueOnce({ new: 0, moved: 2, alreadyKnown: 1, duplicateCopies: 1, unreadable: 3 });
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByText('Scan finished: 0 new, 2 moved or renamed, 1 already known, 1 skipped as a copy, 3 could not be read.')).toBeInTheDocument();
+  });
+
+  it('shows a plain message when the folder has gone and leaves the list usable', async () => {
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]);
+    api.scanFolder.mockRejectedValueOnce(new Error('That folder is no longer on disk'));
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That folder is no longer on disk');
+    expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toBeEnabled();
   });
 });

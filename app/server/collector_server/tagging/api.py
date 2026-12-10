@@ -5,8 +5,15 @@ import os
 from fastapi import APIRouter, HTTPException, Response
 
 from collector_server.shared.camel_model import CamelModel
+from collector_server.shared.clock import Clock
 
+from .file_repository import FileRepository
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
+from .scanner import FolderMissing, FolderScanner, ScanResult
+
+
+class FolderListing(TaggingFolder):
+    pending_count: int
 
 
 class NewFolder(CamelModel):
@@ -26,17 +33,20 @@ def _checked_path(raw: str) -> str:
     return path
 
 
-def build_tagging_router(folders: TaggingFolderRepository) -> APIRouter:
+def build_tagging_router(folders: TaggingFolderRepository, files: FileRepository, clock: Clock) -> APIRouter:
+    scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
 
-    @router.get("/folders", response_model=list[TaggingFolder])
-    def list_folders() -> list[TaggingFolder]:
-        return folders.list()
+    @router.get("/folders", response_model=list[FolderListing])
+    def list_folders() -> list[FolderListing]:
+        pending = files.pending_counts()
+        return [FolderListing(id=f.id, path=f.path, pending_count=pending.get(f.id, 0)) for f in folders.list()]
 
-    @router.post("/folders", response_model=TaggingFolder, status_code=201)
-    def add_folder(new: NewFolder) -> TaggingFolder:
+    @router.post("/folders", response_model=FolderListing, status_code=201)
+    def add_folder(new: NewFolder) -> FolderListing:
         try:
-            return folders.add(_checked_path(new.path))
+            added = folders.add(_checked_path(new.path))
+            return FolderListing(id=added.id, path=added.path, pending_count=0)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         except FolderAlreadyListed as error:
@@ -47,5 +57,15 @@ def build_tagging_router(folders: TaggingFolderRepository) -> APIRouter:
         if not folders.remove(folder_id):
             raise HTTPException(status_code=404, detail="That folder is not in the list")
         return Response(status_code=204)
+
+    @router.post("/folders/{folder_id}/scan", response_model=ScanResult)
+    def scan_folder(folder_id: int) -> ScanResult:
+        folder = folders.get(folder_id)
+        if folder is None:
+            raise HTTPException(status_code=404, detail="That folder is not in the list")
+        try:
+            return scanner.scan(folder)
+        except FolderMissing as error:
+            raise HTTPException(status_code=400, detail="That folder is no longer on disk") from error
 
     return router

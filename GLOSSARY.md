@@ -29,3 +29,9 @@
 **Tagging (tab)**: the first tab. It holds the list of Tagging folders and, in later work, the tagging of the files in them.
 
 **Tagging folder**: a folder the user has added to the Tagging tab's list so its videos and images can be tagged. It is only read, never changed, and stays on the list until the user removes it. Not the same as a Collection source or a Production input folder.
+
+**Fingerprint**: a file's identity in the Tagging tab: its size plus a hash of a small sample of its bytes (the first and last 64 KiB). It does not depend on the file's name or folder, so a moved or renamed file keeps it. Two files with the same fingerprint count as the same file, so two different files with the same size and identical first and last 64 KiB would be mistaken for one; this is a deliberate trade-off that keeps hashing cheap on huge videos.
+
+**Registered file**: a video or image that a scan of a Tagging folder has found and recorded, with its fingerprint, current path and status. Scans include subfolders and skip hidden files.
+
+**Pending file**: a registered file that has not been tagged yet. Every file starts pending. The Tagging tab shows each folder's pending count.

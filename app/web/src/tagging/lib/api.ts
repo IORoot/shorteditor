@@ -6,6 +6,18 @@ const BASE = '/api/tagging';
 export interface TaggingFolder {
   id: number;
   path: string;
+  /** Files registered from this folder that have not been tagged yet. */
+  pendingCount: number;
+}
+
+/** What a scan of a folder found. */
+export interface ScanResult {
+  new: number;
+  moved: number;
+  alreadyKnown: number;
+  /** Second paths with the same contents as a file already registered; only the first is kept. */
+  duplicateCopies: number;
+  unreadable: number;
 }
 
 export class TaggingApi extends HttpClient {
@@ -15,6 +27,10 @@ export class TaggingApi extends HttpClient {
 
   addFolder(path: string): Promise<TaggingFolder> {
     return this.send<TaggingFolder>(`${BASE}/folders`, 'POST', { path });
+  }
+
+  scanFolder(id: number): Promise<ScanResult> {
+    return this.send<ScanResult>(`${BASE}/folders/${id}/scan`, 'POST', {});
   }
 
   removeFolder(id: number): Promise<void> {
