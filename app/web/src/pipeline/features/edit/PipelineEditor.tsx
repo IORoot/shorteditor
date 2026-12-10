@@ -6,7 +6,7 @@ import { useDebouncedValue } from '../../../shared/hooks/useDebouncedValue';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import type { PipelineApi } from '../../lib/api';
 import { fromText, type Field } from '../../lib/schemaForm';
-import { addStage, moveTo, setEnabled, setSetting, titleOf } from '../../lib/steps';
+import { addStage, moveTo, setEnabled, titleOf } from '../../lib/steps';
 import type { PipelineDetail, StageInfo, StageStep, UsageItem } from '../../lib/types';
 import { ChecksPanel } from './ChecksPanel';
 import { RecentBatches } from './RecentBatches';
@@ -96,11 +96,17 @@ function Editor({ api, id, detail, initial, library, onOpen, onClose, stage }: E
   const liveUids = new Set(rows.map((row) => row.uid));
   const badNumber = Object.entries(drafts).some(([key, draft]) => draft.error !== null && liveUids.has(Number(key.split('.')[0])));
 
+  /** One setting of the open stage. Reads the latest rows, so two settings set in one click (a size preset) both land. */
+  const patch = (name: string, value: unknown) => {
+    const uid = current?.uid;
+    setRows((all) => all.map((row) => (row.uid === uid ? { ...row, step: { ...row.step, settings: { ...row.step.settings, [name]: value } } } : row)));
+  };
+
   const onText = (field: Field, text: string) => {
     if (!current) return;
     const parsed = fromText(field, text);
     setDrafts((all) => ({ ...all, [`${current.uid}.${field.name}`]: { text, error: 'error' in parsed ? parsed.error : null } }));
-    if ('value' in parsed) update(setSetting(steps, index, field.name, parsed.value));
+    if ('value' in parsed) patch(field.name, parsed.value);
   };
   const onValue = (field: Field, value: unknown) => {
     if (!current) return;
@@ -109,7 +115,7 @@ function Editor({ api, id, detail, initial, library, onOpen, onClose, stage }: E
       delete next[`${current.uid}.${field.name}`];
       return next;
     });
-    update(setSetting(steps, index, field.name, value));
+    patch(field.name, value);
   };
 
   const add = (info: StageInfo) => {

@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import { FormField } from '../../../shared/components/ui/FormField';
 import { SegmentedControl } from '../../../shared/components/ui/SegmentedControl';
 import { Toggle } from '../../../shared/components/ui/Toggle';
-import { fieldsOf, toText, type Field } from '../../lib/schemaForm';
+import { fieldsOf, isShown, toText, type Field } from '../../lib/schemaForm';
+import { ColorField, FitRow, PresetRow } from './FitControls';
 import { PairsEditor } from './PairsEditor';
 import { PostizChannelsField, PostizFolderField, PostizPipelineField, type ChannelChoice } from './PostizPickers';
 import { iconOf } from '../../lib/stageMeta';
@@ -121,6 +122,18 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
   };
   const rows: ReactNode[] = [];
   let pair: Field[] = [];
+  let presetsShown = false;
+  const presetRow = (field: Field): ReactNode => {
+    const names = Object.keys(field.presets?.[0]?.values ?? {});
+    const current = Object.fromEntries(names.map((name) => [name, problems[name] ? undefined : (step.settings[name] ?? fields.find((item) => item.name === name)?.defaultValue)]));
+    const pick = (values: Record<string, number>) => {
+      for (const [name, value] of Object.entries(values)) {
+        const target = fields.find((item) => item.name === name);
+        if (target) onValue(target, value);
+      }
+    };
+    return <PresetRow key={`presets-${field.name}`} label="Size presets" presets={field.presets ?? []} current={current} onPick={pick} />;
+  };
   const flush = () => {
     if (pair.length === 0) return;
     if (pair.length === 1) {
@@ -134,7 +147,12 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
     }
     pair = [];
   };
-  for (const field of fields) {
+  for (const field of fields.filter((item) => isShown(item, fields, step.settings))) {
+    if (field.presets && !presetsShown) {
+      flush();
+      presetsShown = true;
+      rows.push(presetRow(field));
+    }
     if (isShort(field)) {
       pair.push(field);
       if (pair.length === 2) flush();
@@ -177,11 +195,17 @@ function renderField(field: Field, step: StageStep, drafts: Record<string, strin
   if (field.kind === 'widget' && field.widget === 'postiz_channels') {
     return <PostizChannelsField key={field.name} label={field.label} help={field.help} value={(value ?? field.defaultValue ?? []) as ChannelChoice[]} pipelineId={(step.settings.pipelineId as string | null | undefined) ?? null} onChange={(next) => onValue(field, next)} />;
   }
+  if (field.kind === 'widget' && field.widget === 'color') {
+    return <ColorField key={field.name} field={field} value={String(value ?? field.defaultValue ?? '#000000')} draft={drafts[field.name]} error={problems[field.name]} onText={(text) => onText(field, text)} />;
+  }
   if (field.kind === 'pairs') {
     return <PairsEditor key={field.name} label={field.label} help={field.help} value={(value ?? field.defaultValue ?? {}) as Record<string, string>} onChange={(next) => onValue(field, next)} />;
   }
   if (field.kind === 'boolean') {
     return switchRow(field, value === undefined ? field.defaultValue === true : value === true, (on) => onValue(field, on));
+  }
+  if (field.kind === 'choice' && field.options) {
+    return <FitRow key={field.name} field={field} options={field.options} value={String(value ?? field.defaultValue)} onChange={(next) => onValue(field, next)} />;
   }
   if (field.kind === 'choice') {
     const options = [...(field.nullable ? [{ value: '', label: 'Ask me' }] : []), ...field.choices.map((choice) => ({ value: choice, label: sentence(choice) }))];

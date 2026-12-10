@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../shared/lib/http';
 import type { ProductionApi } from '../../lib/api';
 import type { BatchCard, Pass } from '../../lib/types';
+import { joinSettings, joinStage } from '../../../pipeline/test-fixtures';
 import { makeCard } from '../../test/fixtures';
 import { ReviewRoute } from './ReviewRoute';
 
@@ -128,6 +129,29 @@ describe('Stage settings modal on the Pass flow', () => {
     const dialog = await openStage('Scan folder');
     expect(api.stageSettings).toHaveBeenCalledWith(11, 'scan_folder');
     expect(within(dialog).getByLabelText('File types')).toHaveValue('mp4, mov');
+  });
+});
+
+describe('Join in order settings on a card', () => {
+  const joinView = () => settingsView({
+    stage: 'join_pieces', title: 'Join in order', settingsSchema: joinStage.settingsSchema,
+    fields: Object.fromEntries(Object.entries(joinSettings).map(([name, value]) => [name, { pipeline: value, card: null, merged: value }])),
+  });
+
+  it('draws the size presets, fit buttons and bar colour, and saves what a click changed', async () => {
+    const api = setup({
+      view: joinView(),
+      pass: passWith([stage('join_pieces', 'Join in order')], { stageKey: 'join_pieces' }),
+      card: makeCard({ status: 'review', output, batchId: 1, passId: 11, pipeline: ['Join in order'], pipelineKeys: ['join_pieces'], pipelineName: 'Join clips' }) as BatchCard,
+    });
+    const dialog = await openStage('Join in order');
+    expect(within(dialog).getByRole('radio', { name: 'Portrait 1080×1920' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(dialog).queryByLabelText('Bar colour')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Square 1080×1080' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Fit' }));
+    expect(within(dialog).getByLabelText('Bar colour')).toHaveValue('#000000');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.saveStageSettings).toHaveBeenCalledWith(11, 'join_pieces', { width: 1080, height: 1080, fit: 'contain' }));
   });
 });
 
