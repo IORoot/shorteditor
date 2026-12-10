@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import { iconOf, summaryFor } from '../../lib/stageMeta';
+import { iconOf, summaryFor } from '../../../shared/lib/stageMeta';
 import { isMissing, titleOf } from '../../lib/steps';
 import type { StageInfo, StageStep } from '../../lib/types';
 
