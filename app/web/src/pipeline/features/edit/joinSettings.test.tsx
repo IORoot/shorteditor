@@ -122,6 +122,15 @@ describe('Bar colour', () => {
     expect(screen.getByRole('button', { name: 'Save pipeline' })).toBeDisabled();
   });
 
+  it('does not let an invalid colour typed under Fit block Save once another mode hides the field, and saves the last good colour', async () => {
+    const api = await showJoin({ fit: 'contain' });
+    fireEvent.change(screen.getByLabelText('Bar colour'), { target: { value: '#112233' } });
+    fireEvent.change(screen.getByLabelText('Bar colour'), { target: { value: '#12' } });
+    expect(screen.getByRole('button', { name: 'Save pipeline' })).toBeDisabled();
+    choose('Blur');
+    expect(await savedJoin(api)).toMatchObject({ fit: 'blur', barColor: '#112233' });
+  });
+
   it('keeps the chosen colour when switching to another mode and back', async () => {
     const api = await showJoin({ fit: 'contain' });
     fireEvent.change(screen.getByLabelText('Bar colour'), { target: { value: '#abcdef' } });

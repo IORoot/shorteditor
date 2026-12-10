@@ -153,6 +153,21 @@ describe('Join in order settings on a card', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.saveStageSettings).toHaveBeenCalledWith(11, 'join_pieces', { width: 1080, height: 1080, fit: 'contain' }));
   });
+
+  it('ignores an invalid bar colour once another fit hides the field, and saves the last good colour', async () => {
+    const api = setup({
+      view: joinView(),
+      pass: passWith([stage('join_pieces', 'Join in order')], { stageKey: 'join_pieces' }),
+      card: makeCard({ status: 'review', output, batchId: 1, passId: 11, pipeline: ['Join in order'], pipelineKeys: ['join_pieces'], pipelineName: 'Join clips' }) as BatchCard,
+    });
+    const dialog = await openStage('Join in order');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Fit' }));
+    fireEvent.change(within(dialog).getByLabelText('Bar colour'), { target: { value: '#112233' } });
+    fireEvent.change(within(dialog).getByLabelText('Bar colour'), { target: { value: '#12' } });
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Blur' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.saveStageSettings).toHaveBeenCalledWith(11, 'join_pieces', { fit: 'blur', barColor: '#112233' }));
+  });
 });
 
 describe('Run from here and the replace confirm', () => {

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import { fieldRows } from '../../../pipeline/features/edit/StageSettings';
-import { fieldsOf, fromText, type Field } from '../../../pipeline/lib/schemaForm';
+import { fieldsOf, fromText, isShown, type Field } from '../../../pipeline/lib/schemaForm';
 import type { ProductionApi } from '../../lib/api';
 import type { StageSettingsView } from '../../lib/types';
 
@@ -89,7 +89,9 @@ export function StageSettingsModal({ api, passId, stageKey, stageTitle, onChange
   };
 
   const save = async () => {
-    if (Object.keys(problems).length > 0) return;
+    // a problem in a field another setting now hides does not block: the last good value is what saves
+    const visible = (name: string) => { const field = fields.find((item) => item.name === name); return !field || isShown(field, fields, step.settings); };
+    if (Object.keys(problems).some(visible)) return;
     if (Object.keys(edits).length === 0) {
       onClose();
       return;
