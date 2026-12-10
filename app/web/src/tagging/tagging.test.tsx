@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { ProposalsCard } from './ProposalsCard';
 import { TaggingPage } from './TaggingPage';
-import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
+import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ProposalQuery, ProposedTag, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
@@ -10,6 +11,7 @@ function fakeApi(initial: TaggingFolder[] = []) {
     ...fakeTagApi(),
     ...fakeFileApi(),
     ...fakeReviewApi(),
+    ...fakeProposalApi(),
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
       const folder = { id: nextId++, path, pendingCount: 0 };
@@ -83,6 +85,25 @@ function fakeReviewApi(initial: ReviewItem[] = []) {
     rejectReview: vi.fn(async (fileId: number, tagId: number) => { queue = queue.filter((i) => !(i.fileId === fileId && i.tagId === tagId)); return { total: queue.length }; }),
     approveAllReview: vi.fn(async (fileId?: number) => { const before = queue.length; queue = queue.filter((i) => fileId !== undefined && i.fileId !== fileId); return { changed: before - queue.length, total: queue.length }; }),
     rejectAllReview: vi.fn(async (fileId?: number) => { const before = queue.length; queue = queue.filter((i) => fileId !== undefined && i.fileId !== fileId); return { changed: before - queue.length, total: queue.length }; }),
+  };
+}
+
+function proposedTag(name: string, extra: Partial<ProposedTag> = {}): ProposedTag {
+  return { name, suggestedPrimaryId: null, suggestedPrimaryName: null, fileCount: 1, confidence: 0.7, examples: ['clip-1.jpg'], ...extra };
+}
+
+/** A proposal list that behaves like the server's: in name order, shrinking as they are decided. */
+function fakeProposalApi(initial: ProposedTag[] = []) {
+  let list = [...initial];
+  const decide = async (name: string) => { list = list.filter((p) => p.name !== name); return { total: list.length }; };
+  return {
+    proposals: vi.fn(async (query: ProposalQuery = {}) => {
+      const start = query.before === undefined ? 0 : list.findIndex((p) => p.name === query.before) + 1;
+      const limit = query.limit ?? 50;
+      return { items: list.slice(start, start + limit), total: list.length, hasMore: start + limit < list.length };
+    }),
+    approveProposal: vi.fn(async (name: string, _primaryTagId: number | null) => decide(name)),
+    rejectProposal: vi.fn(async (name: string) => decide(name)),
   };
 }
 
@@ -744,6 +765,185 @@ describe('TaggingPage tag list', () => {
       const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
       render(<TaggingPage api={api} browse={browse} />);
       await screen.findByText('rail 40% to review');
+      expect(screen.queryByText('No tags fitted')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Proposed tags card', () => {
+    const balance: Tag = { id: 7, name: 'balance', aliases: [], offered: true };
+    const rail: Tag = { id: 8, name: 'rail', aliases: [], offered: true };
+    const proposalList = () => screen.findByRole('list', { name: 'Proposed tags' });
+
+    function proposalPageApi(items: ProposedTag[], files: FileEntry[] = []) {
+      return { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeTagApi([balance, rail]), ...fakeFileApi(files), ...fakeProposalApi(items) };
+    }
+    const wording = proposedTag('balancing-on-a-rail', { suggestedPrimaryId: 7, suggestedPrimaryName: 'balance', fileCount: 3, confidence: 0.82, examples: ['a.jpg', 'b.jpg', 'c.jpg'] });
+
+    it('says so when nothing is proposed', async () => {
+      render(<TaggingPage api={proposalPageApi([])} browse={browse} />);
+      expect(await screen.findByText(/No tags are proposed/)).toBeInTheDocument();
+    });
+
+    it('shows each proposal with its files, examples, the suggested tag chosen and what approving will do', async () => {
+      render(<TaggingPage api={proposalPageApi([wording, proposedTag('kerb', { fileCount: 5, examples: ['x.jpg', 'y.jpg', 'z.jpg'] })])} browse={browse} />);
+      const rows = within(await proposalList()).getAllByRole('listitem');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toHaveTextContent('balancing-on-a-rail');
+      expect(rows[0]).toHaveTextContent('3 files, up to 82%');
+      expect(rows[0]).toHaveTextContent('a.jpg, b.jpg, c.jpg');
+      expect(within(rows[0]).getByRole('combobox', { name: 'Rewrite balancing-on-a-rail to' })).toHaveDisplayValue('balance');
+      expect(rows[0]).toHaveTextContent("Add 'balancing-on-a-rail' as another wording for 'balance'");
+      expect(screen.getByText('2 proposed tags waiting')).toBeInTheDocument();
+    });
+
+    it('offers every tag and a way to add a new one, and says how many more files there are', async () => {
+      render(<TaggingPage api={proposalPageApi([proposedTag('kerb', { fileCount: 5, examples: ['x.jpg', 'y.jpg', 'z.jpg'] })])} browse={browse} />);
+      const select = await screen.findByRole('combobox', { name: 'Rewrite kerb to' });
+      await waitFor(() => expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['None, add as a new tag', 'balance', 'rail']));
+      expect(select).toHaveDisplayValue('None, add as a new tag');
+      expect(screen.getByText('x.jpg, y.jpg, z.jpg and 2 more')).toBeInTheDocument();
+      expect(screen.getByText("Add 'kerb' as a new tag")).toBeInTheDocument();
+    });
+
+    it('approves as the suggested tag, and the proposal leaves, the count drops and the tag list and files are read again', async () => {
+      const api = proposalPageApi([wording, proposedTag('kerb')]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      const tagCalls = api.tags.mock.calls.length;
+      const fileCalls = api.files.mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Approve balancing-on-a-rail' }));
+      await waitFor(() => expect(screen.queryByText('balancing-on-a-rail')).not.toBeInTheDocument());
+      expect(api.approveProposal).toHaveBeenCalledWith('balancing-on-a-rail', 7);
+      expect(screen.getByText('1 proposed tag waiting')).toBeInTheDocument();
+      await waitFor(() => expect(api.tags.mock.calls.length).toBeGreaterThan(tagCalls));
+      await waitFor(() => expect(api.files.mock.calls.length).toBeGreaterThan(fileCalls));
+    });
+
+    it('shows the new alias in the tag list after approving', async () => {
+      const api = proposalPageApi([wording]);
+      api.approveProposal.mockImplementation(async (name: string) => { await api.addAlias(7, name); return { total: 0 }; });
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve balancing-on-a-rail' }));
+      const tagList = await screen.findByRole('list', { name: 'Tags' });
+      await waitFor(() => expect(within(tagList).getByText('balancing-on-a-rail')).toBeInTheDocument());
+    });
+
+    it('approves as another tag when the user picks one, and as a new tag when they pick none', async () => {
+      const api = proposalPageApi([wording, proposedTag('kerb', { suggestedPrimaryId: 7, suggestedPrimaryName: 'balance' })]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      const first = await screen.findByRole('combobox', { name: 'Rewrite balancing-on-a-rail to' });
+      await waitFor(() => expect(within(first).getAllByRole('option')).toHaveLength(3));
+      fireEvent.change(first, { target: { value: '8' } });
+      expect(screen.getByText("Add 'balancing-on-a-rail' as another wording for 'rail'")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve balancing-on-a-rail' }));
+      await waitFor(() => expect(api.approveProposal).toHaveBeenCalledWith('balancing-on-a-rail', 8));
+      fireEvent.change(await screen.findByRole('combobox', { name: 'Rewrite kerb to' }), { target: { value: 'new' } });
+      expect(screen.getByText("Add 'kerb' as a new tag")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve kerb' }));
+      await waitFor(() => expect(api.approveProposal).toHaveBeenCalledWith('kerb', null));
+    });
+
+    describe('when the list is read again', () => {
+      function reloadable(suggestedPrimaryId: number | null, suggestedPrimaryName: string | null) {
+        let current = proposedTag('kerb', { suggestedPrimaryId, suggestedPrimaryName });
+        const api = { ...fakeTagApi([balance, rail]), ...fakeProposalApi([]) };
+        api.proposals.mockImplementation(async () => ({ items: [current], total: 1, hasMore: false }));
+        const ui = (revision: number) => <ProposalsCard api={api} taggedRevision={revision} vocabularyRevision={0} onChanged={() => {}} />;
+        return { ui, suggest: (id: number | null, name: string | null) => { current = proposedTag('kerb', { suggestedPrimaryId: id, suggestedPrimaryName: name }); } };
+      }
+
+      it('follows a changed suggestion while the user has not touched the choice', async () => {
+        const { ui, suggest } = reloadable(7, 'balance');
+        const { rerender } = render(ui(0));
+        expect(await screen.findByRole('combobox', { name: 'Rewrite kerb to' })).toHaveDisplayValue('balance');
+        suggest(8, 'rail');
+        rerender(ui(1));
+        await waitFor(() => expect(screen.getByRole('combobox', { name: 'Rewrite kerb to' })).toHaveDisplayValue('rail'));
+        suggest(null, null);
+        rerender(ui(2));
+        await waitFor(() => expect(screen.getByRole('combobox', { name: 'Rewrite kerb to' })).toHaveDisplayValue('None, add as a new tag'));
+      });
+
+      it('keeps the choice the user made by hand', async () => {
+        const { ui, suggest } = reloadable(7, 'balance');
+        const { rerender } = render(ui(0));
+        fireEvent.change(await screen.findByRole('combobox', { name: 'Rewrite kerb to' }), { target: { value: 'new' } });
+        suggest(8, 'rail');
+        rerender(ui(1));
+        await waitFor(() => expect(screen.getByRole('combobox', { name: 'Rewrite kerb to' })).toBeInTheDocument());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(screen.getByRole('combobox', { name: 'Rewrite kerb to' })).toHaveDisplayValue('None, add as a new tag');
+      });
+    });
+
+    it('rejects a proposal: it leaves and the count drops', async () => {
+      const api = proposalPageApi([proposedTag('kerb')]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      fireEvent.click(screen.getByRole('button', { name: 'Reject kerb' }));
+      expect(await screen.findByText(/No tags are proposed/)).toBeInTheDocument();
+      expect(api.rejectProposal).toHaveBeenCalledWith('kerb');
+    });
+
+    it('keeps the proposal and shows the message when the server refuses', async () => {
+      const api = proposalPageApi([proposedTag('kerb')]);
+      api.approveProposal.mockRejectedValueOnce(new Error('kerb is already a tag'));
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve kerb' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('kerb is already a tag');
+      expect(screen.getByRole('button', { name: 'Approve kerb' })).toBeEnabled();
+    });
+
+    it('disables the buttons while a decision is being made', async () => {
+      const api = proposalPageApi([proposedTag('kerb'), proposedTag('ledge')]);
+      const pending = deferred<{ total: number }>();
+      api.rejectProposal.mockImplementationOnce(() => pending.promise);
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      fireEvent.click(screen.getByRole('button', { name: 'Reject kerb' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Approve ledge' })).toBeDisabled());
+      pending.resolve({ total: 1 });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Approve ledge' })).toBeEnabled());
+    });
+
+    it('loads more proposals after the last one shown', async () => {
+      const api = proposalPageApi([proposedTag('b', { fileCount: 2 }), proposedTag('a', { fileCount: 1 }), proposedTag('c', { fileCount: 1 })]);
+      api.proposals.mockImplementation(async (query: ProposalQuery = {}) =>
+        query.before === undefined
+          ? { items: [proposedTag('b', { fileCount: 2 }), proposedTag('a', { fileCount: 1 })], total: 3, hasMore: true }
+          : { items: [proposedTag('c', { fileCount: 1 })], total: 3, hasMore: false },
+      );
+      render(<TaggingPage api={api} browse={browse} />);
+      await proposalList();
+      fireEvent.click(screen.getByRole('button', { name: 'Load more proposed tags' }));
+      await waitFor(() => expect(within(screen.getByRole('list', { name: 'Proposed tags' })).getAllByRole('listitem')).toHaveLength(3));
+      expect(api.proposals).toHaveBeenLastCalledWith({ before: 'a' });
+      expect(screen.queryByRole('button', { name: 'Load more proposed tags' })).not.toBeInTheDocument();
+    });
+
+    it('says so when the proposals cannot be read', async () => {
+      const api = proposalPageApi([]);
+      api.proposals.mockRejectedValue(new Error('down'));
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('Could not read the proposed tags')).toBeInTheDocument();
+    });
+
+    it('reads the proposals again after a file is tagged', async () => {
+      const api = proposalPageApi([], [file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await screen.findByText(/No tags are proposed/);
+      const calls = api.proposals.mock.calls.length;
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag clip-1.jpg' }));
+      await waitFor(() => expect(api.proposals.mock.calls.length).toBeGreaterThan(calls));
+    });
+
+    it('does not say "No tags fitted" for a file that only has proposed tags waiting', async () => {
+      const api = proposalPageApi([], [file(1, { status: 'tagged', waitingForReview: true })]);
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('Proposed tags waiting')).toBeInTheDocument();
       expect(screen.queryByText('No tags fitted')).not.toBeInTheDocument();
     });
   });

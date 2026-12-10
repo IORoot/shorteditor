@@ -17,6 +17,7 @@ from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.shared.openrouter import VisionModel
 from collector_server.tagging.model_catalog import ModelCatalog
 from collector_server.tagging.options_repository import TaggingOptionsRepository
+from collector_server.tagging.proposal_queue import ProposalQueue
 from collector_server.tagging.review_queue import ReviewQueue
 from collector_server.tagging.tag_repository import TagRepository
 from collector_server.tagging.tagger import Tagger
@@ -48,9 +49,10 @@ def make_client(db, send: FakeSend | None = None, *, key: str | None = "test-key
     folders, files, tags, options = TaggingFolderRepository(db), FileRepository(db), tags or TagRepository(db), TaggingOptionsRepository(db)
     clock = SystemClock()
     ffmpeg = FfmpegRunner(LocalWorker(), lambda line: None)
-    tagger = Tagger(files, tags, options, clock, ffmpeg, send=send or FakeSend(), key=lambda: key, model=lambda: model)
+    proposals = ProposalQueue(db, tags)
+    tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, send=send or FakeSend(), key=lambda: key, model=lambda: model)
     app = FastAPI()
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock), ReviewQueue(db)))
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock), ReviewQueue(db), proposals))
     return TestClient(app)
 
 

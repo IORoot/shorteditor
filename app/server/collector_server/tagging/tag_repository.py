@@ -55,6 +55,15 @@ def hand_made_name(raw: str) -> str:
     return name
 
 
+def is_valid_name(raw: str) -> bool:
+    """Whether the text could be stored as a tag name (see hand_made_name)."""
+    try:
+        hand_made_name(raw)
+    except InvalidTagName:
+        return False
+    return True
+
+
 _TAGS_WITH_NAMES = """
 SELECT t.id AS id, t.offered AS offered, n.name AS name, n.is_primary AS is_primary
 FROM tags t JOIN tag_names n ON n.tag_id = t.id
@@ -97,15 +106,21 @@ class TagRepository:
         return next(iter(_tags_from(self._db.query(_TAGS_WITH_NAMES + " WHERE t.id = ?", (tag_id,)))), None)
 
     def create(self, raw_name: str, *, offered: bool = True) -> Tag:
+        with self._db.transaction() as conn:
+            tag_id = self.create_within(conn, raw_name, offered=offered)
+        return self._existing(tag_id)
+
+    def create_within(self, conn: sqlite3.Connection, raw_name: str, *, offered: bool = True) -> int:
+        """Make the tag in the transaction the caller holds open on this database, and return its id. Raises InvalidTagName or
+        TagNameClash; the caller's transaction then rolls back."""
         name = hand_made_name(raw_name)
         try:
-            with self._db.transaction() as conn:
-                tag_id = int(conn.execute("INSERT INTO tags (offered) VALUES (?)", (int(offered),)).lastrowid)
-                conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 1)", (name, tag_id))
-                _bump_version(conn)
+            tag_id = int(conn.execute("INSERT INTO tags (offered) VALUES (?)", (int(offered),)).lastrowid)
+            conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 1)", (name, tag_id))
         except sqlite3.IntegrityError as error:
             raise self._clash(name) from error
-        return self._existing(tag_id)
+        _bump_version(conn)
+        return tag_id
 
     def update(self, tag_id: int, *, name: str | None = None, offered: bool | None = None) -> Tag:
         """Rename the tag and or change its offered flag. Values that match what is stored change nothing."""
@@ -129,16 +144,21 @@ class TagRepository:
         return self._existing(tag_id)
 
     def add_alias(self, tag_id: int, raw_alias: str) -> Tag:
+        with self._db.transaction() as conn:
+            self.add_alias_within(conn, tag_id, raw_alias)
+        return self._existing(tag_id)
+
+    def add_alias_within(self, conn: sqlite3.Connection, tag_id: int, raw_alias: str) -> None:
+        """Add the alias in the transaction the caller holds open on this database. Raises InvalidTagName, TagNotFound or
+        TagNameClash; the caller's transaction then rolls back."""
         alias = hand_made_name(raw_alias)
+        if conn.execute("SELECT 1 FROM tags WHERE id = ?", (tag_id,)).fetchone() is None:
+            raise TagNotFound(tag_id)
         try:
-            with self._db.transaction() as conn:
-                if conn.execute("SELECT 1 FROM tags WHERE id = ?", (tag_id,)).fetchone() is None:
-                    raise TagNotFound(tag_id)
-                conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 0)", (alias, tag_id))
-                _bump_version(conn)
+            conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 0)", (alias, tag_id))
         except sqlite3.IntegrityError as error:
             raise self._clash(alias) from error
-        return self._existing(tag_id)
+        _bump_version(conn)
 
     def remove_alias(self, tag_id: int, raw_alias: str) -> Tag:
         alias = normal_form(raw_alias)

@@ -10,6 +10,10 @@ import type { Tag, TagList, TaggingApi } from './lib/api';
 
 export interface TagListCardProps {
   api: Pick<TaggingApi, 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias'>;
+  /** Goes up each time the tag list changed elsewhere (a proposed tag was approved), so the list is read again. */
+  revision?: number;
+  /** Called after the user changed the list here. */
+  onChanged?: () => void;
 }
 
 const SMALL_INPUT = 'input input-sm rounded-[10px] border-0 bg-fill-2 px-3 text-body focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/40';
@@ -86,15 +90,18 @@ function TagRow({ tag, busy, run, api }: TagRowProps) {
   );
 }
 
-export function TagListCard({ api }: TagListCardProps) {
+export function TagListCard({ api, revision = 0, onChanged }: TagListCardProps) {
   const [search, setSearch] = useState('');
-  const list = useLoad(() => api.tags(search.trim()), [api, search]);
+  const list = useLoad(() => api.tags(search.trim()), [api, search, revision]);
   const change = useAction();
   const [draft, setDraft] = useState('');
 
   const run = async (action: () => Promise<unknown>) => {
     const ok = await change.run(action);
-    if (ok) list.reload();
+    if (ok) {
+      list.reload();
+      onChanged?.();
+    }
     return ok;
   };
   const add = async () => {

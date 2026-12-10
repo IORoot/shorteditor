@@ -94,4 +94,20 @@ describe('TaggingApi', () => {
     await api.rejectAllReview(5);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/reject-all?fileId=5', expect.objectContaining({ method: 'POST' }));
   });
+
+  it('reads proposed tags and decides them, encoding names with hyphens and non-ASCII letters', async () => {
+    const page = { items: [], total: 0, hasMore: false };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(page), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    expect(await api.proposals()).toEqual(page);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/proposals', undefined);
+    await api.proposals({ before: 'équilibre', limit: 20 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/proposals?before=%C3%A9quilibre&limit=20', undefined);
+    await api.approveProposal('équilibre-sur-rail', 4);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/proposals/%C3%A9quilibre-sur-rail/approve', expect.objectContaining({ method: 'POST', body: JSON.stringify({ primaryTagId: 4 }) }));
+    await api.approveProposal('kerb', null);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/proposals/kerb/approve', expect.objectContaining({ body: JSON.stringify({ primaryTagId: null }) }));
+    await api.rejectProposal('a-b');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/review/proposals/a-b/reject', expect.objectContaining({ method: 'POST' }));
+  });
 });

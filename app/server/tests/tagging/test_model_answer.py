@@ -1,6 +1,8 @@
 import time
 
-from collector_server.tagging.model_answer import ChosenTag, build_messages, parse_answer
+import pytest
+
+from collector_server.tagging.model_answer import IMAGE_PROMPT, ChosenTag, KnownNames, ProposedTag, build_messages, parse_answer, parse_reply
 
 OFFERED = {"balance", "rail", "vault"}
 
@@ -112,4 +114,145 @@ def test_a_reply_of_a_hundred_thousand_brackets_is_unreadable_and_quick():
     for text in ("[" * 100_000, "{" * 100_000, "[{" * 50_000, "[1," * 40_000):
         started = time.monotonic()
         assert parse_answer(text, OFFERED) is None
+        assert time.monotonic() - started < 5
+
+
+# --- proposed tags ---
+
+
+def known(offered=("balance", "rail", "vault"), *, hidden=(), aliases=None, rejected=()):
+    return KnownNames(offered=frozenset(offered), primaries=frozenset(offered) | frozenset(hidden), aliases=dict(aliases or {}), rejected=frozenset(rejected))
+
+
+def reply(tags=(), proposals=()):
+    import json
+
+    return json.dumps({"tags": [{"name": n, "confidence": c} for n, c in tags], "proposals": proposals})
+
+
+def proposal(name, confidence=0.7, suggested="balance"):
+    return {"name": name, "confidence": confidence, "suggestedPrimary": suggested}
+
+
+def read(text, names=None):
+    parsed = parse_reply(text, names or known())
+    assert parsed is not None
+    return parsed
+
+
+def test_the_prompt_asks_for_tags_and_proposals():
+    assert "proposals" in IMAGE_PROMPT and "suggestedPrimary" in IMAGE_PROMPT
+
+
+def test_an_object_with_tags_and_proposals_is_read():
+    parsed = read(reply(tags=[("vault", 0.8)], proposals=[proposal("balancing on a rail", 0.6)]))
+    assert names(parsed.tags) == [("vault", 0.8)]
+    assert parsed.proposals == [ProposedTag("balancing-on-a-rail", 0.6, "balance")]
+
+
+def test_a_bare_list_still_gives_tags_and_no_proposals():
+    parsed = read('[{"name": "rail", "confidence": 0.3}]')
+    assert names(parsed.tags) == [("rail", 0.3)] and parsed.proposals == []
+
+
+def test_an_object_with_only_proposals_is_a_readable_answer():
+    parsed = read('{"proposals": [{"name": "kerb", "confidence": 0.5, "suggestedPrimary": null}]}')
+    assert parsed.tags == [] and parsed.proposals == [ProposedTag("kerb", 0.5, None)]
+
+
+def test_an_object_with_neither_list_cannot_be_read():
+    assert parse_reply('{"colour": "red"}', known()) is None
+    assert parse_reply('{"tags": 3, "proposals": "x"}', known()) is None
+
+
+def test_a_proposals_list_that_is_not_a_list_of_objects_is_ignored_but_the_tags_are_kept():
+    parsed = read('{"tags": [{"name": "vault", "confidence": 0.8}], "proposals": ["kerb"]}')
+    assert names(parsed.tags) == [("vault", 0.8)] and parsed.proposals == []
+
+
+def test_at_most_three_proposals_are_kept_the_most_confident_first():
+    many = [proposal(f"idea-{i}", i / 10, None) for i in range(1, 8)]
+    assert [p.name for p in read(reply(proposals=many)).proposals] == ["idea-7", "idea-6", "idea-5"]
+
+
+def test_a_repeated_proposal_keeps_its_highest_confidence_and_its_first_suggestion():
+    parsed = read(reply(proposals=[proposal("kerb", 0.2, None), proposal("Kerb", 0.9, "rail"), proposal("kerb", 0.5, "vault")]))
+    assert parsed.proposals == [ProposedTag("kerb", 0.9, "rail")]
+
+
+def test_proposals_with_no_usable_confidence_are_skipped():
+    bad = [{"name": "kerb"}, {"name": "ledge", "confidence": "high"}, {"name": "step", "confidence": True}, {"name": 5, "confidence": 0.5}, "text"]
+    assert read(reply(proposals=bad)).proposals == []
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "-", "a--b", "x" * 41, "has/slash", "two. words", "-lead", "trail-"])
+def test_a_proposed_name_that_is_not_a_valid_tag_name_is_dropped(bad):
+    assert read(reply(proposals=[proposal(bad)])).proposals == []
+
+
+def test_a_proposed_name_with_the_reserved_apple_prefix_is_dropped():
+    assert read(reply(proposals=[proposal("Apple-Dog")])).proposals == []
+
+
+def test_a_proposed_name_that_is_an_existing_tag_the_user_excluded_is_dropped():
+    parsed = read(reply(proposals=[proposal("secret")]), known(hidden=("secret",)))
+    assert parsed.proposals == [] and parsed.tags == []
+
+
+def test_a_previously_rejected_proposal_is_dropped():
+    parsed = read(reply(proposals=[proposal("Kerb"), proposal("ledge", 0.4, None)]), known(rejected=("kerb",)))
+    assert [p.name for p in parsed.proposals] == ["ledge"]
+
+
+def test_a_proposal_that_is_an_offered_tag_is_a_normal_tag_result_keeping_the_higher_confidence():
+    parsed = read(reply(tags=[("rail", 0.4)], proposals=[proposal("Rail", 0.9)]))
+    assert names(parsed.tags) == [("rail", 0.9)] and parsed.proposals == []
+    parsed = read(reply(tags=[("rail", 0.8)], proposals=[proposal("rail", 0.3)]))
+    assert names(parsed.tags) == [("rail", 0.8)] and parsed.proposals == []
+
+
+def test_a_proposal_that_is_an_alias_is_rewritten_to_its_tag_with_the_proposals_confidence():
+    parsed = read(reply(tags=[("balance", 0.5)], proposals=[proposal("Rail Walking", 0.9, None)]), known(aliases={"rail-walking": "balance"}))
+    assert names(parsed.tags) == [("balance", 0.9)] and parsed.proposals == []
+
+
+def test_a_tag_written_as_an_alias_is_rewritten_too():
+    parsed = read('[{"name": "Rail Walking", "confidence": 0.7}]', known(aliases={"rail-walking": "balance"}))
+    assert names(parsed.tags) == [("balance", 0.7)]
+
+
+def test_an_alias_of_a_tag_that_is_not_offered_is_dropped():
+    parsed = read(reply(proposals=[proposal("sneaky")]), known(hidden=("secret",), aliases={"sneaky": "secret"}))
+    assert parsed.tags == [] and parsed.proposals == []
+
+
+def test_a_suggestion_that_is_not_an_offered_tag_is_treated_as_none_and_an_offered_one_in_another_form_is_kept():
+    parsed = read(
+        reply(proposals=[proposal("ledge", 0.4, " Rail "), proposal("step", 0.3, "secret"), proposal("lip", 0.2, "rail-walking")]),
+        known(hidden=("secret",), aliases={"rail-walking": "rail"}),
+    )
+    assert {p.name: p.suggested_primary for p in parsed.proposals} == {"ledge": "rail", "step": None, "lip": None}
+
+
+def test_the_final_answer_is_chosen_by_what_it_yields_tags_or_proposals():
+    text = reply(proposals=[proposal("kerb")]) + " and then the example " + reply(tags=[("dog", 0.9)])
+    assert [p.name for p in read(text).proposals] == ["kerb"]
+
+
+def test_a_proposals_only_answer_with_nothing_usable_is_a_readable_empty_answer():
+    parsed = read(reply(proposals=[proposal("kerb")]), known(rejected=("kerb",)))
+    assert parsed.tags == [] and parsed.proposals == []
+
+
+def test_a_huge_proposals_list_is_read_quickly_and_bounded():
+    big = [proposal(f"idea-{i}", 0.5, None) for i in range(2_000)]
+    started = time.monotonic()
+    parsed = read(reply(proposals=big))
+    assert len(parsed.proposals) == 3 and time.monotonic() - started < 5
+
+
+def test_a_reply_of_a_hundred_thousand_brackets_is_unreadable_and_quick_for_replies_too():
+    for text in ("[" * 100_000, '{"proposals": ' * 50_000):
+        started = time.monotonic()
+        assert parse_reply(text, known()) is None
         assert time.monotonic() - started < 5

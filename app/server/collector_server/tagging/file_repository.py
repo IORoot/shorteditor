@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
 from .media_files import MediaKind
+from .proposal_store import FileProposal, create_proposal_tables, replace_file_proposals
 
 FileStatus = Literal["pending", "tagged"]  # later work adds missing
 PENDING: FileStatus = "pending"
@@ -62,7 +64,7 @@ class FileListing(CamelModel):
     status: FileStatus
     tags: list[FileTag]  # the applied tags
     review_tags: list[FileTag]  # the queued tags, waiting for the user
-    waiting_for_review: bool  # whether any tag is queued
+    waiting_for_review: bool  # whether any tag is queued, or any proposed tag is waiting
     stamp: TaggingStamp | None
 
 
@@ -95,6 +97,7 @@ class FileRepository:
             "file_id INTEGER PRIMARY KEY REFERENCES tagging_files(id), engine TEXT NOT NULL, model TEXT NOT NULL, "
             "vocabulary_version INTEGER NOT NULL, input_settings TEXT NOT NULL, tagged_at TEXT NOT NULL)"
         )
+        create_proposal_tables(db)
 
     def get(self, file_id: int) -> TaggedFile | None:
         rows = self._db.query("SELECT * FROM tagging_files WHERE id = ?", (file_id,))
@@ -115,8 +118,11 @@ class FileRepository:
         rows = self._db.query(f"{_LISTING_SQL}{where} ORDER BY f.id DESC LIMIT ?", (*params, limit + 1))
         return FilePage(files=self._listings(rows[:limit]), has_more=len(rows) > limit)
 
-    def replace_tags(self, file_id: int, *, applied: list[tuple[int, float]], queued: list[tuple[int, float]], stamp: TaggingStamp) -> None:
-        """Make these the file's applied and queued tags (tag id and confidence) and its stamp, dropping any it had before,
+    def replace_tags(
+        self, file_id: int, *, applied: list[tuple[int, float]], queued: list[tuple[int, float]], stamp: TaggingStamp,
+        proposals: Sequence[FileProposal] = (),
+    ) -> None:
+        """Make these the file's applied and queued tags (tag id and confidence), its proposed tags and its stamp, dropping any it had before,
         and mark it tagged, all in one transaction."""
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM tagging_file_tags WHERE file_id = ?", (file_id,))
@@ -128,6 +134,7 @@ class FileRepository:
                 "INSERT OR REPLACE INTO tagging_stamps (file_id, engine, model, vocabulary_version, input_settings, tagged_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (file_id, stamp.engine, stamp.model, stamp.vocabulary_version, json.dumps(stamp.input_settings, sort_keys=True), stamp.tagged_at),
             )
+            replace_file_proposals(conn, file_id, proposals)
             conn.execute("UPDATE tagging_files SET status = ? WHERE id = ?", (TAGGED, file_id))
 
     def _listings(self, rows: list[sqlite3.Row]) -> list[FileListing]:
@@ -135,7 +142,9 @@ class FileRepository:
         marks = ",".join("?" * len(ids))
         tags: dict[tuple[int, str], list[FileTag]] = {}
         stamps: dict[int, TaggingStamp] = {}
+        proposing: set[int] = set()  # files with a proposed tag waiting
         if ids:
+            proposing = {row["file_id"] for row in self._db.query(f"SELECT DISTINCT file_id FROM tagging_proposals WHERE file_id IN ({marks})", ids)}
             for row in self._db.query(
                 "SELECT ft.file_id AS file_id, ft.state AS state, n.name AS name, ft.confidence AS confidence FROM tagging_file_tags ft "
                 f"JOIN tag_names n ON n.tag_id = ft.tag_id AND n.is_primary = 1 WHERE ft.file_id IN ({marks}) ORDER BY ft.confidence DESC, n.name",
@@ -151,7 +160,7 @@ class FileRepository:
             FileListing(
                 id=row["id"], name=os.path.basename(row["path"]), path=row["path"], folder_id=row["folder_id"], folder_path=row["folder_path"],
                 kind=row["kind"], status=row["status"], tags=tags.get((row["id"], APPLIED), []), review_tags=tags.get((row["id"], REVIEW), []),
-                waiting_for_review=(row["id"], REVIEW) in tags, stamp=stamps.get(row["id"]),
+                waiting_for_review=(row["id"], REVIEW) in tags or row["id"] in proposing, stamp=stamps.get(row["id"]),
             )
             for row in rows
         ]

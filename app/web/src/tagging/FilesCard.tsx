@@ -108,10 +108,11 @@ export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesC
                 </div>
                 {file.status === 'tagged' ? (
                   <ul aria-label={`Tags of ${file.name}`} className="flex flex-wrap gap-2">
-                    {file.tags.length === 0 && file.reviewTags.length === 0 ? <li className="text-caption text-text-3">No tags fitted</li> : null}
+                    {file.tags.length === 0 && file.reviewTags.length === 0 && !file.waitingForReview ? <li className="text-caption text-text-3">No tags fitted</li> : null}
                     {file.tags.map((t) => (
                       <li key={t.name} className="rounded-full bg-surface px-2 py-0.5 font-mono text-caption">{t.name} {confidenceText(t.confidence)}</li>
                     ))}
+                    {file.waitingForReview && file.reviewTags.length === 0 ? <li className="text-caption text-text-3">Proposed tags waiting</li> : null}
                     {file.reviewTags.map((t) => (
                       <li key={`review-${t.name}`} className="rounded-full border border-dashed border-text-3 px-2 py-0.5 font-mono text-caption text-text-2">{t.name} {confidenceText(t.confidence)} to review</li>
                     ))}

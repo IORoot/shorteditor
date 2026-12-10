@@ -8,13 +8,14 @@ import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
 import { FilesCard } from './FilesCard';
+import { ProposalsCard } from './ProposalsCard';
 import { ReviewCard } from './ReviewCard';
 import { TagListCard } from './TagListCard';
 import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -36,6 +37,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   // Each goes up when the other card should read again: the queue changes when a file is tagged, and the files when the queue does.
   const [taggedRevision, setTaggedRevision] = useState(0);
   const [reviewRevision, setReviewRevision] = useState(0);
+  // The tag list changes when a proposed tag is approved, and the choice of tags for proposals changes when the user edits the list.
+  const [proposalRevision, setProposalRevision] = useState(0);
+  const [vocabularyRevision, setVocabularyRevision] = useState(0);
   const scanning = useAction();
   const [scanned, setScanned] = useState<{ id: number; message: string } | null>(null);
   const [scanningId, setScanningId] = useState<number | null>(null);
@@ -103,9 +107,15 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           ) : null}
         </div>
       </SectionCard>
-      <TagListCard api={api} />
+      <TagListCard api={api} revision={proposalRevision} onChanged={() => setVocabularyRevision((n) => n + 1)} />
       <TaggingOptionsCard api={api} />
       <ReviewCard api={api} taggedRevision={taggedRevision} onChanged={() => setReviewRevision((n) => n + 1)} />
+      <ProposalsCard
+        api={api}
+        taggedRevision={taggedRevision}
+        vocabularyRevision={vocabularyRevision}
+        onChanged={() => { setProposalRevision((n) => n + 1); setVocabularyRevision((n) => n + 1); setReviewRevision((n) => n + 1); }}
+      />
       <FilesCard
         api={api}
         folders={list.state.status === 'ready' ? list.state.data : []}

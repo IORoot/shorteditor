@@ -34,6 +34,7 @@ from .shared.worker import LocalWorker
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage
 from .tagging.api import build_tagging_router
+from .tagging.proposal_queue import ProposalQueue
 from .tagging.review_queue import ReviewQueue
 from .tagging.file_repository import FileRepository
 from .tagging.folder_repository import TaggingFolderRepository
@@ -102,11 +103,12 @@ def create_default_app() -> FastAPI:
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
     tagging_files, tagging_tags, tagging_options = FileRepository(db), TagRepository(db), TaggingOptionsRepository(db)
+    tagging_proposals = ProposalQueue(db, tagging_tags)
     tagger = Tagger(
-        tagging_files, tagging_tags, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None),
+        tagging_files, tagging_tags, tagging_proposals, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None),
         send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL,
     )
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db)))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db), tagging_proposals))
     return app
 
 

@@ -13,6 +13,7 @@ from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepositor
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
 from .model_catalog import ModelCatalog, ModelSuggestions
 from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository
+from .proposal_queue import AddAsNewTag, ApprovalChoice, BadProposalCursor, ProposalNotFound, ProposalPage, ProposalQueue, RewriteTo, UseSuggestion
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .review_queue import BadCursor, NotWaitingForReview, ReviewPage, ReviewQueue
 from .scanner import FolderMissing, FolderScanner, ScanResult
@@ -78,6 +79,11 @@ class ReviewChanged(ReviewTotal):
     changed: int
 
 
+class ProposalDecision(CamelModel):
+    # The tag to make the proposed wording another name of; null adds it as a tag of its own. Leaving it out uses the model's suggestion.
+    primary_tag_id: int | None = None
+
+
 class OptionsView(TaggingOptions):
     # What tagging uses while no model is chosen: the model the pipeline uses.
     default_model: str
@@ -85,7 +91,7 @@ class OptionsView(TaggingOptions):
 
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
-    review: ReviewQueue,
+    review: ReviewQueue, proposals: ProposalQueue,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -201,6 +207,39 @@ def build_tagging_router(
             return ReviewTotal(total=action(file_id, tag_id))
         except NotWaitingForReview as error:
             raise HTTPException(status_code=404, detail="That tag is not waiting for review") from error
+
+    # The proposal routes come first: the review routes below would otherwise take "proposals" for a file id.
+    @router.get("/review/proposals", response_model=ProposalPage)
+    def list_proposals(before: str | None = None, limit: int = DEFAULT_PAGE_SIZE) -> ProposalPage:
+        if not 1 <= limit <= MAX_PAGE_SIZE:
+            raise HTTPException(status_code=400, detail=f"Limit must be between 1 and {MAX_PAGE_SIZE}")
+        try:
+            return proposals.page(before=before, limit=limit)
+        except BadProposalCursor as error:
+            raise HTTPException(status_code=400, detail="That place in the proposed tags is not valid") from error
+
+    def _decide_proposal(action: Callable[[], int]) -> ReviewTotal:
+        try:
+            return ReviewTotal(total=action())
+        except ProposalNotFound as error:
+            raise HTTPException(status_code=404, detail="That proposed tag is not waiting for review") from error
+        except TagNotFound as error:
+            raise HTTPException(status_code=404, detail="That tag is not in the list") from error
+        except TagNameClash as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except InvalidTagName as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @router.post("/review/proposals/{name}/approve", response_model=ReviewTotal)
+    def approve_proposal(name: str, decision: ProposalDecision | None = None) -> ReviewTotal:
+        choice: ApprovalChoice = UseSuggestion()
+        if decision is not None and "primary_tag_id" in decision.model_fields_set:
+            choice = AddAsNewTag() if decision.primary_tag_id is None else RewriteTo(decision.primary_tag_id)
+        return _decide_proposal(lambda: proposals.approve(name, choice))
+
+    @router.post("/review/proposals/{name}/reject", response_model=ReviewTotal)
+    def reject_proposal(name: str) -> ReviewTotal:
+        return _decide_proposal(lambda: proposals.reject(name))
 
     @router.post("/review/approve-all", response_model=ReviewChanged)
     def approve_all(file_id: int | None = Query(None, alias="fileId")) -> ReviewChanged:

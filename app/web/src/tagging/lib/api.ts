@@ -146,6 +146,37 @@ export function reviewCursor(item: ReviewItem): string {
   return `${item.fileId}:${item.tagId}`;
 }
 
+/** A new tag the model proposed, grouped across the files that produced it. */
+export interface ProposedTag {
+  name: string;
+  /** The existing tag the model suggested rewriting it to (the one most files suggested), or null for a genuinely new idea. */
+  suggestedPrimaryId: number | null;
+  suggestedPrimaryName: string | null;
+  fileCount: number;
+  /** The highest confidence among its files (0 to 1). */
+  confidence: number;
+  /** Up to three of the files' names. */
+  examples: string[];
+}
+
+export interface ProposalPage {
+  items: ProposedTag[];
+  /** How many proposed tags are waiting in all, not only on this page. */
+  total: number;
+  hasMore: boolean;
+}
+
+export interface ProposalQuery {
+  /** Only proposals after this one: `proposalCursor` of the last proposal of the page before. */
+  before?: string;
+  limit?: number;
+}
+
+/** The place after this proposal in the list (the list is in name order), to pass as `before`. */
+export function proposalCursor(item: ProposedTag): string {
+  return item.name;
+}
+
 /** What can be changed: the model may be null to go back to the pipeline's model. defaultModel is read-only. */
 export type TaggingOptionsChange = Partial<Omit<TaggingOptions, 'defaultModel'>>;
 
@@ -226,6 +257,24 @@ export class TaggingApi extends HttpClient {
   /** Removes every queued tag, or only those of one file. */
   rejectAllReview(fileId?: number): Promise<{ changed: number; total: number }> {
     return this.send<{ changed: number; total: number }>(`${BASE}/review/reject-all${fileId === undefined ? '' : `?fileId=${fileId}`}`, 'POST', {});
+  }
+
+  /** Proposed tags waiting for a decision, those on the most files first, a page at a time. */
+  proposals(query: ProposalQuery = {}): Promise<ProposalPage> {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) if (value !== undefined) params.set(name, String(value));
+    const text = params.toString();
+    return this.request<ProposalPage>(text === '' ? `${BASE}/review/proposals` : `${BASE}/review/proposals?${text}`);
+  }
+
+  /** Adds the wording as another name of the tag `primaryTagId` (or, when null, as a tag of its own) and applies that tag to the files that proposed it. Answers with how many proposals are still waiting. */
+  approveProposal(name: string, primaryTagId: number | null): Promise<{ total: number }> {
+    return this.send<{ total: number }>(`${BASE}/review/proposals/${encodeURIComponent(name)}/approve`, 'POST', { primaryTagId });
+  }
+
+  /** Drops the proposal and stops the wording being proposed again. Answers with how many proposals are still waiting. */
+  rejectProposal(name: string): Promise<{ total: number }> {
+    return this.send<{ total: number }>(`${BASE}/review/proposals/${encodeURIComponent(name)}/reject`, 'POST', {});
   }
 
   options(): Promise<TaggingOptions> {
