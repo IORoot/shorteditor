@@ -8,6 +8,8 @@ export interface TaggingFolder {
   path: string;
   /** Files registered from this folder that have not been tagged yet. */
   pendingCount: number;
+  /** Tagged files of this folder whose stamp (engine, model, tag list or input settings) is out of date. Missing files are not counted. */
+  staleCount: number;
   /** Files registered from this folder that can no longer be found. They are not counted in `pendingCount`. */
   missingCount: number;
 }
@@ -90,6 +92,10 @@ export interface FileEntry {
   /** Whether any tag is queued for review. */
   waitingForReview: boolean;
   stamp: TaggingStamp | null;
+  /** Tagged, not missing, and tagged with settings other than those it would get now. */
+  stale: boolean;
+  /** Why, in plain words ("tagged with another model"), when `stale`; otherwise null. */
+  staleReason: string | null;
 }
 
 export interface MissingFilesCleared {
@@ -111,6 +117,8 @@ export interface FileQuery {
   status?: FileStatus;
   /** True for only the missing files. */
   missing?: boolean;
+  /** True for only the tagged files that are out of date. */
+  stale?: boolean;
   /** Only files older than the file with this id: the id of the last file of the page before. */
   before?: number;
   limit?: number;
@@ -265,7 +273,14 @@ export interface RunPreview {
   requests: number;
   /** Images or videos sent to the model in all, given the video options. */
   imagesSent: number;
+  /** Files not yet tagged, whichever mode the other numbers are for. */
+  pending: number;
+  /** Tagged files that are out of date, whichever mode the other numbers are for. */
+  stale: number;
 }
+
+/** Which files a run takes: the pending ones, the tagged ones that are out of date, or both. */
+export type RunMode = 'pending' | 'retag' | 'all';
 
 export interface RunFailure {
   fileId: number;
@@ -425,13 +440,13 @@ export class TaggingApi extends HttpClient {
     return this.request<ProxyCacheCleared>(`${BASE}/proxies`, { method: 'DELETE' });
   }
 
-  /** What starting a run would do now. */
-  runPreview(): Promise<RunPreview> {
-    return this.request<RunPreview>(`${BASE}/runs/preview`);
+  /** What starting a run of the mode would do now. */
+  runPreview(mode: RunMode = 'pending'): Promise<RunPreview> {
+    return this.request<RunPreview>(`${BASE}/runs/preview?mode=${mode}`);
   }
-  /** Starts a run over the pending files of the listed folders. */
-  startRun(): Promise<TaggingRun> {
-    return this.send<TaggingRun>(`${BASE}/runs`, 'POST', {});
+  /** Starts a run over the files of the listed folders that the mode covers. */
+  startRun(mode: RunMode = 'pending'): Promise<TaggingRun> {
+    return this.send<TaggingRun>(`${BASE}/runs`, 'POST', { mode });
   }
   /** The run that is going or paused, else the latest one that ended, else null. */
   currentRun(): Promise<TaggingRun | null> {

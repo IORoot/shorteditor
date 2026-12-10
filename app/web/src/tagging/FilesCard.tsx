@@ -15,10 +15,13 @@ export interface FilesCardProps {
   onCleared: () => void;
   /** Goes up each time the review queue changed elsewhere, so the list is read again. */
   reviewRevision?: number;
+  /** Goes up each time the options or the tag list changed, which can make files out of date, so the list is read again. */
+  settingsRevision?: number;
 }
 
 const ALL_FOLDERS = 'all';
 const ALL_STATUSES = 'all';
+const STALE = 'stale';  // a choice in the status filter too: tagged files that are out of date
 const MISSING = 'missing';  // a choice in the status filter, though a file's missing mark is separate from its status
 
 /** A confidence from 0 to 1 as a whole percentage. */
@@ -60,21 +63,22 @@ function ClearMissingDialog({ count, busy, onConfirm, onClose }: ClearMissingDia
   );
 }
 
-export function FilesCard({ api, folders, onTagged, onCleared, reviewRevision = 0 }: FilesCardProps) {
+export function FilesCard({ api, folders, onTagged, onCleared, reviewRevision = 0, settingsRevision = 0 }: FilesCardProps) {
   const [folder, setFolder] = useState<string>(ALL_FOLDERS);
   const [status, setStatus] = useState<string>(ALL_STATUSES);
   const query = {
     folderId: folder === ALL_FOLDERS ? undefined : Number(folder),
-    status: status === ALL_STATUSES || status === MISSING ? undefined : (status as FileStatus),
+    status: status === ALL_STATUSES || status === MISSING || status === STALE ? undefined : (status as FileStatus),
     ...(status === MISSING ? { missing: true } : {}),
+    ...(status === STALE ? { stale: true } : {}),
   };
-  const first = useLoad(() => api.files(query), [api, folder, status, reviewRevision]);
+  const first = useLoad(() => api.files(query), [api, folder, status, reviewRevision, settingsRevision]);
   // Pages after the first, kept with the first page they follow, so changing the filter or reloading drops them.
   const [later, setLater] = useState<{ after: unknown; files: FileEntry[]; hasMore: boolean } | null>(null);
   // Files tagged since the list was read, so a row shows its new tags without reading the pages again.
   const [tagged, setTagged] = useState<Record<number, FileEntry>>({});
   // What the list says now is newer than those, so drop them when the review queue has changed.
-  useEffect(() => setTagged({}), [reviewRevision]);
+  useEffect(() => setTagged({}), [reviewRevision, settingsRevision]);
   const tagging = useAction();
   const loadingMore = useAction();
   const [taggingId, setTaggingId] = useState<number | null>(null);
@@ -122,7 +126,7 @@ export function FilesCard({ api, folders, onTagged, onCleared, reviewRevision = 
   };
 
   return (
-    <SectionCard title="Files" description="The videos and images registered from the folders above, newest first. Tag sends an image, or frames taken from a video, to the AI model, which can only choose from the tags offered to it.">
+    <SectionCard title="Files" description="The videos and images registered from the folders above, newest first. Tag sends an image, or frames taken from a video, to the AI model, which can only choose from the tags offered to it. Re-tag tags a tagged file again, replacing its tags; files tagged with other settings are marked out of date.">
       <div className="flex flex-col gap-4">
         <div className="flex items-center gap-3">
           <SelectField
@@ -135,7 +139,7 @@ export function FilesCard({ api, folders, onTagged, onCleared, reviewRevision = 
           <SelectField
             label="Filter by status"
             value={status}
-            options={[{ value: ALL_STATUSES, label: 'All statuses' }, { value: 'pending', label: 'Pending' }, { value: 'tagged', label: 'Tagged' }, { value: MISSING, label: 'Missing' }]}
+            options={[{ value: ALL_STATUSES, label: 'All statuses' }, { value: 'pending', label: 'Pending' }, { value: 'tagged', label: 'Tagged' }, { value: STALE, label: 'Out of date' }, { value: MISSING, label: 'Missing' }]}
             onChange={setStatus}
           />
         </div>
@@ -158,8 +162,9 @@ export function FilesCard({ api, folders, onTagged, onCleared, reviewRevision = 
                     <span className="text-small text-text-3">{file.kind}</span>
                     <span className="text-small text-text-3">{file.status}</span>
                     {file.missing ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn">Missing</span> : null}
-                    <Button disabled={tagging.busy || file.missing} aria-label={`${file.status === 'pending' ? 'Tag' : 'Tag again'} ${file.name}`} onClick={() => void tag(file)}>
-                      {taggingId === file.id ? 'Tagging…' : file.status === 'pending' ? 'Tag' : 'Tag again'}
+                    {file.stale ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn">Out of date</span> : null}
+                    <Button disabled={tagging.busy || file.missing} aria-label={`${file.status === 'pending' ? 'Tag' : 'Re-tag'} ${file.name}`} onClick={() => void tag(file)}>
+                      {taggingId === file.id ? 'Tagging…' : file.status === 'pending' ? 'Tag' : 'Re-tag'}
                     </Button>
                   </div>
                 </div>
@@ -175,6 +180,7 @@ export function FilesCard({ api, folders, onTagged, onCleared, reviewRevision = 
                     ))}
                   </ul>
                 ) : null}
+                {file.stale && file.staleReason ? <p className="truncate text-caption text-warn">{file.staleReason}</p> : null}
                 {file.stamp?.engine === APPLE_ENGINE ? <p className="truncate text-caption text-text-3">Engine: Apple Vision</p> : null}
                 {file.stamp && file.stamp.engine !== APPLE_ENGINE ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
                 {file.stamp && inputSummary(file.stamp.inputSettings) ? <p className="truncate text-caption text-text-3">Input: {inputSummary(file.stamp.inputSettings)}</p> : null}

@@ -47,6 +47,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   // The tag list changes when a proposed tag is approved, and the choice of tags for proposals changes when the user edits the list.
   const [proposalRevision, setProposalRevision] = useState(0);
   const [vocabularyRevision, setVocabularyRevision] = useState(0);
+  // Changed options or tag list can make tagged files out of date, so the folder counts and the Files card read again.
+  const [settingsRevision, setSettingsRevision] = useState(0);
+  const onSettingsChanged = () => { list.reload(); setSettingsRevision((n) => n + 1); };
   const scanning = useAction();
   const [scanned, setScanned] = useState<{ id: number; message: string } | null>(null);
   const [scanningId, setScanningId] = useState<number | null>(null);
@@ -107,6 +110,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
                     <span className="truncate font-mono text-small">{folder.path}</span>
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="text-small text-text-3">{folder.pendingCount} pending</span>
+                      {folder.staleCount > 0 ? <span className="text-small text-warn">{folder.staleCount} out of date</span> : null}
                       {folder.missingCount > 0 ? <span className="text-small text-warn">{folder.missingCount} missing</span> : null}
                       <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void scan(folder.id)}>{scanningId === folder.id ? 'Scanning…' : 'Scan'}</Button>
                       <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void remove(folder.id)}>Remove</Button>
@@ -119,15 +123,15 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           ) : null}
         </div>
       </SectionCard>
-      <TagListCard api={api} revision={proposalRevision} onChanged={() => setVocabularyRevision((n) => n + 1)} />
-      <TaggingOptionsCard api={api} />
+      <TagListCard api={api} revision={proposalRevision} onChanged={() => { setVocabularyRevision((n) => n + 1); onSettingsChanged(); }} />
+      <TaggingOptionsCard api={api} onChanged={onSettingsChanged} />
       <ProxyCacheCard api={api} revision={taggedRevision + reviewRevision + proposalRevision} />
       <ReviewCard api={api} taggedRevision={taggedRevision} onChanged={() => setReviewRevision((n) => n + 1)} />
       <ProposalsCard
         api={api}
         taggedRevision={taggedRevision}
         vocabularyRevision={vocabularyRevision}
-        onChanged={() => { setProposalRevision((n) => n + 1); setVocabularyRevision((n) => n + 1); setReviewRevision((n) => n + 1); }}
+        onChanged={() => { setProposalRevision((n) => n + 1); setVocabularyRevision((n) => n + 1); setReviewRevision((n) => n + 1); onSettingsChanged(); }}
       />
       <FilesCard
         api={api}
@@ -135,6 +139,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
         onTagged={() => { list.reload(); setTaggedRevision((n) => n + 1); }}
         onCleared={() => { list.reload(); setTaggedRevision((n) => n + 1); setReviewRevision((n) => n + 1); setProposalRevision((n) => n + 1); }}
         reviewRevision={reviewRevision}
+        settingsRevision={settingsRevision}
       />
       {picking ? (
         <FolderPicker

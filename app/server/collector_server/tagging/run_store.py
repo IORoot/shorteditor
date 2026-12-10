@@ -5,6 +5,9 @@ from typing import Literal
 
 from collector_server.shared.database import Database
 
+from .file_repository import stale_condition
+from .stamps import CurrentStamps
+
 RunStatus = Literal["running", "paused", "stopped", "finished"]
 RUN_RUNNING: RunStatus = "running"
 RUN_PAUSED: RunStatus = "paused"
@@ -22,8 +25,25 @@ ITEM_STATES: tuple[ItemState, ...] = (ITEM_QUEUED, ITEM_RUNNING, ITEM_DONE, ITEM
 
 PENDING = "pending"  # a file's status before it is tagged (file_repository.PENDING, written out here so SQL and Python agree on one place)
 
-# The one rule for which files a run (and its preview) covers: pending files that are not missing, in a folder that is on the Tagging folder list now.
-_FILES_TO_TAG = f"FROM tagging_files f JOIN tagging_folders d ON d.id = f.folder_id WHERE f.status = '{PENDING}' AND f.missing = 0"
+# What a run covers: the pending files (the default), the tagged files that are out of date, or both.
+RunMode = Literal["pending", "retag", "all"]
+MODE_PENDING: RunMode = "pending"
+MODE_RETAG: RunMode = "retag"
+MODE_ALL: RunMode = "all"
+RUN_MODES: tuple[RunMode, ...] = (MODE_PENDING, MODE_RETAG, MODE_ALL)
+
+
+def _files_to_tag(mode: RunMode, current: CurrentStamps) -> tuple[str, list[object]]:
+    """The one rule for which files a run (and its preview) covers, as SQL from tagging_files `f` with its stamp `s`, and its parameters: the files of the mode
+    that are not missing, in a folder that is on the Tagging folder list now. A pending file is one not yet tagged; an out of date one is decided by file_repository.stale_condition."""
+    stale_sql, stale_params = stale_condition(current)
+    pending = f"(f.status = '{PENDING}' AND f.missing = 0)"
+    chosen, params = {
+        MODE_PENDING: (pending, []),
+        MODE_RETAG: (stale_sql, stale_params),
+        MODE_ALL: (f"({pending} OR {stale_sql})", stale_params),
+    }[mode]
+    return f"FROM tagging_files f JOIN tagging_folders d ON d.id = f.folder_id LEFT JOIN tagging_stamps s ON s.file_id = f.id WHERE {chosen}", params
 
 
 class RunAlreadyGoing(Exception):
@@ -87,19 +107,21 @@ class RunStore:
         db.execute("CREATE INDEX IF NOT EXISTS tagging_run_items_by_state ON tagging_run_items (run_id, state, file_id)")
         db.execute("CREATE INDEX IF NOT EXISTS tagging_run_items_by_file ON tagging_run_items (file_id, state)")
 
-    def files_to_tag(self) -> FilesToTag:
-        kinds = {row["kind"]: row["n"] for row in self._db.query(f"SELECT f.kind AS kind, COUNT(*) AS n {_FILES_TO_TAG} GROUP BY f.kind")}
-        folders = self._db.query(f"SELECT COUNT(DISTINCT f.folder_id) AS n {_FILES_TO_TAG}")[0]["n"]
+    def files_to_tag(self, mode: RunMode, current: CurrentStamps) -> FilesToTag:
+        source, params = _files_to_tag(mode, current)
+        kinds = {row["kind"]: row["n"] for row in self._db.query(f"SELECT f.kind AS kind, COUNT(*) AS n {source} GROUP BY f.kind", params)}
+        folders = self._db.query(f"SELECT COUNT(DISTINCT f.folder_id) AS n {source}", params)[0]["n"]
         return FilesToTag(images=kinds.get("image", 0), videos=kinds.get("video", 0), folders=folders)
 
-    def create(self, now: str) -> RunRow:
-        """Start a run over the files to tag, oldest first. Raises RunAlreadyGoing, or NothingToTag when no file is pending, changing nothing."""
+    def create(self, now: str, mode: RunMode, current: CurrentStamps) -> RunRow:
+        """Start a run over the files of the mode, oldest first. Raises RunAlreadyGoing, or NothingToTag when there is no such file, changing nothing."""
+        source, params = _files_to_tag(mode, current)
         with self._db.transaction() as conn:
             if conn.execute(f"SELECT 1 FROM tagging_runs WHERE status IN ({_marks(ACTIVE_RUN_STATUSES)})", ACTIVE_RUN_STATUSES).fetchone():
                 raise RunAlreadyGoing()
             run_id = int(conn.execute("INSERT INTO tagging_runs (status, created_at) VALUES (?, ?)", (RUN_RUNNING, now)).lastrowid)
             added = conn.execute(
-                f"INSERT INTO tagging_run_items (run_id, file_id, state) SELECT ?, f.id, ? {_FILES_TO_TAG} ORDER BY f.id", (run_id, ITEM_QUEUED)
+                f"INSERT INTO tagging_run_items (run_id, file_id, state) SELECT ?, f.id, ? {source} ORDER BY f.id", (run_id, ITEM_QUEUED, *params)
             ).rowcount
             if added == 0:
                 raise NothingToTag()  # rolls the new run back

@@ -4,13 +4,14 @@ import json
 import os
 import sqlite3
 from collections.abc import Sequence
-from typing import Any, Literal, NamedTuple
+from typing import Literal, NamedTuple
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
 from .media_files import MediaKind
 from .proposal_store import FileProposal, create_proposal_tables, replace_file_proposals
+from .stamps import CURRENT, CurrentStamps, Staleness, TaggingStamp, settings_text, staleness
 
 FileStatus = Literal["pending", "tagged"]  # whether a file is missing is a separate flag, so a missing file keeps its status
 PENDING: FileStatus = "pending"
@@ -22,6 +23,9 @@ FILE_STATUSES: tuple[FileStatus, ...] = (PENDING, TAGGED)
 TagState = Literal["applied", "review"]
 APPLIED: TagState = "applied"
 REVIEW: TagState = "review"
+
+
+_NO_STAMPS: CurrentStamps = {}
 
 
 class FileAlreadyRegistered(Exception):
@@ -50,16 +54,6 @@ class FileTag(CamelModel):
     confidence: float
 
 
-class TaggingStamp(CamelModel):
-    """How a file's tags were made, so later work can tell which files are out of date."""
-
-    engine: str
-    model: str
-    vocabulary_version: int
-    input_settings: dict[str, Any]
-    tagged_at: str
-
-
 class FileListing(CamelModel):
     id: int
     name: str
@@ -73,6 +67,8 @@ class FileListing(CamelModel):
     review_tags: list[FileTag]  # the queued tags, waiting for the user
     waiting_for_review: bool  # whether any tag is queued, or any proposed tag is waiting
     stamp: TaggingStamp | None
+    stale: bool  # tagged, not missing, and its stamp differs from the one it would get now
+    stale_reason: str | None  # why, in plain words, when stale
 
 
 class FilePage(CamelModel):
@@ -114,22 +110,29 @@ class FileRepository:
         rows = self._db.query("SELECT * FROM tagging_files WHERE id = ?", (file_id,))
         return _file(rows[0]) if rows else None
 
-    def listing(self, file_id: int) -> FileListing | None:
+    def listing(self, file_id: int, current: CurrentStamps = _NO_STAMPS) -> FileListing | None:
+        """The file with its tags and stamp. `current` is the stamps files would get now: without it no file is called out of date."""
         rows = self._db.query(_LISTING_SQL + " WHERE f.id = ?", (file_id,))
-        return self._listings(rows)[0] if rows else None
+        return self._listings(rows, current)[0] if rows else None
 
     def page(
-        self, *, folder_id: int | None = None, status: FileStatus | None = None, missing: bool | None = None, before: int | None = None, limit: int = 50,
+        self, *, folder_id: int | None = None, status: FileStatus | None = None, missing: bool | None = None, stale: bool | None = None, before: int | None = None,
+        limit: int = 50, current: CurrentStamps = _NO_STAMPS,
     ) -> FilePage:
-        """Files newest first, at most limit of them, all older than the file id `before` when given. `missing` keeps only the missing files (True) or only the others (False)."""
+        """Files newest first, at most limit of them, all older than the file id `before` when given. `missing` keeps only the missing files (True) or only the others (False).
+        `stale` keeps only the files out of date against `current` (True) or only the others (False), pending and missing files being among the others."""
         conditions, params = [], []
         for condition, value in (("f.folder_id = ?", folder_id), ("f.status = ?", status), ("f.missing = ?", None if missing is None else int(missing)), ("f.id < ?", before)):
             if value is not None:
                 conditions.append(condition)
                 params.append(value)
+        if stale is not None:
+            stale_sql, stale_params = stale_condition(current)
+            conditions.append(stale_sql if stale else f"NOT {stale_sql}")
+            params.extend(stale_params)
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._db.query(f"{_LISTING_SQL}{where} ORDER BY f.id DESC LIMIT ?", (*params, limit + 1))
-        return FilePage(files=self._listings(rows[:limit]), has_more=len(rows) > limit)
+        return FilePage(files=self._listings(rows[:limit], current), has_more=len(rows) > limit)
 
     def replace_tags(
         self, file_id: int, *, applied: list[tuple[int, float]], queued: list[tuple[int, float]], stamp: TaggingStamp,
@@ -145,12 +148,12 @@ class FileRepository:
             )
             conn.execute(
                 "INSERT OR REPLACE INTO tagging_stamps (file_id, engine, model, vocabulary_version, input_settings, tagged_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (file_id, stamp.engine, stamp.model, stamp.vocabulary_version, json.dumps(stamp.input_settings, sort_keys=True), stamp.tagged_at),
+                (file_id, stamp.engine, stamp.model, stamp.vocabulary_version, settings_text(stamp.input_settings), stamp.tagged_at),
             )
             replace_file_proposals(conn, file_id, proposals)
             conn.execute("UPDATE tagging_files SET status = ? WHERE id = ?", (TAGGED, file_id))
 
-    def _listings(self, rows: list[sqlite3.Row]) -> list[FileListing]:
+    def _listings(self, rows: list[sqlite3.Row], current: CurrentStamps) -> list[FileListing]:
         ids = [row["id"] for row in rows]
         marks = ",".join("?" * len(ids))
         tags: dict[tuple[int, str], list[FileTag]] = {}
@@ -169,13 +172,19 @@ class FileRepository:
                     engine=row["engine"], model=row["model"], vocabulary_version=row["vocabulary_version"],
                     input_settings=json.loads(row["input_settings"]), tagged_at=row["tagged_at"],
                 )
+        def out_of_date(row: sqlite3.Row) -> Staleness:
+            if row["status"] != TAGGED or row["missing"]:
+                return CURRENT
+            return staleness(row["kind"], stamps.get(row["id"]), current)
+
         return [
             FileListing(
                 id=row["id"], name=os.path.basename(row["path"]), path=row["path"], folder_id=row["folder_id"], folder_path=row["folder_path"],
                 kind=row["kind"], status=row["status"], missing=bool(row["missing"]), tags=tags.get((row["id"], APPLIED), []), review_tags=tags.get((row["id"], REVIEW), []),
                 waiting_for_review=(row["id"], REVIEW) in tags or row["id"] in proposing, stamp=stamps.get(row["id"]),
+                stale=checked.stale, stale_reason=checked.reason,
             )
-            for row in rows
+            for row, checked in ((row, out_of_date(row)) for row in rows)
         ]
 
     def find(self, fingerprint: str) -> TaggedFile | None:
@@ -199,6 +208,12 @@ class FileRepository:
     def pending_counts(self) -> dict[int, int]:
         """Files waiting to be tagged in each folder. A missing file cannot be tagged, so it is not counted."""
         rows = self._db.query("SELECT folder_id, COUNT(*) AS n FROM tagging_files WHERE status = ? AND missing = 0 GROUP BY folder_id", (PENDING,))
+        return {row["folder_id"]: row["n"] for row in rows}
+
+    def stale_counts(self, current: CurrentStamps) -> dict[int, int]:
+        """Tagged files out of date against `current` in each folder. A missing file is not counted."""
+        stale_sql, params = stale_condition(current)
+        rows = self._db.query(f"SELECT f.folder_id AS folder_id, COUNT(*) AS n {_FROM_FILES_AND_STAMPS} WHERE {stale_sql} GROUP BY f.folder_id", params)
         return {row["folder_id"]: row["n"] for row in rows}
 
     def missing_counts(self) -> dict[int, int]:
@@ -234,9 +249,31 @@ class FileRepository:
         ).rowcount
 
 
+_FROM_FILES_AND_STAMPS = "FROM tagging_files f LEFT JOIN tagging_stamps s ON s.file_id = f.id"
+
+
+def stale_condition(current: CurrentStamps) -> tuple[str, list[object]]:
+    """The one rule for a file being out of date, as SQL on files `f` left joined to their stamps `s` (see _FROM_FILES_AND_STAMPS): tagged, not missing,
+    and its stored stamp is not the one a file of its kind would get now. Stamps are compared as stored columns, the input settings as their canonical text.
+    Returns the condition (in brackets) and its parameters. A kind with no stamp now is never out of date, and with no kind at all the condition is never true."""
+    parts: list[str] = []
+    params: list[object] = [TAGGED]
+    for kind, key in current.items():
+        same = "s.file_id IS NOT NULL AND s.engine = ? AND s.model = ? AND s.input_settings = ?"
+        same_params: list[object] = [key.engine, key.model, key.settings]
+        if key.vocabulary_version is not None:
+            same += " AND s.vocabulary_version = ?"
+            same_params.append(key.vocabulary_version)
+        parts.append(f"(f.kind = ? AND NOT ({same}))")
+        params.extend([kind, *same_params])
+    if not parts:
+        return "(0)", []
+    return f"(f.status = ? AND f.missing = 0 AND ({' OR '.join(parts)}))", params
+
+
 _LISTING_SQL = (
     "SELECT f.id AS id, f.path AS path, f.folder_id AS folder_id, d.path AS folder_path, f.kind AS kind, f.status AS status, f.missing AS missing "
-    "FROM tagging_files f LEFT JOIN tagging_folders d ON d.id = f.folder_id"
+    "FROM tagging_files f LEFT JOIN tagging_folders d ON d.id = f.folder_id LEFT JOIN tagging_stamps s ON s.file_id = f.id"
 )
 
 

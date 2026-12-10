@@ -10,19 +10,18 @@ from collector_server.shared.ffmpeg import FfmpegRunner
 from collector_server.shared.openrouter import OpenRouterError, OpenRouterRefused
 
 from .apple_vision import AppleAvailability, AppleVision, AppleVisionFailed, AppleVisionUnavailable
-from .file_repository import TAGGED, FileListing, FileRepository, TaggedFile, TaggingStamp
+from .file_repository import TAGGED, FileListing, FileRepository, TaggedFile
 from .image_input import ImageUnreadable, resized_jpeg_data_url, with_resized_jpeg
 from .model_answer import ChosenTag, KnownNames, ParsedAnswer, build_messages, build_proxy_messages, build_video_messages, parse_frames_reply, parse_reply, share_of_frames
 from .options_repository import APPLE_PROXY_REFUSAL, ENGINE_APPLE, VIDEO_FRAME_MODE_SPREAD, VIDEO_INPUT_PROXY, TaggingOptions, TaggingOptionsRepository
 from .proposal_queue import ProposalQueue
 from .proposal_store import FileProposal
 from .proxy_cache import ProxyCache, ProxyTooLarge
-from .proxy_video import PROXY_QUALITIES, build_proxy, proxy_settings
+from .proxy_video import PROXY_QUALITIES, build_proxy
+from .stamps import CurrentStamps, StampPolicy, TaggingStamp, engine_and_model, input_settings
 from .tag_repository import Tag, TagRepository, apple_tag_name
 from .video_input import NoFrameTaken, VideoHasNoLength, VideoHasNoPicture, VideoUnreadable, frame_urls, single_frame_time, spread_frame_times, take_frames, video_duration
 
-ENGINE_OPENROUTER = "openrouter"  # the engine named in the stamp of a file the AI model tagged (the option for it is ENGINE_AI)
-APPLE_MODEL_NAME = "apple-vision"  # the stamp always has a model, so an Apple tagged file names the classifier
 APPLE_MIN_CONFIDENCE = 0.05  # a label Apple gives less than this is noise (it returns hundreds) and is ignored
 APPLE_FRAME_SHOWS_AT = 0.5  # in a video's frame, Apple's label counts as showing at this confidence or more
 MAX_PROXY_BYTES = 20 * 1024 * 1024  # the most a proxy file may be (before it is base64 encoded for the request) to be sent
@@ -50,6 +49,13 @@ def _known_names(vocabulary: Sequence[Tag], rejected: Collection[str]) -> KnownN
         offered={tag.name for tag in vocabulary if tag.offered}, primaries={tag.name for tag in vocabulary},
         aliases={alias: tag.name for tag in vocabulary for alias in tag.aliases}, rejected=rejected,
     )
+
+
+def _stamped_settings(file: TaggedFile, options: TaggingOptions) -> dict[str, Any]:
+    """The input settings stamped on the file: the same function that decides whether a stamp is out of date (stamps.input_settings)."""
+    settings = input_settings(file.kind, options)
+    assert settings is not None  # only an Apple video as a proxy has none, and that is refused before any work is done
+    return settings
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,11 @@ class Tagger:
         self._files, self._tags, self._proposals, self._options, self._clock, self._ffmpeg = files, tags, proposals, options, clock, ffmpeg
         self._proxies = proxies
         self._send, self._key, self._model, self._apple = send, key, model, apple
+        self._stamps = StampPolicy(options, tags, model)
+
+    def current_stamps(self) -> CurrentStamps:
+        """The stamp a file of each kind would get if tagged now, which is what decides whether a tagged file is out of date."""
+        return self._stamps.current()
 
     def pipeline_model(self) -> str:
         """The model the pipeline uses (Settings, else the default): what tagging uses when no model is chosen for it."""
@@ -141,7 +152,7 @@ class Tagger:
         finally:  # a settled file keeps no proxy after any attempt; only a first try that failed on a pending file keeps it, for the retry
             if file.kind == "video" and (succeeded or file.status == TAGGED):
                 self._proxies.release_if_settled([file_id])
-        listing = self._files.listing(file_id)
+        listing = self._files.listing(file_id, self.current_stamps())
         assert listing is not None
         return listing
 
@@ -159,7 +170,7 @@ class Tagger:
     def _ai_outcome(self, file: TaggedFile, options: TaggingOptions, setup: _AiSetup) -> _Outcome:
         """Ask the model about the file and read what it chose. Raises TaggingError."""
         model_input = self._model_input(file, options)
-        model = options.model or self._model()
+        engine, model = engine_and_model(options, self._model())
         try:
             text, _ = self._send(model, model_input.messages(sorted(setup.offered)), setup.key)
         except OpenRouterRefused as error:
@@ -173,7 +184,7 @@ class Tagger:
             raise TaggingError("The model's answer could not be read, so the file was left pending. Try again", status=502)
         ids = {tag.name: tag.id for tag in setup.vocabulary}
         stamp = TaggingStamp(
-            engine=ENGINE_OPENROUTER, model=model, vocabulary_version=setup.version,
+            engine=engine, model=model, vocabulary_version=setup.version,
             input_settings=model_input.settings, tagged_at=self._clock.now().isoformat(),
         )
         applied, queued = split_by_threshold(parsed.tags, options.threshold, options.max_tags)
@@ -197,16 +208,13 @@ class Tagger:
         max_edge = options.image_max_edge
         try:
             if file.kind == "image":
-                settings: dict[str, Any] = {"engine": ENGINE_APPLE, "kind": "image", "maxEdge": max_edge}
                 frames = [self._classify_frame(file.path, max_edge, None)]
             else:
                 duration = video_duration(self._ffmpeg, file.path)
                 if options.video_frame_mode == VIDEO_FRAME_MODE_SPREAD:
                     times = spread_frame_times(duration, options.video_frame_count)
-                    settings = {"engine": ENGINE_APPLE, "kind": "video", "mode": VIDEO_FRAME_MODE_SPREAD, "frames": options.video_frame_count, "maxEdge": max_edge}
                 else:
                     times = [single_frame_time(duration, options.video_frame_position)]
-                    settings = {"engine": ENGINE_APPLE, "kind": "video", "mode": options.video_frame_mode, "position": options.video_frame_position, "maxEdge": max_edge}
                 frames = take_frames(times, lambda moment: self._classify_frame(file.path, max_edge, moment))
         except ImageUnreadable as error:
             raise TaggingError("That image could not be read", status=400) from error
@@ -225,9 +233,9 @@ class Tagger:
         chosen = frames[0] if len(frames) == 1 else share_of_frames(({tag.name for tag in frame if tag.confidence >= APPLE_FRAME_SHOWS_AT} for frame in frames), len(frames))
         applied, queued = split_by_threshold(chosen, options.threshold, options.max_tags)
         ids = self._tags.import_apple([tag.name for tag in (*applied, *queued)])
-        stamp = TaggingStamp(
-            engine=ENGINE_APPLE, model=APPLE_MODEL_NAME, vocabulary_version=self._tags.vocabulary_version(), input_settings=settings, tagged_at=self._clock.now().isoformat(),
-        )
+        engine, model = engine_and_model(options, self._model())
+        settings = _stamped_settings(file, options)
+        stamp = TaggingStamp(engine=engine, model=model, vocabulary_version=self._tags.vocabulary_version(), input_settings=settings, tagged_at=self._clock.now().isoformat())
         return _Outcome(applied=[(ids[tag.name], tag.confidence) for tag in applied], queued=[(ids[tag.name], tag.confidence) for tag in queued], stamp=stamp, proposals=[])
 
     def _classify_frame(self, path: str, max_edge: int, at_seconds: float | None) -> list[ChosenTag]:
@@ -248,7 +256,7 @@ class Tagger:
                 image = resized_jpeg_data_url(self._ffmpeg, file.path, max_edge)
             except ImageUnreadable as error:
                 raise TaggingError("That image could not be read", status=400) from error
-            return ModelInput([image], {"kind": "image", "maxEdge": max_edge}, frames_answered_each=False)
+            return ModelInput([image], _stamped_settings(file, options), frames_answered_each=False)
         path = file.path
         try:
             if options.video_input == VIDEO_INPUT_PROXY:
@@ -256,11 +264,9 @@ class Tagger:
             duration = video_duration(self._ffmpeg, path)
             if options.video_frame_mode == VIDEO_FRAME_MODE_SPREAD:
                 images = frame_urls(self._ffmpeg, path, spread_frame_times(duration, options.video_frame_count), max_edge)
-                settings = {"kind": "video", "mode": VIDEO_FRAME_MODE_SPREAD, "frames": options.video_frame_count, "maxEdge": max_edge}
-                return ModelInput(images, settings, frames_answered_each=True)
+                return ModelInput(images, _stamped_settings(file, options), frames_answered_each=True)
             images = frame_urls(self._ffmpeg, path, [single_frame_time(duration, options.video_frame_position)], max_edge)
-            settings = {"kind": "video", "mode": options.video_frame_mode, "position": options.video_frame_position, "maxEdge": max_edge}
-            return ModelInput(images, settings, frames_answered_each=False)
+            return ModelInput(images, _stamped_settings(file, options), frames_answered_each=False)
         except VideoHasNoPicture as error:
             raise TaggingError("That file has no picture, so there is nothing to tag", status=400) from error
         except VideoHasNoLength as error:
@@ -282,4 +288,4 @@ class Tagger:
             ) from error
         except OSError as error:
             raise VideoUnreadable(file.path) from error
-        return ModelInput([], proxy_settings(quality), frames_answered_each=False, proxy_video="data:video/mp4;base64," + base64.b64encode(data).decode("ascii"))
+        return ModelInput([], _stamped_settings(file, options), frames_answered_each=False, proxy_video="data:video/mp4;base64," + base64.b64encode(data).decode("ascii"))

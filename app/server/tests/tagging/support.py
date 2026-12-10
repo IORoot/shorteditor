@@ -94,7 +94,7 @@ def make_client(
     proxies = ProxyCache(str(proxy_folder or os.path.join(tempfile.gettempdir(), f"proxies-{uuid.uuid4().hex}")), db)  # a folder made only when a proxy is
     proposals = ProposalQueue(db, tags, proxies=proxies)
     tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, proxies, send=send or FakeSend(), key=lambda: key, model=lambda: model, apple=apple or FakeApple())
-    runs = RunManager(db, options, tag or tagger.tag, clock, poll_seconds=0.02, shutdown_seconds=0.5)
+    runs = RunManager(db, options, tag or tagger.tag, clock, current_stamps=tagger.current_stamps, poll_seconds=0.02, shutdown_seconds=0.5)
     app = FastAPI()
     app.state.runs = runs
     app.state.tagger = tagger

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunCard } from './RunCard';
-import type { TaggingOptions } from './lib/api';
+import type { RunPreview, TaggingOptions } from './lib/api';
 import { SAVED_OPTIONS, fakeRunApi, makeRun } from './testing/fakeRunApi';
 
 function setup(initial = null as ReturnType<typeof makeRun> | null, options: Partial<TaggingOptions> = {}) {
@@ -12,9 +12,72 @@ function setup(initial = null as ReturnType<typeof makeRun> | null, options: Par
   return { runs, api, onProgress, ...view };
 }
 
+/** Previews for a library with 40 new files and 60 out of date ones: 100 together. */
+const preview = (files: number, extra: Partial<RunPreview> = {}): RunPreview => ({ files, images: files, videos: 0, folders: 1, requests: files, imagesSent: files, pending: 40, stale: 60, ...extra });
+const STALE_PREVIEWS = { pending: preview(40), retag: preview(60), all: preview(100) };
+
+function setupWithStale() {
+  const runs = fakeRunApi(null, STALE_PREVIEWS.pending, STALE_PREVIEWS);
+  const api = { ...runs, options: vi.fn(async () => ({ ...SAVED_OPTIONS }) as TaggingOptions) };
+  render(<RunCard api={api} onProgress={() => undefined} />);
+  return runs;
+}
+
 const tickPoll = async (ms = 2000) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
 describe('RunCard', () => {
+  describe('choosing what to tag', () => {
+    it('offers no choice while no file is out of date', async () => {
+      setup();
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Tag now' });
+      expect(within(dialog).queryByRole('radio')).toBeNull();
+    });
+
+    it('offers new files only, out of date files only, or both, with their numbers and new files only chosen', async () => {
+      setupWithStale();
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Tag now' });
+      expect(within(dialog).getByRole('radio', { name: 'New files only (40)' })).toBeChecked();
+      expect(within(dialog).getByRole('radio', { name: 'Out of date files only (60)' })).not.toBeChecked();
+      expect(within(dialog).getByRole('radio', { name: 'Both (100)' })).not.toBeChecked();
+      expect(within(dialog).getByText(/Tag 40 files/)).toBeInTheDocument();
+    });
+
+    it('reads the preview again for the mode chosen and starts a run of that mode', async () => {
+      const runs = setupWithStale();
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Tag now' });
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Out of date files only (60)' }));
+      await waitFor(() => expect(runs.runPreview).toHaveBeenLastCalledWith('retag'));
+      expect(await within(dialog).findByText(/Tag 60 files/)).toBeInTheDocument();
+      expect(within(dialog).getByRole('radio', { name: 'Out of date files only (60)' })).toBeChecked();
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Both (100)' }));
+      expect(await within(dialog).findByText(/Tag 100 files/)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }));
+      await waitFor(() => expect(runs.startRun).toHaveBeenCalledWith('all'));
+    });
+
+    it('starts a run of new files only by default', async () => {
+      const runs = setupWithStale();
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
+      await waitFor(() => expect(runs.startRun).toHaveBeenCalledWith('pending'));
+    });
+
+    it('says nothing is waiting for a choice with no files, keeps the choices, and offers no Start', async () => {
+      const none = preview(0, { pending: 0, stale: 60 });
+      const runs = fakeRunApi(null, none, { retag: preview(60, { pending: 0 }), all: preview(60, { pending: 0 }) });
+      render(<RunCard api={{ ...runs, options: async () => ({ ...SAVED_OPTIONS }) as TaggingOptions }} onProgress={() => undefined} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Tag now' });
+      expect(within(dialog).getByText(/Nothing to tag: there are no pending files/)).toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: 'Start' })).toBeNull();
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Out of date files only (60)' }));
+      expect(await within(dialog).findByRole('button', { name: 'Start' })).toBeEnabled();
+    });
+  });
+
   it('offers Tag now and nothing else while there is no run', async () => {
     setup();
     expect(await screen.findByRole('button', { name: 'Tag now' })).toBeEnabled();
@@ -49,7 +112,7 @@ describe('RunCard', () => {
   });
 
   it('uses the singular for one file in one folder', async () => {
-    const runs = fakeRunApi(null, { files: 1, images: 1, videos: 0, folders: 1, requests: 1, imagesSent: 1 });
+    const runs = fakeRunApi(null, { files: 1, images: 1, videos: 0, folders: 1, requests: 1, imagesSent: 1, pending: 1, stale: 0 });
     render(<RunCard api={{ ...runs, options: async () => ({ ...SAVED_OPTIONS }) as TaggingOptions }} onProgress={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
     expect(await screen.findByText(/Tag 1 file \(1 image, 0 videos\) from 1 folder\./)).toBeInTheDocument();
@@ -76,7 +139,7 @@ describe('RunCard', () => {
   });
 
   it('says there is nothing to tag, and offers no Start, when no file is pending', async () => {
-    const runs = fakeRunApi(null, { files: 0, images: 0, videos: 0, folders: 0, requests: 0, imagesSent: 0 });
+    const runs = fakeRunApi(null, { files: 0, images: 0, videos: 0, folders: 0, requests: 0, imagesSent: 0, pending: 0, stale: 0 });
     render(<RunCard api={{ ...runs, options: async () => ({ ...SAVED_OPTIONS }) as TaggingOptions }} onProgress={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
     expect(await screen.findByText('Nothing to tag: there are no pending files. Scan a folder first.')).toBeInTheDocument();

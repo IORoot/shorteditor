@@ -60,6 +60,8 @@ describe('TaggingApi', () => {
   it('lists only missing files, and clears the missing files of all folders or one', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === 'DELETE' ? { removed: 4 } : { files: [], hasMore: false }), { status: 200 }));
     const api = new TaggingApi(fetchMock);
+    await api.files({ stale: true });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?stale=true', undefined);
     await api.files({ missing: true });
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?missing=true', undefined);
     expect(await api.clearMissingFiles()).toEqual({ removed: 4 });
@@ -140,10 +142,12 @@ describe('TaggingApi', () => {
   });
 
   it('reads the run preview and the current run, which may be null', async () => {
-    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/preview') ? { files: 2 } : null), { status: 200 }));
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.includes('/preview') ? { files: 2 } : null), { status: 200 }));
     const api = new TaggingApi(fetchMock);
     expect(await api.runPreview()).toEqual({ files: 2 });
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/preview', undefined);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/preview?mode=pending', undefined);
+    await api.runPreview('retag');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/preview?mode=retag', undefined);
     expect(await api.currentRun()).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/current', undefined);
   });
@@ -152,7 +156,9 @@ describe('TaggingApi', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 1 }), { status: 200 }));
     const api = new TaggingApi(fetchMock);
     await api.startRun();
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs', expect.objectContaining({ method: 'POST', body: JSON.stringify({ mode: 'pending' }) }));
+    await api.startRun('all');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs', expect.objectContaining({ method: 'POST', body: JSON.stringify({ mode: 'all' }) }));
     await api.pauseRun();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/current/pause', expect.objectContaining({ method: 'POST' }));
     await api.resumeRun();

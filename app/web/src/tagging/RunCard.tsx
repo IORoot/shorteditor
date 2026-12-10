@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
-import type { RunPreview, RunStatus, TaggingApi, TaggingRun } from './lib/api';
+import type { RunMode, RunPreview, RunStatus, TaggingApi, TaggingRun } from './lib/api';
 
 export interface RunCardProps {
   api: Pick<TaggingApi, 'runPreview' | 'startRun' | 'currentRun' | 'pauseRun' | 'resumeRun' | 'stopRun' | 'options'>;
@@ -20,6 +20,19 @@ const handled = (run: TaggingRun) => run.done + run.failed + run.skipped;
 const isActive = (status: RunStatus) => status === 'running' || status === 'paused';
 /** Whether the run is still moving: going, or paused or stopped with files still finishing, so the counts are not yet final. */
 const isMoving = (run: TaggingRun) => run.status === 'running' || ((run.status === 'paused' || run.status === 'stopped') && run.running > 0);
+
+/** What a run can take, with the count of each (from a preview, which gives the pending and out of date counts whatever its mode). */
+const MODE_CHOICES: { mode: RunMode; label: (preview: RunPreview) => string }[] = [
+  { mode: 'pending', label: (p) => `New files only (${count(p.pending)})` },
+  { mode: 'retag', label: (p) => `Out of date files only (${count(p.stale)})` },
+  { mode: 'all', label: (p) => `Both (${count(p.pending + p.stale)})` },
+];
+
+const NOTHING_TO_TAG: Record<RunMode, string> = {
+  pending: 'Nothing to tag: there are no pending files. Scan a folder first.',
+  retag: 'Nothing to tag: no files are out of date.',
+  all: 'Nothing to tag: no files are pending or out of date.',
+};
 
 const STATUS_WORD: Record<RunStatus, string> = { running: 'Running', paused: 'Paused', stopped: 'Stopped', finished: 'Finished' };
 
@@ -51,7 +64,7 @@ function Dialog({ label, children, onClose }: DialogProps) {
 /** What chooses the tags in a run: the model named, or Apple Vision on this Mac. */
 type RunEngine = { kind: 'ai'; model: string } | { kind: 'apple' };
 
-type Confirming = { kind: 'start'; preview: RunPreview; engine: RunEngine } | { kind: 'stop' } | null;
+type Confirming = { kind: 'start'; preview: RunPreview; engine: RunEngine; mode: RunMode } | { kind: 'stop' } | null;
 
 export function RunCard({ api, onProgress }: RunCardProps) {
   const [run, setRun] = useState<TaggingRun | null | undefined>(undefined); // undefined until first read
@@ -114,12 +127,18 @@ export function RunCard({ api, onProgress }: RunCardProps) {
   const openStart = async () => {
     await acting.run(async () => {
       const [preview, options] = await Promise.all([api.runPreview(), api.options()]);
-      setConfirming({ kind: 'start', preview, engine: options.engine === 'apple' ? { kind: 'apple' } : { kind: 'ai', model: options.model ?? options.defaultModel } });
+      setConfirming({ kind: 'start', preview, mode: 'pending', engine: options.engine === 'apple' ? { kind: 'apple' } : { kind: 'ai', model: options.model ?? options.defaultModel } });
     });
   };
-  const start = async () => {
+  /** Reads the preview again for another choice of what to tag. */
+  const chooseMode = async (mode: RunMode) => {
+    if (confirming?.kind !== 'start') return;
+    const shown = confirming;
+    await acting.run(async () => { setConfirming({ ...shown, mode, preview: await api.runPreview(mode) }); });
+  };
+  const start = async (mode: RunMode) => {
     let started: TaggingRun | null = null;
-    const ok = await acting.run(async () => { started = await api.startRun(); });
+    const ok = await acting.run(async () => { started = await api.startRun(mode); });
     setConfirming(null);
     if (ok && started) observe(started);
   };
@@ -182,8 +201,18 @@ export function RunCard({ api, onProgress }: RunCardProps) {
       </div>
       {confirming?.kind === 'start' ? (
         <Dialog label="Tag now" onClose={() => setConfirming(null)}>
+          {confirming.preview.stale > 0 ? (
+            <fieldset className="flex flex-col gap-1.5" aria-label="What to tag">
+              {MODE_CHOICES.map((choice) => (
+                <label key={choice.mode} className="flex items-center gap-2 text-small">
+                  <input type="radio" name="tag-mode" className="radio radio-sm" checked={confirming.mode === choice.mode} disabled={acting.busy} onChange={() => void chooseMode(choice.mode)} />
+                  {choice.label(confirming.preview)}
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
           {confirming.preview.files === 0 ? (
-            <p className="text-small text-text-2">Nothing to tag: there are no pending files. Scan a folder first.</p>
+            <p className="text-small text-text-2">{NOTHING_TO_TAG[confirming.mode]}</p>
           ) : (
             <>
               {confirming.engine.kind === 'apple' ? (
@@ -201,7 +230,7 @@ export function RunCard({ api, onProgress }: RunCardProps) {
           )}
           <div className="flex justify-end gap-2.5">
             <Button onClick={() => setConfirming(null)}>{confirming.preview.files === 0 ? 'Close' : 'Cancel'}</Button>
-            {confirming.preview.files > 0 ? <Button variant="primary" disabled={acting.busy} onClick={() => void start()}>Start</Button> : null}
+            {confirming.preview.files > 0 ? <Button variant="primary" disabled={acting.busy} onClick={() => void start(confirming.mode)}>Start</Button> : null}
           </div>
         </Dialog>
       ) : null}

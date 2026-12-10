@@ -19,6 +19,7 @@ from .proposal_queue import AddAsNewTag, ApprovalChoice, BadProposalCursor, Prop
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .review_queue import BadCursor, NotWaitingForReview, ReviewPage, ReviewQueue
 from .run_manager import RunManager, RunPreview, RunRefused, RunView
+from .run_store import MODE_PENDING, RUN_MODES, RunMode
 from .missing_files import MissingFiles, MissingFilesCleared
 from .scanner import FolderScanner, FolderUnreadable, ScanResult
 from .tagger import Tagger, TaggingError
@@ -29,6 +30,7 @@ DEFAULT_PAGE_SIZE = 50
 
 class FolderListing(TaggingFolder):
     pending_count: int  # files waiting to be tagged, not counting the missing ones
+    stale_count: int  # tagged files whose settings are out of date, not counting the missing ones
     missing_count: int
 
 
@@ -88,6 +90,10 @@ class OptionsChange(CamelModel):
     auto_resume: object = None  # true or false; anything else is refused with a 400 when applied
 
 
+class RunStart(CamelModel):
+    mode: object = None  # "pending" (the default), "retag" (tagged files that are out of date) or "all" (both); anything else is refused with a 400 when applied
+
+
 class ReviewTotal(CamelModel):
     total: int
 
@@ -120,14 +126,14 @@ def build_tagging_router(
 
     @router.get("/folders", response_model=list[FolderListing])
     def list_folders() -> list[FolderListing]:
-        pending, missing = files.pending_counts(), files.missing_counts()
-        return [FolderListing(id=f.id, path=f.path, pending_count=pending.get(f.id, 0), missing_count=missing.get(f.id, 0)) for f in folders.list()]
+        pending, missing, stale = files.pending_counts(), files.missing_counts(), files.stale_counts(tagger.current_stamps())
+        return [FolderListing(id=f.id, path=f.path, pending_count=pending.get(f.id, 0), stale_count=stale.get(f.id, 0), missing_count=missing.get(f.id, 0)) for f in folders.list()]
 
     @router.post("/folders", response_model=FolderListing, status_code=201)
     def add_folder(new: NewFolder) -> FolderListing:
         try:
             added = folders.add(_checked_path(new.path))
-            return FolderListing(id=added.id, path=added.path, pending_count=0, missing_count=0)
+            return FolderListing(id=added.id, path=added.path, pending_count=0, stale_count=0, missing_count=0)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         except FolderAlreadyListed as error:
@@ -191,13 +197,14 @@ def build_tagging_router(
 
     @router.get("/files", response_model=FilePage)
     def list_files(
-        folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, missing: bool | None = None, before: int | None = None, limit: int = DEFAULT_PAGE_SIZE,
+        folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, missing: bool | None = None, stale: bool | None = None,
+        before: int | None = None, limit: int = DEFAULT_PAGE_SIZE,
     ) -> FilePage:
         if status is not None and status not in FILE_STATUSES:
             raise HTTPException(status_code=400, detail=f"Status must be one of: {', '.join(FILE_STATUSES)}")
         if not 1 <= limit <= MAX_PAGE_SIZE:
             raise HTTPException(status_code=400, detail=f"Limit must be between 1 and {MAX_PAGE_SIZE}")
-        return files.page(folder_id=folder_id, status=cast(FileStatus | None, status), missing=missing, before=before, limit=limit)
+        return files.page(folder_id=folder_id, status=cast(FileStatus | None, status), missing=missing, stale=stale, before=before, limit=limit, current=tagger.current_stamps())
 
     @router.post("/files/{file_id}/tag", response_model=FileListing)
     def tag_file(file_id: int) -> FileListing:
@@ -252,13 +259,20 @@ def build_tagging_router(
         except RunRefused as error:
             raise HTTPException(status_code=error.status, detail=str(error)) from error
 
+    def _checked_mode(raw: object) -> RunMode:
+        for mode in RUN_MODES:
+            if raw == mode:
+                return mode
+        raise HTTPException(status_code=400, detail=f"Mode must be one of: {', '.join(RUN_MODES)}")
+
     @router.get("/runs/preview", response_model=RunPreview)
-    def preview_run() -> RunPreview:
-        return runs.preview()
+    def preview_run(mode: str = MODE_PENDING) -> RunPreview:
+        return runs.preview(_checked_mode(mode))
 
     @router.post("/runs", response_model=RunView, status_code=201)
-    def start_run() -> RunView:
-        return _run_call(runs.start)
+    def start_run(start: RunStart | None = None) -> RunView:
+        mode = _checked_mode(start.mode) if start is not None and "mode" in start.model_fields_set else MODE_PENDING
+        return _run_call(lambda: runs.start(mode))
 
     @router.get("/runs/current", response_model=RunView | None)
     def current_run() -> RunView | None:

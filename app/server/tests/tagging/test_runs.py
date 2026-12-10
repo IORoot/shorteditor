@@ -192,7 +192,7 @@ def test_the_preview_counts_files_folders_requests_and_images_for_spread_frames(
     files_in(db, folder, 2, kind="video", prefix="v")
     register(db, other, "z.jpg")
     client = make_client(db, tag=tagger)
-    assert client.get(PREVIEW).json() == {"files": 6, "images": 4, "videos": 2, "folders": 2, "requests": 6, "imagesSent": 4 + 2 * 6}
+    assert client.get(PREVIEW).json() == {"files": 6, "images": 4, "videos": 2, "folders": 2, "requests": 6, "imagesSent": 4 + 2 * 6, "pending": 6, "stale": 0}
 
 
 def test_the_preview_counts_one_image_for_a_single_frame_video(db, tagger, folder):
@@ -212,7 +212,7 @@ def test_the_preview_counts_one_proxy_per_video_in_proxy_mode(db, tagger, folder
 
 
 def test_the_preview_with_nothing_pending_is_all_zeros(db, tagger):
-    assert make_client(db, tag=tagger).get(PREVIEW).json() == {"files": 0, "images": 0, "videos": 0, "folders": 0, "requests": 0, "imagesSent": 0}
+    assert make_client(db, tag=tagger).get(PREVIEW).json() == {"files": 0, "images": 0, "videos": 0, "folders": 0, "requests": 0, "imagesSent": 0, "pending": 0, "stale": 0}
 
 
 def test_the_preview_and_the_run_agree_on_which_files(db, tagger, folder, tmp_path):

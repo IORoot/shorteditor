@@ -40,9 +40,11 @@ const isWholeNumberIn = (text: string, min: number, max: number) => text.trim() 
 
 export interface TaggingOptionsCardProps {
   api: Pick<TaggingApi, 'options' | 'changeOptions' | 'models' | 'engines'>;
+  /** Called after options were saved, which can make tagged files out of date. */
+  onChanged?: () => void;
 }
 
-function OptionsForm({ saved, api, engines, enginesFailed }: { saved: TaggingOptions; api: TaggingOptionsCardProps['api']; engines: Engines | null; enginesFailed: boolean }) {
+function OptionsForm({ saved, api, engines, enginesFailed, onChanged }: { saved: TaggingOptions; api: TaggingOptionsCardProps['api']; engines: Engines | null; enginesFailed: boolean; onChanged?: () => void }) {
   const change = useAction();
   const [current, setCurrent] = useState(saved);
   const [engine, setEngine] = useState<Engine>(saved.engine);
@@ -114,6 +116,7 @@ function OptionsForm({ saved, api, engines, enginesFailed }: { saved: TaggingOpt
       setConcurrency(String(done.concurrency));
       setAutoResume(done.autoResume);
       setJustSaved(true);
+      onChanged?.();
     }
   };
   // Switching mode drops the draft of the field that was shown: the field now shown starts from its saved value.
@@ -250,7 +253,7 @@ function OptionsForm({ saved, api, engines, enginesFailed }: { saved: TaggingOpt
   );
 }
 
-export function TaggingOptionsCard({ api }: TaggingOptionsCardProps) {
+export function TaggingOptionsCard({ api, onChanged }: TaggingOptionsCardProps) {
   const options = useLoad(() => api.options(), [api]);
   // Where the engines cannot be read, Apple Vision is treated as unavailable: the AI model still works.
   const engines = useLoad(() => api.engines(), [api]);
@@ -258,7 +261,7 @@ export function TaggingOptionsCard({ api }: TaggingOptionsCardProps) {
     <SectionCard title="Tagging options" description="How files are tagged. Choose the model here, or use the pipeline's model chosen in Settings. The OpenRouter key is kept in Settings.">
       {options.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
       {options.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the options</p> : null}
-      {options.state.status === 'ready' ? <OptionsForm saved={options.state.data} api={api} engines={engines.state.status === 'ready' ? engines.state.data : null} enginesFailed={engines.state.status === 'error'} /> : null}
+      {options.state.status === 'ready' ? <OptionsForm saved={options.state.data} api={api} engines={engines.state.status === 'ready' ? engines.state.data : null} enginesFailed={engines.state.status === 'error'} onChanged={onChanged} /> : null}
     </SectionCard>
   );
 }

@@ -12,14 +12,20 @@ from collector_server.shared.database import Database
 
 from .options_repository import ENGINE_AI, VIDEO_FRAME_MODE_SPREAD, VIDEO_INPUT_PROXY, TaggingOptions, TaggingOptionsRepository
 from .run_store import (
-    ITEM_DONE, ITEM_FAILED, RUN_PAUSED, RUN_RUNNING, Claimed, NothingToTag, RunAlreadyGoing, RunRow, RunStatus, RunStore,
+    ITEM_DONE, ITEM_FAILED, MODE_ALL, MODE_PENDING, MODE_RETAG, RUN_PAUSED, RUN_RUNNING, Claimed, NothingToTag, RunAlreadyGoing, RunMode, RunRow, RunStatus, RunStore,
 )
+from .stamps import CurrentStamps
 from .tagger import TaggingError
 
 LASTING_FAILURES_BEFORE_PAUSE = 5  # failures in a row that will not get better by trying the next file, after which the run pauses itself
 FAILURES_LISTED = 20
 UNEXPECTED_FAILURE = "Something went wrong tagging this file. Try it on its own to see the error"
 RESTART_PAUSE_MESSAGE = "The app was restarted, so the run was paused. Resume it when you are ready"
+NOTHING_TO_TAG: dict[RunMode, str] = {
+    MODE_PENDING: "Nothing to tag: there are no pending files. Scan a folder first",
+    MODE_RETAG: "Nothing to re-tag: no files are out of date",
+    MODE_ALL: "Nothing to tag: no files are pending or out of date",
+}
 POLL_SECONDS = 0.5  # how often the dispatcher looks again with nothing to wake it, which is how a changed concurrency is noticed
 SHUTDOWN_SECONDS = 5.0  # the longest shutdown waits for files that are being tagged
 
@@ -43,6 +49,8 @@ class RunPreview(CamelModel):
     folders: int
     requests: int  # model requests: one per file
     images_sent: int  # images or videos sent in all, given the current video options
+    pending: int  # files not yet tagged, whatever the mode
+    stale: int  # tagged files that are out of date, whatever the mode
 
 
 class RunFailure(CamelModel):
@@ -83,9 +91,11 @@ class RunManager:
 
     def __init__(
         self, db: Database, options: TaggingOptionsRepository, tag: Callable[[int], object], clock: Clock, *,
-        poll_seconds: float = POLL_SECONDS, shutdown_seconds: float = SHUTDOWN_SECONDS,
+        current_stamps: Callable[[], CurrentStamps] = lambda: {}, poll_seconds: float = POLL_SECONDS, shutdown_seconds: float = SHUTDOWN_SECONDS,
     ) -> None:
+        """current_stamps gives the stamp a file of each kind would get now (Tagger.current_stamps); without it no file is out of date."""
         self._store, self._options, self._tag, self._clock = RunStore(db), options, tag, clock
+        self._current_stamps = current_stamps
         self._poll, self._shutdown_wait = poll_seconds, shutdown_seconds
         self._wake = threading.Condition()
         self._workers: set[threading.Thread] = set()
@@ -95,13 +105,17 @@ class RunManager:
 
     # ---- reading ------------------------------------------------------------------------------------------------------
 
-    def preview(self) -> RunPreview:
-        found, options = self._store.files_to_tag(), self._options.get()
+    def preview(self, mode: RunMode = MODE_PENDING) -> RunPreview:
+        """What a run of the mode would do now, with the number of pending files and of out of date files, so the user can choose between them."""
+        current, options = self._current_stamps(), self._options.get()
+        counted = {each: self._store.files_to_tag(each, current) for each in (MODE_PENDING, MODE_RETAG)}
+        found = counted[mode] if mode in counted else self._store.files_to_tag(mode, current)
         files = found.images + found.videos
         sends = options.engine == ENGINE_AI  # Apple Vision runs on this Mac: no request is made and nothing is sent
         return RunPreview(
             files=files, images=found.images, videos=found.videos, folders=found.folders,
             requests=files if sends else 0, images_sent=found.images + found.videos * images_sent_per_video(options) if sends else 0,
+            pending=counted[MODE_PENDING].images + counted[MODE_PENDING].videos, stale=counted[MODE_RETAG].images + counted[MODE_RETAG].videos,
         )
 
     def current(self) -> RunView | None:
@@ -123,14 +137,15 @@ class RunManager:
 
     # ---- controlling a run ----------------------------------------------------------------------------------------------
 
-    def start(self) -> RunView:
-        """Start a run over the pending files of the listed folders. Raises RunRefused when one is already going or there is nothing to tag."""
+    def start(self, mode: RunMode = MODE_PENDING) -> RunView:
+        """Start a run over the files of the listed folders that the mode covers: the pending ones, the tagged ones that are out of date, or both.
+        The list is fixed now. Raises RunRefused when one is already going or there is nothing to tag."""
         try:
-            run = self._store.create(self._now())
+            run = self._store.create(self._now(), mode, self._current_stamps())
         except RunAlreadyGoing as error:
             raise RunRefused("A run is already going. Pause or stop it first", status=409) from error
         except NothingToTag as error:
-            raise RunRefused("Nothing to tag: there are no pending files. Scan a folder first", status=400) from error
+            raise RunRefused(NOTHING_TO_TAG[mode], status=400) from error
         with self._wake:
             self._lasting_in_a_row = 0
         self._notify()

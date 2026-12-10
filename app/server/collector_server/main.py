@@ -86,7 +86,7 @@ def create_default_app() -> FastAPI:
         tagging_files, tagging_tags, tagging_proposals, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None), tagging_proxies,
         send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, apple=apple_vision,
     )
-    tagging_runs = RunManager(db, tagging_options, tagger.tag, clock)
+    tagging_runs = RunManager(db, tagging_options, tagger.tag, clock, current_stamps=tagger.current_stamps)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
