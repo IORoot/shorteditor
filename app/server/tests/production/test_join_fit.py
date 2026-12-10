@@ -71,6 +71,13 @@ def test_every_fit_mode_gives_exactly_the_requested_size(tmp_path, fit, shape):
 
 
 @requires_ffmpeg
+@pytest.mark.parametrize("fit", ["contain", "stretch"])
+def test_an_odd_ratio_source_still_gives_exactly_the_requested_even_size(tmp_path, fit):
+    clip = split_clip(tmp_path / "in.mp4", 101, 57)
+    assert probe(join(tmp_path, clip, fit=fit), "stream=width,height", "v:0") == f"{W},{H}"
+
+
+@requires_ffmpeg
 def test_fit_leaves_bars_of_the_chosen_colour_around_the_whole_clip(tmp_path):
     clip = split_clip(tmp_path / "wide.mp4", 320, 180)
     out = join(tmp_path, clip, fit="contain", bar_color="#00ff00")

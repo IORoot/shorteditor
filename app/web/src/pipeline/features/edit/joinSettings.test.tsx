@@ -84,6 +84,14 @@ describe('Fit buttons', () => {
     expect(screen.getByText('Covers the whole frame and cuts off whatever overflows.')).toBeInTheDocument();
   });
 
+  it('shows the caption of Blur and of Fit when each is chosen', async () => {
+    await showJoin();
+    fireEvent.click(screen.getByRole('radio', { name: 'Blur' }));
+    expect(screen.getByText('Keeps the whole clip over a blurred copy.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Fit' }));
+    expect(screen.getByText('Keeps the whole clip, with solid bars.')).toBeInTheDocument();
+  });
+
   it('saves the chosen mode and warns on Stretch', async () => {
     const api = await showJoin();
     fireEvent.click(screen.getByRole('radio', { name: 'Stretch' }));
@@ -147,5 +155,9 @@ describe('Summary line', () => {
     expect(within(screen.getByRole('listitem', { name: 'Stage 2 Join in order' })).getByText('Fit to 1920×1080')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'Stretch' }));
     expect(within(screen.getByRole('listitem', { name: 'Stage 2 Join in order' })).getByText('Stretch to 1920×1080')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Fill' }));
+    expect(within(screen.getByRole('listitem', { name: 'Stage 2 Join in order' })).getByText('Fill to 1920×1080')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Blur' }));
+    expect(within(screen.getByRole('listitem', { name: 'Stage 2 Join in order' })).getByText('Blur to 1920×1080')).toBeInTheDocument();
   });
 });
