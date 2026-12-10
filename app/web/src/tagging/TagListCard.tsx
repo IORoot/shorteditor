@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus, Search, Tag as TagIcon, X } from 'lucide-react';
+import { Check, Pencil, Plus, Search, Tag as TagIcon, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
@@ -6,17 +6,64 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { Toggle } from '../shared/components/ui/Toggle';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
-import type { Tag, TagList, TaggingApi } from './lib/api';
+import type { Tag, TagList, TaggingApi, UnusedTagList, UnusedTagsRemoved } from './lib/api';
 
 export interface TagListCardProps {
-  api: Pick<TaggingApi, 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias'>;
+  api: Pick<TaggingApi, 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'unusedTags' | 'deleteUnusedTags'>;
   /** Goes up each time the tag list changed elsewhere (a proposed tag was approved), so the list is read again. */
   revision?: number;
   /** Called after the user changed the list here. */
   onChanged?: () => void;
+  /** Called after unused tags were deleted, which can change what the review queue and proposed tags show. Called instead of onChanged. */
+  onDeleted?: () => void;
 }
 
 const SMALL_INPUT = 'input input-sm rounded-[10px] border-0 bg-fill-2 px-3 text-body focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/40';
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+interface DeleteUnusedDialogProps {
+  unused: UnusedTagList;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+function DeleteUnusedDialog({ unused, busy, error, onConfirm, onClose }: DeleteUnusedDialogProps) {
+  const more = unused.total - unused.tags.length;
+  const changesVocabulary = unused.tags.some((tag) => tag.offered);
+  return (
+    <dialog open aria-label="Delete unused tags" className="modal modal-open" onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}>
+      <div className="modal-box flex w-[480px] max-w-full flex-col gap-5 rounded-3xl bg-surface p-7">
+        <h2 className="text-h3 font-semibold">Delete unused tags?</h2>
+        <p className="text-small text-text-2">
+          Delete {unused.total === 1 ? '1 tag that no file uses' : `${unused.total} tags that no file uses`}? Their aliases are deleted with them. No files are changed.
+          {changesVocabulary ? ' Files tagged by the AI model will be marked out of date, because the tag list changes.' : null}
+          {unused.truncated ? ' Every unused tag will be deleted, including the ones not listed.' : null}
+        </p>
+        <ul aria-label="Unused tags" className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+          {unused.tags.map((tag) => (
+            <li key={tag.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-fill-2 px-3 py-1.5">
+              <span className="font-mono text-small font-semibold">{tag.name}</span>
+              {tag.imported ? <span className="rounded-full bg-surface px-2 py-0.5 text-caption text-text-3">imported</span> : null}
+              {tag.aliases.length > 0 ? <span className="font-mono text-caption text-text-3">{tag.aliases.join(', ')}</span> : null}
+              <span className="ml-auto text-caption text-text-3">{plural(tag.fileCount, 'file', 'files')}</span>
+            </li>
+          ))}
+        </ul>
+        {more > 0 ? <p className="text-small text-text-3">and {more} more</p> : null}
+        {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}
+        <div className="flex justify-end gap-2.5">
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button variant="danger" disabled={busy} onClick={onConfirm}>{busy ? 'Deleting…' : 'Delete'}</Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
 interface TagRowProps {
   tag: Tag;
@@ -90,22 +137,43 @@ function TagRow({ tag, busy, run, api }: TagRowProps) {
   );
 }
 
-export function TagListCard({ api, revision = 0, onChanged }: TagListCardProps) {
+export function TagListCard({ api, revision = 0, onChanged, onDeleted }: TagListCardProps) {
   const [search, setSearch] = useState('');
   const list = useLoad(() => api.tags(search.trim()), [api, search, revision]);
+  const unused = useLoad(() => api.unusedTags(), [api, revision]);
   const change = useAction();
+  const deleting = useAction();
   const [draft, setDraft] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [deletedMessage, setDeletedMessage] = useState<string | null>(null);
 
   const run = async (action: () => Promise<unknown>) => {
     const ok = await change.run(action);
     if (ok) {
       list.reload();
+      unused.reload();
       onChanged?.();
     }
     return ok;
   };
   const add = async () => {
     if (await run(() => api.addTag(draft))) setDraft('');
+  };
+
+  const unusedList = unused.state.status === 'ready' ? unused.state.data : null;
+  const deleteUnused = async () => {
+    if (!unusedList) return;
+    // A list cut short cannot name every tag, so then every tag that is unused now goes; otherwise only the tags the user saw.
+    const ids = unusedList.truncated ? undefined : unusedList.tags.map((tag) => tag.id);
+    let result: UnusedTagsRemoved | null = null;
+    const ok = await deleting.run(async () => { result = await api.deleteUnusedTags(ids); });
+    if (!ok || !result) return;
+    const done: UnusedTagsRemoved = result;
+    setConfirming(false);
+    setDeletedMessage(`Deleted ${plural(done.removed, 'unused tag', 'unused tags')}${done.skipped > 0 ? `. ${done.skipped} ${done.skipped === 1 ? 'was' : 'were'} used in the meantime and kept.` : ''}`);
+    list.reload();
+    unused.reload();
+    onDeleted?.();
   };
 
   // Keep the last answer on screen while a newer one loads, so rows stay mounted with their unsaved edits.
@@ -128,6 +196,17 @@ export function TagListCard({ api, revision = 0, onChanged }: TagListCardProps) 
           <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add tag</Button>
         </div>
         <FormField label="Search tags" value={search} placeholder="Search names and aliases" icon={<Search size={14} aria-hidden="true" />} onChange={(event) => setSearch(event.target.value)} />
+        <div className="flex items-center justify-between gap-3">
+          <Button
+            variant="ghost"
+            icon={<Trash2 size={14} aria-hidden="true" />}
+            disabled={change.busy || deleting.busy || !unusedList || unusedList.total === 0}
+            onClick={() => { deleting.clear(); setDeletedMessage(null); setConfirming(true); }}
+          >
+            {unusedList && unusedList.total > 0 ? `Delete unused tags (${unusedList.total})` : 'Delete unused tags'}
+          </Button>
+          {deletedMessage ? <p role="status" className="text-small text-text-3">{deletedMessage}</p> : null}
+        </div>
         {change.error ? <p role="alert" className="text-small text-bad">{change.error}</p> : null}
         {list.state.status === 'loading' && data === null ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
         {list.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the tag list</p> : null}
@@ -141,6 +220,7 @@ export function TagListCard({ api, revision = 0, onChanged }: TagListCardProps) 
         ) : null}
         {data ? <p className="text-caption text-text-3">Vocabulary version {data.vocabularyVersion}</p> : null}
       </div>
+      {confirming && unusedList ? <DeleteUnusedDialog unused={unusedList} busy={deleting.busy} error={deleting.error} onConfirm={() => void deleteUnused()} onClose={() => setConfirming(false)} /> : null}
     </SectionCard>
   );
 }

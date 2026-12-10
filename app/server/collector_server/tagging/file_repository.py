@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Literal, NamedTuple
 
 from collector_server.shared.camel_model import CamelModel
@@ -139,13 +140,19 @@ class FileRepository:
         proposals: Sequence[FileProposal] = (),
     ) -> None:
         """Make these the file's applied and queued tags (tag id and confidence), its proposed tags and its stamp, dropping any it had before,
-        and mark it tagged, all in one transaction."""
+        and mark it tagged, all in one transaction.
+
+        A tag deleted since the caller read the tag list (see UnusedTags) is left out, and so is a proposal's suggestion of it. The check and the
+        writes share one transaction, which holds the database lock, so a deletion cannot commit in between."""
         with self._db.transaction() as conn:
+            wanted = {tag_id for tag_id, _ in (*applied, *queued)} | {p.suggested_tag_id for p in proposals if p.suggested_tag_id is not None}
+            found = {row["id"] for row in conn.execute(f"SELECT id FROM tags WHERE id IN ({','.join('?' * len(wanted))})", tuple(wanted)).fetchall()} if wanted else set()
             conn.execute("DELETE FROM tagging_file_tags WHERE file_id = ?", (file_id,))
             conn.executemany(
                 "INSERT INTO tagging_file_tags (file_id, tag_id, confidence, state) VALUES (?, ?, ?, ?)",
-                [(file_id, tag_id, confidence, state) for state, tags in ((APPLIED, applied), (REVIEW, queued)) for tag_id, confidence in tags],
+                [(file_id, tag_id, confidence, state) for state, tags in ((APPLIED, applied), (REVIEW, queued)) for tag_id, confidence in tags if tag_id in found],
             )
+            proposals = [p if p.suggested_tag_id is None or p.suggested_tag_id in found else replace(p, suggested_tag_id=None) for p in proposals]
             conn.execute(
                 "INSERT OR REPLACE INTO tagging_stamps (file_id, engine, model, vocabulary_version, input_settings, tagged_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (file_id, stamp.engine, stamp.model, stamp.vocabulary_version, settings_text(stamp.input_settings), stamp.tagged_at),

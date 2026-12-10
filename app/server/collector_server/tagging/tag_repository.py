@@ -93,6 +93,7 @@ class TagRepository:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS tag_names (name TEXT PRIMARY KEY, tag_id INTEGER NOT NULL REFERENCES tags(id), is_primary INTEGER NOT NULL)"
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS tag_names_by_tag ON tag_names (tag_id)")  # so deleting a tag finds its names without scanning them all
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS tag_primary_name ON tag_names (tag_id) WHERE is_primary = 1")
             conn.execute("CREATE TABLE IF NOT EXISTS vocabulary_version (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)")
             conn.execute("INSERT OR IGNORE INTO vocabulary_version (id, version) VALUES (1, 0)")
@@ -127,7 +128,7 @@ class TagRepository:
             conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 1)", (name, tag_id))
         except sqlite3.IntegrityError as error:
             raise self._clash(name) from error
-        _bump_version(conn)
+        bump_version(conn)
         return tag_id
 
     def import_apple(self, names: Sequence[str]) -> dict[str, int]:
@@ -163,7 +164,7 @@ class TagRepository:
                     conn.execute("UPDATE tag_names SET name = ? WHERE tag_id = ? AND is_primary = 1", (new_name, tag_id))
                     changed = True
                 if changed:
-                    _bump_version(conn)
+                    bump_version(conn)
         except sqlite3.IntegrityError as error:
             raise self._clash(new_name or "") from error
         return self._existing(tag_id)
@@ -183,7 +184,7 @@ class TagRepository:
             conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 0)", (alias, tag_id))
         except sqlite3.IntegrityError as error:
             raise self._clash(alias) from error
-        _bump_version(conn)
+        bump_version(conn)
 
     def remove_alias(self, tag_id: int, raw_alias: str) -> Tag:
         alias = normal_form(raw_alias)
@@ -192,7 +193,7 @@ class TagRepository:
                 raise TagNotFound(tag_id)
             removed = conn.execute("DELETE FROM tag_names WHERE name = ? AND tag_id = ? AND is_primary = 0", (alias, tag_id)).rowcount
             if removed:
-                _bump_version(conn)
+                bump_version(conn)
         return self._existing(tag_id)
 
     def _existing(self, tag_id: int) -> Tag:
@@ -226,7 +227,7 @@ def _primary_name(conn: sqlite3.Connection, tag_id: int) -> str:
     return str(conn.execute("SELECT name FROM tag_names WHERE tag_id = ? AND is_primary = 1", (tag_id,)).fetchone()["name"])
 
 
-def _bump_version(conn: sqlite3.Connection) -> None:
+def bump_version(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE vocabulary_version SET version = version + 1 WHERE id = 1")
 
 

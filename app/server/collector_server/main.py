@@ -46,6 +46,7 @@ from .tagging.model_catalog import ModelCatalog
 from .tagging.options_repository import TaggingOptionsRepository
 from .tagging.tag_repository import TagRepository
 from .tagging.tagger import Tagger
+from .tagging.unused_tags import UnusedTags
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
@@ -118,7 +119,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs, MissingFiles(db, tagging_proxies)))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs, MissingFiles(db, tagging_proxies), UnusedTags(db)))
     return app
 
 

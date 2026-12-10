@@ -53,6 +53,8 @@ function fakeTagApi(initial: Tag[] = [], initialVersion = 0) {
     changeTag: vi.fn(async (id: number, change: { name?: string; offered?: boolean }) => replace({ ...find(id), ...change })),
     addAlias: vi.fn(async (id: number, alias: string) => replace({ ...find(id), aliases: [...find(id).aliases, alias] })),
     removeAlias: vi.fn(async (id: number, alias: string) => replace({ ...find(id), aliases: find(id).aliases.filter((a) => a !== alias) })),
+    unusedTags: vi.fn(async () => ({ tags: [], total: 0, truncated: false })),
+    deleteUnusedTags: vi.fn(async (_ids?: number[]) => ({ removed: 0, names: [], skipped: 0 })),
   };
 }
 

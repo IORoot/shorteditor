@@ -17,7 +17,7 @@ import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'clearMissingFiles' | 'missingFilesCount' | 'options' | 'changeOptions' | 'models' | 'engines' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache' | 'runPreview' | 'startRun' | 'currentRun' | 'pauseRun' | 'resumeRun' | 'stopRun'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'unusedTags' | 'deleteUnusedTags' | 'files' | 'tagFile' | 'clearMissingFiles' | 'missingFilesCount' | 'options' | 'changeOptions' | 'models' | 'engines' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache' | 'runPreview' | 'startRun' | 'currentRun' | 'pauseRun' | 'resumeRun' | 'stopRun'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -123,7 +123,12 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           ) : null}
         </div>
       </SectionCard>
-      <TagListCard api={api} revision={proposalRevision} onChanged={() => { setVocabularyRevision((n) => n + 1); onSettingsChanged(); }} />
+      <TagListCard
+        api={api}
+        revision={proposalRevision}
+        onChanged={() => { setVocabularyRevision((n) => n + 1); onSettingsChanged(); }}
+        onDeleted={() => { setProposalRevision((n) => n + 1); setVocabularyRevision((n) => n + 1); setReviewRevision((n) => n + 1); onSettingsChanged(); }}
+      />
       <TaggingOptionsCard api={api} onChanged={onSettingsChanged} />
       <ProxyCacheCard api={api} revision={taggedRevision + reviewRevision + proposalRevision} />
       <ReviewCard api={api} taggedRevision={taggedRevision} onChanged={() => setReviewRevision((n) => n + 1)} />

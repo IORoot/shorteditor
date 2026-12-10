@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable
 from typing import cast
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.clock import Clock
@@ -23,6 +25,7 @@ from .run_store import MODE_PENDING, RUN_MODES, RunMode
 from .missing_files import MissingFiles, MissingFilesCleared
 from .scanner import FolderScanner, FolderUnreadable, ScanResult
 from .tagger import Tagger, TaggingError
+from .unused_tags import UnusedTagList, UnusedTags, UnusedTagsRemoved
 
 MAX_PAGE_SIZE = 200
 DEFAULT_PAGE_SIZE = 50
@@ -69,6 +72,28 @@ class NewTag(CamelModel):
 class TagChange(CamelModel):
     name: str | None = None
     offered: bool | None = None
+
+
+_BAD_IDS = "Send ids as a list of whole numbers, or send no body to delete every unused tag"
+
+
+def _ids_from(raw: bytes) -> list[int] | None:
+    """The tag ids a deletion names: None (every unused tag) for no body or an object without ids. Raises ValueError, with a message for the user, for
+    anything else: JSON null, a body that is not an object, ids that are null or not a list of whole numbers (true, 1.0 and "7" are not)."""
+    if not raw.strip():
+        return None
+    try:
+        body = json.loads(raw)
+    except ValueError as error:
+        raise ValueError(_BAD_IDS) from error
+    if not isinstance(body, dict):
+        raise ValueError(_BAD_IDS)
+    if "ids" not in body:
+        return None
+    ids = body["ids"]
+    if not isinstance(ids, list) or any(type(tag_id) is not int for tag_id in ids):
+        raise ValueError(_BAD_IDS)
+    return ids
 
 
 class NewAlias(CamelModel):
@@ -119,7 +144,7 @@ class OptionsView(TaggingOptions):
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
     review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache, runs: RunManager,
-    missing_files: MissingFiles,
+    missing_files: MissingFiles, unused_tags: UnusedTags,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -169,6 +194,19 @@ def build_tagging_router(
     def list_tags(search: str | None = None) -> TagList:
         found, version = tags.list_with_version(search)
         return TagList(tags=found, vocabulary_version=version)
+
+    # Before any route with a tag id in its path, so "unused" is never taken for one.
+    @router.get("/tags/unused", response_model=UnusedTagList)
+    def list_unused_tags() -> UnusedTagList:
+        return unused_tags.list()
+
+    @router.delete("/tags/unused", response_model=UnusedTagsRemoved)
+    async def delete_unused_tags(request: Request) -> UnusedTagsRemoved:
+        try:
+            ids = _ids_from(await request.body())
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return await run_in_threadpool(unused_tags.delete, ids)
 
     @router.post("/tags", response_model=Tag, status_code=201)
     def add_tag(new: NewTag) -> Tag:

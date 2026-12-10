@@ -45,6 +45,17 @@ describe('TaggingApi', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/4/aliases/caf%C3%A9', { method: 'DELETE' });
   });
 
+  it('lists the unused tags and deletes them, all or only the given ones', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ tags: [], total: 0, truncated: false, removed: 0, names: [], skipped: 0 }), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.unusedTags();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/unused', undefined);
+    await api.deleteUnusedTags();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/unused', expect.objectContaining({ method: 'DELETE', body: JSON.stringify({}) }));
+    await api.deleteUnusedTags([3, 4]);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/unused', expect.objectContaining({ method: 'DELETE', body: JSON.stringify({ ids: [3, 4] }) }));
+  });
+
   it('lists files with only the given filters in the query', async () => {
     const page = { files: [], hasMore: false };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(page), { status: 200 }));

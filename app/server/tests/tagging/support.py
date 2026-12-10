@@ -32,6 +32,7 @@ from collector_server.tagging.review_queue import ReviewQueue
 from collector_server.tagging.run_manager import RunManager
 from collector_server.tagging.tag_repository import TagRepository
 from collector_server.tagging.tagger import Tagger
+from collector_server.tagging.unused_tags import UnusedTags
 
 
 class FakeSend:
@@ -99,7 +100,7 @@ def make_client(
     app.state.runs = runs
     app.state.tagger = tagger
     catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies)))
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies), UnusedTags(db)))
     return TestClient(app)
 
 

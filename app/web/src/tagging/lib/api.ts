@@ -34,6 +34,35 @@ export interface ScanResult {
   emptyFolder: boolean;
 }
 
+/** A tag no file uses, as offered for deletion. */
+export interface UnusedTag {
+  id: number;
+  name: string;
+  aliases: string[];
+  /** Always 0: a tag with a file is not unused. */
+  fileCount: number;
+  /** Imported from Apple's classifier. */
+  imported: boolean;
+  /** Offered to the AI model: deleting it changes the vocabulary version, so files the model tagged show as out of date. */
+  offered: boolean;
+}
+
+export interface UnusedTagList {
+  /** In name order, cut off at 500. */
+  tags: UnusedTag[];
+  /** How many tags are unused in all, not only those listed. */
+  total: number;
+  truncated: boolean;
+}
+
+export interface UnusedTagsRemoved {
+  removed: number;
+  /** The first 50 names deleted. */
+  names: string[];
+  /** Asked for by id but kept: a file has used the tag since the list was read. */
+  skipped: number;
+}
+
 /** A tag on the controlled tag list. Names are in the stored form (lowercase, hyphens for spaces). */
 export interface Tag {
   id: number;
@@ -330,6 +359,16 @@ export class TaggingApi extends HttpClient {
   /** The tags, or with search text only those whose name or an alias contains it. */
   tags(search = ''): Promise<TagList> {
     return this.request<TagList>(search === '' ? `${BASE}/tags` : `${BASE}/tags?search=${encodeURIComponent(search)}`);
+  }
+
+  /** The tags no file uses, which {@link deleteUnusedTags} deletes. */
+  unusedTags(): Promise<UnusedTagList> {
+    return this.request<UnusedTagList>(`${BASE}/tags/unused`);
+  }
+
+  /** Deletes the tags no file uses, with their aliases; only those among `ids` when given. A tag used since is kept. Files are never changed. */
+  deleteUnusedTags(ids?: number[]): Promise<UnusedTagsRemoved> {
+    return this.send<UnusedTagsRemoved>(`${BASE}/tags/unused`, 'DELETE', ids === undefined ? {} : { ids });
   }
 
   addTag(name: string): Promise<Tag> {
