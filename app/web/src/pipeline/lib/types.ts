@@ -1,17 +1,5 @@
-export interface StageStep {
-  key: string;
-  settings: Record<string, unknown>;
-  enabled: boolean;
-}
-
-export interface StageInfo {
-  key: string;
-  title: string;
-  description: string;
-  transitions: Record<string, string>;
-  position: string;
-  settingsSchema: Record<string, unknown>;
-}
+import type { StageInfo, StageStep } from '../../shared/lib/types';
+export type { StageInfo, StageStep };
 
 export interface UsageItem {
   kind: 'batch' | 'watch';

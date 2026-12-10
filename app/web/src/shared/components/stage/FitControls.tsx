@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { FormField } from '../../../shared/components/ui/FormField';
+import { FormField } from '../ui/FormField';
 import type { Field, FieldOption, Preset } from '../../lib/schemaForm';
 
 const LABEL = 'font-sans text-caption font-semibold text-text-2';

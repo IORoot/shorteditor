@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../shared/lib/http';
 import type { ProductionApi } from '../../lib/api';
 import type { BatchCard, Pass } from '../../lib/types';
-import { joinSettings, joinStage } from '../../../pipeline/test-fixtures';
+import { joinSettings, joinStage } from '../../../shared/test/joinFixtures';
 import { makeCard } from '../../test/fixtures';
 import { ReviewRoute } from './ReviewRoute';
 

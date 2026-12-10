@@ -51,7 +51,7 @@ function folderServer() {
 async function openProduction() {
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Production' }));
-  await screen.findByRole('heading', { name: 'Production', level: 1 });
+  await screen.findByRole('heading', { name: 'Batches', level: 2 });
 }
 
 const settledPreview = () => ({

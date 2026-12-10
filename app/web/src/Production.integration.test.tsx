@@ -43,7 +43,12 @@ function server(initial: BatchCard[]) {
 async function openProduction() {
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Production' }));
-  await screen.findByRole('heading', { name: 'Production', level: 1 });
+  await screen.findByRole('heading', { name: 'Batches', level: 2 });
+}
+
+/** An empty board has a second New batch button in the main area, so click the first, which is the sidebar's. */
+async function clickNewBatch() {
+  fireEvent.click((await screen.findAllByRole('button', { name: 'New batch' }))[0]);
 }
 
 afterEach(() => {
@@ -70,7 +75,7 @@ describe('Production, end to end', () => {
   it('creates a batch with the exact request and reloads the board', async () => {
     const backend = server([]);
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    await clickNewBatch();
     expect(await screen.findByRole('dialog', { name: 'New batch' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('Output folder')).toHaveAttribute('placeholder', '/Volumes/Edit/production_output'));
     const before = backend.boardLoads();
@@ -90,7 +95,7 @@ describe('Production, end to end', () => {
     const backend = server([]);
     backend.state.createError = 'The output folder and the input folder must not overlap';
     await openProduction();
-    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
+    await clickNewBatch();
     fireEvent.change(await screen.findByLabelText('Parent folder'), { target: { value: '/x' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Ignore subfolders' }));
     fireEvent.change(screen.getByLabelText('Pipeline'), { target: { value: '1' } });

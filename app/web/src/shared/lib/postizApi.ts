@@ -1,4 +1,4 @@
-import { HttpClient } from '../../shared/lib/http';
+import { HttpClient } from './http';
 
 /** What the stage form asks Postiz for, through the server. Kept here so Pipeline imports nothing from Settings. */
 export interface LiveChannel {

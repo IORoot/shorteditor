@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import { useLoad } from '../../../shared/hooks/useLoad';
-import { fieldRows } from '../../../pipeline/features/edit/StageSettings';
-import { fieldsOf, fromText, isShown, type Field } from '../../../pipeline/lib/schemaForm';
+import { fieldRows } from '../../../shared/components/stage/StageSettings';
+import { fieldsOf, fromText, isShown, type Field } from '../../../shared/lib/schemaForm';
 import type { ProductionApi } from '../../lib/api';
 import type { StageSettingsView } from '../../lib/types';
 
