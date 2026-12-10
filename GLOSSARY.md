@@ -46,9 +46,9 @@
 
 **Tagged file**: a registered file whose tags have been made, with status `tagged`. A tagged file can carry no tags when the model found none that fit. Tagging a file again replaces its tags and its tagging stamp together.
 
-**Tagging stamp**: the record kept with a tagged file's tags of how they were made: the engine (`openrouter`), the model id used, the vocabulary version at the time, the input settings as JSON (for an image: the kind `image` and the `maxEdge` it was resized to) and when. Later work compares it with the current settings to tell which files are out of date.
+**Tagging stamp**: the record kept with a tagged file's tags of how they were made: the engine (`openrouter`), the model id used, the vocabulary version at the time, the input settings as JSON (for an image: the kind `image` and the `maxEdge` it was resized to; for a video: the kind `video`, the `mode` (`spread` with its `frames`, or `single` with its `position`) and the `maxEdge`) and when. Later work compares it with the current settings to tell which files are out of date.
 
-**File tag**: a tag stored against a file with a confidence from 0 to 1. For an image the confidence is the model's own score. It is either an *applied tag* or a *queued tag*. A file keeps at most the tagging option "tags per file" (default 5) of each kind, best first.
+**File tag**: a tag stored against a file with a confidence from 0 to 1. For an image, or a video tagged by one frame, the confidence is the model's own score; for a video tagged by several frames it is the *share of frames*. It is either an *applied tag* or a *queued tag*. A file keeps at most the tagging option "tags per file" (default 5) of each kind, best first.
 
 **Threshold**: the tagging option (0 to 1, shown as a percentage, default 60%) that decides where a new file tag goes when a file is tagged: a confidence at or above it makes an applied tag, a lower one a queued tag. Changing it does not re-sort tags already stored.
 
@@ -64,6 +64,12 @@
 
 **Rejected proposal**: a wording the user rejected. It is remembered by name and dropped silently from every later answer. It does not stop the user making a tag or alias with that name by hand. There is no screen yet to undo a rejection.
 
-**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5), image longest edge (default 1024 pixels), the threshold (default 60%) and the tagging model. The OpenRouter key comes from Settings, not from here.
+**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5), image longest edge (default 1024 pixels, also used for video frames), the threshold (default 60%), the tagging model and the video frame settings (mode, number of frames, frame position). The OpenRouter key comes from Settings, not from here.
 
 **Tagging model**: the OpenRouter vision model id used to tag files. It is a tagging option; when none is chosen (the default) tagging uses the pipeline's model: the model chosen in Settings, else `nvidia/nemotron-3.5-super-vl`. The model is read each time a file is tagged, so changing it affects only files tagged afterwards, and each file's tagging stamp records the model id actually used. The user may type any model id (no spaces, at most 200 characters); the Tagging tab also suggests vision-capable models from OpenRouter's public list, or a short built-in list when that cannot be loaded.
+
+**Video frames**: how a video is tagged in the Tagging tab: by sampling still frames from it with FFmpeg, resized to the image longest edge, and sending them to the model. The tagging option "video frames" is `spread` (the default: a number of frames, 2 to 16, default 6, taken across the video) or `single` (one frame at a frame position). In `spread` mode the frames are taken at the middles of equal segments of the video, which keeps clear of the often black first and last instants, and all go to the model in one request, which answers for each frame. A video whose length cannot be read, or from which any frame cannot be taken, is left pending with a plain message.
+
+**Frame position**: in `single` video mode, how far through the video the frame is taken, as a percentage from 0 (the start) to 100 (the end, taken just inside it). Default 50.
+
+**Share of frames**: the confidence of a tag on a video tagged from several frames: the number of sampled frames the model says show the tag, divided by the number of frames sent. A frame the model's answer leaves out counts as showing nothing, and a tag named twice in one frame counts once. A proposed tag's confidence is worked out the same way, from the frames that proposed it.

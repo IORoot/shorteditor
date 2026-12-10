@@ -68,6 +68,9 @@ class OptionsChange(CamelModel):
     max_tags: int | None = None
     image_max_edge: int | None = None
     threshold: object = None  # a number from 0 to 1; anything else is refused with a 400 when applied
+    video_frame_mode: object = None  # "spread" or "single"; anything else is refused with a 400 when applied
+    video_frame_count: int | None = None
+    video_frame_position: object = None  # a number from 0 to 100; anything else is refused with a 400 when applied
     model: object = None  # text; null or empty clears the choice; leaving it out keeps it. Anything else is refused with a 400 when applied.
 
 
@@ -187,6 +190,7 @@ def build_tagging_router(
         try:
             options.update(
                 max_tags=change.max_tags, image_max_edge=change.image_max_edge, threshold=change.threshold, model=change.model,
+                video_frame_mode=change.video_frame_mode, video_frame_count=change.video_frame_count, video_frame_position=change.video_frame_position,
                 clear_model="model" in change.model_fields_set and change.model is None,
             )
         except InvalidOption as error:

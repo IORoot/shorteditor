@@ -15,14 +15,20 @@ export interface FilesCardProps {
   reviewRevision?: number;
 }
 
-export const VIDEO_NOT_AVAILABLE = 'Video tagging is not available yet';
-
 const ALL_FOLDERS = 'all';
 const ALL_STATUSES = 'all';
 
 /** A confidence from 0 to 1 as a whole percentage. */
 export function confidenceText(confidence: number): string {
   return `${Math.round(confidence * 100)}%`;
+}
+
+/** What a file's tagging stamp says was sent to the model, for a video ("6 frames", "frame at 50%"), or null when there is nothing to add. */
+export function inputSummary(settings: Record<string, unknown>): string | null {
+  if (settings.kind !== 'video') return null;
+  if (settings.mode === 'spread' && typeof settings.frames === 'number') return `${settings.frames} frames`;
+  if (settings.mode === 'single' && typeof settings.position === 'number') return `frame at ${settings.position}%`;
+  return null;
 }
 
 export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesCardProps) {
@@ -67,7 +73,7 @@ export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesC
   };
 
   return (
-    <SectionCard title="Files" description="The videos and images registered from the folders above, newest first. Tag sends an image to the AI model, which can only choose from the tags offered to it. Videos cannot be tagged yet.">
+    <SectionCard title="Files" description="The videos and images registered from the folders above, newest first. Tag sends an image, or frames taken from a video, to the AI model, which can only choose from the tags offered to it.">
       <div className="flex flex-col gap-4">
         <div className="flex items-center gap-3">
           <SelectField
@@ -97,13 +103,9 @@ export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesC
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="text-small text-text-3">{file.kind}</span>
                     <span className="text-small text-text-3">{file.status}</span>
-                    {file.kind === 'image' ? (
-                      <Button disabled={tagging.busy} aria-label={`${file.status === 'pending' ? 'Tag' : 'Tag again'} ${file.name}`} onClick={() => void tag(file)}>
-                        {taggingId === file.id ? 'Tagging…' : file.status === 'pending' ? 'Tag' : 'Tag again'}
-                      </Button>
-                    ) : (
-                      <Button disabled title={VIDEO_NOT_AVAILABLE} aria-label={`Tag ${file.name}`}>Tag</Button>
-                    )}
+                    <Button disabled={tagging.busy} aria-label={`${file.status === 'pending' ? 'Tag' : 'Tag again'} ${file.name}`} onClick={() => void tag(file)}>
+                      {taggingId === file.id ? 'Tagging…' : file.status === 'pending' ? 'Tag' : 'Tag again'}
+                    </Button>
                   </div>
                 </div>
                 {file.status === 'tagged' ? (
@@ -119,6 +121,7 @@ export function FilesCard({ api, folders, onTagged, reviewRevision = 0 }: FilesC
                   </ul>
                 ) : null}
                 {file.stamp ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
+                {file.stamp && inputSummary(file.stamp.inputSettings) ? <p className="truncate text-caption text-text-3">Input: {inputSummary(file.stamp.inputSettings)}</p> : null}
                 <p className="truncate text-caption text-text-3">{file.folderPath ?? 'A folder that is no longer listed'}</p>
               </li>
             ))}

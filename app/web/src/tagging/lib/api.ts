@@ -91,6 +91,8 @@ export interface FileQuery {
   limit?: number;
 }
 
+export type VideoFrameMode = 'spread' | 'single';
+
 export interface TaggingOptions {
   /** The most tags kept on one file. */
   maxTags: number;
@@ -98,6 +100,12 @@ export interface TaggingOptions {
   imageMaxEdge: number;
   /** From 0 to 1. A tag with at least this confidence is applied; a lower one goes to the review queue. */
   threshold: number;
+  /** How a video is tagged: `spread` samples `videoFrameCount` frames across it, `single` takes the one frame at `videoFramePosition`. */
+  videoFrameMode: VideoFrameMode;
+  /** Frames sampled across a video in `spread` mode, 2 to 16. */
+  videoFrameCount: number;
+  /** In `single` mode, how far through the video the frame is taken, in percent from 0 to 100. */
+  videoFramePosition: number;
   /** The OpenRouter model id chosen for tagging. Null means no choice: the pipeline's model (`defaultModel`) is used. */
   model: string | null;
   /** The model used while none is chosen: the one the pipeline uses. */

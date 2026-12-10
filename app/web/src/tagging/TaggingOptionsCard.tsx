@@ -4,7 +4,8 @@ import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
-import type { TaggingApi, TaggingOptions } from './lib/api';
+import { SelectField } from '../shared/components/ui/SelectField';
+import type { TaggingApi, TaggingOptions, VideoFrameMode } from './lib/api';
 
 const MODEL_LIST_ID = 'tagging-model-suggestions';
 const MAX_MODEL_LENGTH = 200;
@@ -13,6 +14,14 @@ const MAX_MODEL_LENGTH = 200;
 const percentText = (threshold: number) => String(Number((threshold * 100).toFixed(2)));
 // Whitespace, control, format (zero-width and the like) and separator characters: none belongs in a model id.
 const INVISIBLE_OR_SPACE = /[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}]/u;
+
+const FRAME_MODE_OPTIONS: { value: VideoFrameMode; label: string }[] = [
+  { value: 'spread', label: 'Spread frames across the video' },
+  { value: 'single', label: 'One frame' },
+];
+const FRAME_COUNT_RANGE = { min: 2, max: 16 };
+
+const isWholeNumberIn = (text: string, min: number, max: number) => text.trim() !== '' && Number.isInteger(Number(text)) && Number(text) >= min && Number(text) <= max;
 
 export interface TaggingOptionsCardProps {
   api: Pick<TaggingApi, 'options' | 'changeOptions' | 'models'>;
@@ -25,6 +34,9 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const [imageMaxEdge, setImageMaxEdge] = useState(String(saved.imageMaxEdge));
   const [threshold, setThreshold] = useState(percentText(saved.threshold));
   const [model, setModel] = useState(saved.model ?? '');
+  const [frameMode, setFrameMode] = useState<VideoFrameMode>(saved.videoFrameMode);
+  const [frameCount, setFrameCount] = useState(String(saved.videoFrameCount));
+  const [framePosition, setFramePosition] = useState(String(saved.videoFramePosition));
   const suggestions = useLoad(() => api.models(), [api]);
   const [justSaved, setJustSaved] = useState(false);
   const chosenModel = model.trim() === '' ? null : model.trim();
@@ -33,14 +45,19 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const modelHelper = chosenModel === null
     ? `${modelSaved ? 'Using' : 'Will use'} the pipeline's model${modelSaved ? '' : ' once saved'}: ${current.defaultModel}`
     : modelSaved ? `Using ${chosenModel} for tagging. Type any OpenRouter model id, or pick a suggestion.` : `Will use ${chosenModel} once saved. Type any OpenRouter model id, or pick a suggestion.`;
-  const edited = maxTags !== String(current.maxTags) || imageMaxEdge !== String(current.imageMaxEdge) || threshold !== percentText(current.threshold) || chosenModel !== current.model;
+  const edited = maxTags !== String(current.maxTags) || imageMaxEdge !== String(current.imageMaxEdge) || threshold !== percentText(current.threshold) || chosenModel !== current.model
+    || frameMode !== current.videoFrameMode || frameCount !== String(current.videoFrameCount) || framePosition !== String(current.videoFramePosition);
   const thresholdValid = threshold.trim() !== '' && Number.isFinite(Number(threshold)) && Number(threshold) >= 0 && Number(threshold) <= 100;
-  const valid = thresholdValid && modelError === undefined && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
+  const frameCountValid = isWholeNumberIn(frameCount, FRAME_COUNT_RANGE.min, FRAME_COUNT_RANGE.max);
+  const framePositionValid = framePosition.trim() !== '' && Number.isFinite(Number(framePosition)) && Number(framePosition) >= 0 && Number(framePosition) <= 100;
+  // Only the field for the chosen mode is shown, so only that one is checked and sent.
+  const videoValid = frameMode === 'spread' ? frameCountValid : framePositionValid;
+  const valid = videoValid && thresholdValid && modelError === undefined && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
 
   const save = async () => {
     setJustSaved(false);
     let result: TaggingOptions | null = null;
-    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel }); });
+    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel, videoFrameMode: frameMode, ...(frameMode === 'spread' ? { videoFrameCount: Number(frameCount) } : { videoFramePosition: Number(framePosition) }) }); });
     if (ok && result) {
       const done: TaggingOptions = result;
       setCurrent(done);
@@ -48,8 +65,19 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
       setImageMaxEdge(String(done.imageMaxEdge));
       setThreshold(percentText(done.threshold));
       setModel(done.model ?? '');
+      setFrameMode(done.videoFrameMode);
+      setFrameCount(String(done.videoFrameCount));
+      setFramePosition(String(done.videoFramePosition));
       setJustSaved(true);
     }
+  };
+  // Switching mode drops the draft of the field that was shown: the field now shown starts from its saved value.
+  const switchMode = (mode: VideoFrameMode) => {
+    setFrameMode(mode);
+    setFrameCount(String(current.videoFrameCount));
+    setFramePosition(String(current.videoFramePosition));
+    setJustSaved(false);
+    change.clear();
   };
   const edit = (set: (value: string) => void) => (event: { target: { value: string } }) => { set(event.target.value); setJustSaved(false); change.clear(); };
 
@@ -73,6 +101,37 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
           className="flex-1"
         />
       </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="text-small font-semibold">Video</legend>
+        <div className="flex items-start gap-3">
+          <SelectField label="Video frames" value={frameMode} options={FRAME_MODE_OPTIONS} onChange={switchMode} className="mt-6" />
+          {frameMode === 'spread' ? (
+            <FormField
+              label="Frames per video"
+              type="number"
+              min={FRAME_COUNT_RANGE.min}
+              max={FRAME_COUNT_RANGE.max}
+              value={frameCount}
+              onChange={edit(setFrameCount)}
+              error={frameCountValid ? undefined : `Enter a whole number from ${FRAME_COUNT_RANGE.min} to ${FRAME_COUNT_RANGE.max}`}
+              helper={`Each video sends ${frameCountValid ? frameCount : 'this many'} images to the model per tag request, taken evenly across it. A tag's confidence is the share of frames that show it.`}
+              className="flex-1"
+            />
+          ) : (
+            <FormField
+              label="Frame position (%)"
+              type="number"
+              min={0}
+              max={100}
+              value={framePosition}
+              onChange={edit(setFramePosition)}
+              error={framePositionValid ? undefined : 'Enter a number from 0 to 100'}
+              helper="Each video sends 1 image to the model per tag request, taken this far through the video. 0 is the start, 100 the end."
+              className="flex-1"
+            />
+          )}
+        </div>
+      </fieldset>
       <div className="flex items-end gap-3">
         <FormField
           label="Model"

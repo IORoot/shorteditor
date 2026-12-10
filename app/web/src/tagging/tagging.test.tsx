@@ -56,7 +56,11 @@ function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
   return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], reviewTags: [], waitingForReview: false, stamp: null, ...extra };
 }
 
-function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
+const VIDEO_DEFAULTS = { videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50 } as const;
+// What a save sends in spread mode: only the field for the mode.
+const SPREAD_CHANGE = { videoFrameMode: 'spread', videoFrameCount: 6 } as const;
+
+function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...VIDEO_DEFAULTS, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
   let current = options;
   return {
     files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
@@ -436,11 +440,42 @@ describe('TaggingPage tag list', () => {
       expect(screen.queryByRole('list', { name: 'Tags of clip-1.jpg' })).not.toBeInTheDocument();
     });
 
-    it('disables the Tag button for a video with the reason as its title', async () => {
-      render(<TaggingPage api={pageApi([file(3, { kind: 'video', name: 'run.mp4' })])} browse={browse} />);
+    it('tags a video like an image, with the Tag button enabled and the same busy and error states', async () => {
+      const api = pageApi([file(3, { kind: 'video', name: 'run.mp4' })]);
+      const pending = deferred<FileEntry>();
+      api.tagFile.mockImplementationOnce(() => pending.promise);
+      render(<TaggingPage api={api} browse={browse} />);
       const button = await screen.findByRole('button', { name: 'Tag run.mp4' });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('title', 'Video tagging is not available yet');
+      expect(button).toBeEnabled();
+      expect(button).not.toHaveAttribute('title');
+      fireEvent.click(button);
+      expect(await screen.findByRole('button', { name: 'Tag run.mp4' })).toHaveTextContent('Tagging…');
+      pending.resolve(file(3, { kind: 'video', name: 'run.mp4', status: 'tagged', tags: [{ name: 'balance', confidence: 2 / 3 }] }));
+      expect(await screen.findByText('balance 67%')).toBeInTheDocument();
+      expect(api.tagFile).toHaveBeenCalledWith(3);
+      expect(screen.getByRole('button', { name: 'Tag again run.mp4' })).toBeEnabled();
+    });
+
+    it('shows the plain message when tagging a video fails and keeps it pending', async () => {
+      const api = pageApi([file(3, { kind: 'video', name: 'run.mp4' })]);
+      api.tagFile.mockRejectedValueOnce(new Error('That video could not be read'));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag run.mp4' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That video could not be read');
+      expect(screen.getByRole('button', { name: 'Tag run.mp4' })).toBeEnabled();
+    });
+
+    it('says in the stamp line what a video was tagged with', async () => {
+      const stamp = (inputSettings: Record<string, unknown>) => ({ engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings, taggedAt: '2026-12-10T10:00:00+00:00' });
+      const api = pageApi([
+        file(1, { kind: 'video', name: 'a.mp4', status: 'tagged', stamp: stamp({ kind: 'video', mode: 'spread', frames: 6, maxEdge: 1024 }) }),
+        file(2, { kind: 'video', name: 'b.mp4', status: 'tagged', stamp: stamp({ kind: 'video', mode: 'single', position: 50, maxEdge: 1024 }) }),
+        file(3, { status: 'tagged', stamp: stamp({ kind: 'image', maxEdge: 1024 }) }),
+      ]);
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('Input: 6 frames')).toBeInTheDocument();
+      expect(screen.getByText('Input: frame at 50%')).toBeInTheDocument();
+      expect(screen.getAllByText(/^Input: /)).toHaveLength(2);
     });
 
     it('loads more files after the last one shown, and hides the button when there are no more', async () => {
@@ -478,7 +513,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(screen.getByLabelText('Tags per file'), { target: { value: '3' } });
       fireEvent.click(save);
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024, threshold: 0.6, model: null });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024, threshold: 0.6, model: null, ...SPREAD_CHANGE });
     });
 
     it('shows the server message when the options are refused', async () => {
@@ -488,6 +523,94 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(await screen.findByLabelText('Tags per file'), { target: { value: '99' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Tags per file must be between 1 and 20');
+    });
+
+    describe('Video options', () => {
+      it('shows the spread frame count by default, with how many images each video sends', async () => {
+        render(<TaggingPage api={fakeApi()} browse={browse} />);
+        expect(await screen.findByLabelText('Video frames')).toHaveValue('spread');
+        expect(screen.getByLabelText('Frames per video')).toHaveValue(6);
+        expect(screen.queryByLabelText('Frame position (%)')).not.toBeInTheDocument();
+        expect(screen.getByText(/Each video sends 6 images to the model per tag request/)).toBeInTheDocument();
+      });
+
+      it('switches to the position field for one frame, and back', async () => {
+        render(<TaggingPage api={fakeApi()} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Video frames'), { target: { value: 'single' } });
+        expect(screen.getByLabelText('Frame position (%)')).toHaveValue(50);
+        expect(screen.queryByLabelText('Frames per video')).not.toBeInTheDocument();
+        expect(screen.getByText(/Each video sends 1 image to the model per tag request/)).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Video frames'), { target: { value: 'spread' } });
+        expect(screen.getByLabelText('Frames per video')).toBeInTheDocument();
+      });
+
+      it('saves the chosen mode and values', async () => {
+        const api = fakeApi();
+        render(<TaggingPage api={api} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Video frames'), { target: { value: 'single' } });
+        fireEvent.change(screen.getByLabelText('Frame position (%)'), { target: { value: '25' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+        expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+        expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFramePosition: 25 });
+        expect(screen.getByLabelText('Frame position (%)')).toHaveValue(25);
+      });
+
+      it('does not send, or hold up saving for, an invalid value in the field that is no longer shown', async () => {
+        const api = fakeApi();
+        render(<TaggingPage api={api} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Video frames'), { target: { value: 'single' } });
+        fireEvent.change(screen.getByLabelText('Frame position (%)'), { target: { value: '150' } });
+        expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Video frames'), { target: { value: 'spread' } });
+        fireEvent.change(screen.getByLabelText('Frames per video'), { target: { value: '8' } });
+        const save = screen.getByRole('button', { name: 'Save options' });
+        expect(save).toBeEnabled();
+        fireEvent.click(save);
+        expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+        const sent = api.changeOptions.mock.calls[0][0];
+        expect(sent).toMatchObject({ videoFrameMode: 'spread', videoFrameCount: 8 });
+        expect(sent).not.toHaveProperty('videoFramePosition');
+      });
+
+      it('shows the last saved value when switching back to a field whose draft was invalid', async () => {
+        render(<TaggingPage api={fakeApi()} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Video frames'), { target: { value: 'single' } });
+        fireEvent.change(screen.getByLabelText('Frame position (%)'), { target: { value: '150' } });
+        fireEvent.change(screen.getByLabelText('Video frames'), { target: { value: 'spread' } });
+        fireEvent.change(screen.getByLabelText('Video frames'), { target: { value: 'single' } });
+        expect(screen.getByLabelText('Frame position (%)')).toHaveValue(50);
+        expect(screen.queryByText('Enter a number from 0 to 100')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Save options' })).toBeEnabled(); // the mode differs from the saved one, and the shown value is valid
+      });
+
+      it('shows the saved one-frame mode when the options load', async () => {
+        const api = fakeApi();
+        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, defaultModel: 'pipe/model' });
+        render(<TaggingPage api={api} browse={browse} />);
+        expect(await screen.findByLabelText('Frame position (%)')).toHaveValue(80);
+      });
+
+      it('will not save a frame count outside 2 to 16 or a position outside 0 to 100', async () => {
+        render(<TaggingPage api={fakeApi()} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Frames per video'), { target: { value: '17' } });
+        expect(screen.getByText('Enter a whole number from 2 to 16')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Frames per video'), { target: { value: '1' } });
+        expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Video frames'), { target: { value: 'single' } });
+        fireEvent.change(screen.getByLabelText('Frame position (%)'), { target: { value: '101' } });
+        expect(screen.getByText('Enter a number from 0 to 100')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+      });
+
+      it('shows the server message when a video option is refused', async () => {
+        const api = fakeApi();
+        api.changeOptions.mockRejectedValueOnce(new Error('Frames per video must be between 2 and 16'));
+        render(<TaggingPage api={api} browse={browse} />);
+        fireEvent.change(await screen.findByLabelText('Frames per video'), { target: { value: '8' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Frames per video must be between 2 and 16');
+      });
     });
 
     const suggestions = () => Array.from(document.querySelectorAll('datalist option')).map((o) => o.getAttribute('value'));
@@ -508,7 +631,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(await screen.findByLabelText('Model'), { target: { value: '  vendor/vision ' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision' });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', ...SPREAD_CHANGE });
       expect(screen.getByLabelText('Model')).toHaveValue('vendor/vision');
       expect(screen.getByText(/Using vendor\/vision for tagging/)).toBeInTheDocument();
     });
@@ -522,7 +645,7 @@ describe('TaggingPage tag list', () => {
 
     it('says the pipeline model will be used once saved when a saved model is cleared', async () => {
       const api = fakeApi();
-      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', defaultModel: 'pipe/model' });
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', ...VIDEO_DEFAULTS, defaultModel: 'pipe/model' });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByText(/Using vendor\/vision for tagging/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: "Use the pipeline's model" }));
@@ -531,13 +654,13 @@ describe('TaggingPage tag list', () => {
 
     it('shows a saved model and clears it back to the pipeline model', async () => {
       const api = fakeApi();
-      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', defaultModel: 'pipe/model' });
+      api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', ...VIDEO_DEFAULTS, defaultModel: 'pipe/model' });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByLabelText('Model')).toHaveValue('vendor/vision');
       fireEvent.click(screen.getByRole('button', { name: "Use the pipeline's model" }));
       expect(screen.getByLabelText('Model')).toHaveValue('');
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-      await waitFor(() => expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null }));
+      await waitFor(() => expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...SPREAD_CHANGE }));
     });
 
     it('does not save a model id with spaces', async () => {
@@ -573,7 +696,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(model, { target: { value: 'typed/model' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'typed/model' });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'typed/model', ...SPREAD_CHANGE });
     });
 
     it('shows the server message when a model is refused', async () => {
@@ -596,7 +719,7 @@ describe('TaggingPage tag list', () => {
       fireEvent.change(field, { target: { value: '75' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
       expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.75, model: null });
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.75, model: null, ...SPREAD_CHANGE });
       expect(screen.getByLabelText('Review threshold (%)')).toHaveValue(75);
     });
 

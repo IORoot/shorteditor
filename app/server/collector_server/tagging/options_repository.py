@@ -12,11 +12,21 @@ DEFAULT_IMAGE_MAX_EDGE = 1024
 DEFAULT_THRESHOLD = 0.6
 THRESHOLD_RANGE = (0.0, 1.0)
 MAX_MODEL_LENGTH = 200
+VIDEO_FRAME_MODE_SPREAD = "spread"  # a number of frames sampled across the video
+VIDEO_FRAME_MODE_SINGLE = "single"  # one frame at a chosen position
+VIDEO_FRAME_MODES = (VIDEO_FRAME_MODE_SPREAD, VIDEO_FRAME_MODE_SINGLE)
+VIDEO_FRAME_COUNT_RANGE = (2, 16)
+DEFAULT_VIDEO_FRAME_COUNT = 6
+VIDEO_FRAME_POSITION_RANGE = (0.0, 100.0)  # percent of the way through the video
+DEFAULT_VIDEO_FRAME_POSITION = 50.0
 
 _MAX_TAGS = "max_tags"
 _IMAGE_MAX_EDGE = "image_max_edge"
 _MODEL = "model"
 _THRESHOLD = "threshold"
+_VIDEO_FRAME_MODE = "video_frame_mode"
+_VIDEO_FRAME_COUNT = "video_frame_count"
+_VIDEO_FRAME_POSITION = "video_frame_position"
 
 
 class InvalidOption(ValueError):
@@ -30,6 +40,10 @@ class TaggingOptions(CamelModel):
     threshold: float = DEFAULT_THRESHOLD
     # The OpenRouter model id chosen for tagging. None means no choice: the model the pipeline uses.
     model: str | None = None
+    # How a video is tagged: "spread" samples video_frame_count frames across it; "single" takes the one frame at video_frame_position.
+    video_frame_mode: str = VIDEO_FRAME_MODE_SPREAD
+    video_frame_count: int = DEFAULT_VIDEO_FRAME_COUNT
+    video_frame_position: float = DEFAULT_VIDEO_FRAME_POSITION  # percent of the way through the video, 0 to 100
 
 
 def _checked(label: str, value: int, allowed: tuple[int, int]) -> int:
@@ -44,6 +58,21 @@ def checked_threshold(value: object) -> float:
     low, high = THRESHOLD_RANGE
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:  # NaN fails the range test
         raise InvalidOption(f"Threshold must be a number between {low:g} and {high:g}")
+    return float(value)
+
+
+def checked_video_frame_mode(value: object) -> str:
+    """The frame mode: spread or single. Raises InvalidOption for anything else."""
+    if not isinstance(value, str) or value not in VIDEO_FRAME_MODES:
+        raise InvalidOption(f"Video frames must be one of: {', '.join(VIDEO_FRAME_MODES)}")
+    return value
+
+
+def checked_video_frame_position(value: object) -> float:
+    """The position as a number from 0 to 100. Raises InvalidOption for anything else, including text and true or false."""
+    low, high = VIDEO_FRAME_POSITION_RANGE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:  # NaN fails the range test
+        raise InvalidOption(f"Frame position must be a number between {low:g} and {high:g}")
     return float(value)
 
 
@@ -76,9 +105,15 @@ class TaggingOptionsRepository:
             image_max_edge=int(stored.get(_IMAGE_MAX_EDGE, defaults.image_max_edge)),
             threshold=float(stored.get(_THRESHOLD, defaults.threshold)),
             model=stored.get(_MODEL),
+            video_frame_mode=stored.get(_VIDEO_FRAME_MODE, defaults.video_frame_mode),
+            video_frame_count=int(stored.get(_VIDEO_FRAME_COUNT, defaults.video_frame_count)),
+            video_frame_position=float(stored.get(_VIDEO_FRAME_POSITION, defaults.video_frame_position)),
         )
 
-    def update(self, *, max_tags: int | None = None, image_max_edge: int | None = None, threshold: object = None, model: str | None = None, clear_model: bool = False) -> TaggingOptions:
+    def update(
+        self, *, max_tags: int | None = None, image_max_edge: int | None = None, threshold: object = None, model: str | None = None, clear_model: bool = False,
+        video_frame_mode: object = None, video_frame_count: int | None = None, video_frame_position: object = None,
+    ) -> TaggingOptions:
         """Change the given options and leave the others. An empty model id, or clear_model, removes the choice.
         Raises InvalidOption, changing nothing, when any value is not allowed."""
         changes: dict[str, str] = {}
@@ -88,6 +123,12 @@ class TaggingOptionsRepository:
             changes[_IMAGE_MAX_EDGE] = str(_checked("Image longest edge", image_max_edge, IMAGE_MAX_EDGE_RANGE))
         if threshold is not None:
             changes[_THRESHOLD] = repr(checked_threshold(threshold))
+        if video_frame_mode is not None:
+            changes[_VIDEO_FRAME_MODE] = checked_video_frame_mode(video_frame_mode)
+        if video_frame_count is not None:
+            changes[_VIDEO_FRAME_COUNT] = str(_checked("Frames per video", video_frame_count, VIDEO_FRAME_COUNT_RANGE))
+        if video_frame_position is not None:
+            changes[_VIDEO_FRAME_POSITION] = repr(checked_video_frame_position(video_frame_position))
         chosen = checked_model(model) if model is not None else None
         if chosen is not None:
             changes[_MODEL] = chosen

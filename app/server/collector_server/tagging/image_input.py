@@ -11,8 +11,9 @@ class ImageUnreadable(Exception):
     """The image could not be opened or converted."""
 
 
-def resized_jpeg_data_url(ffmpeg: FfmpegRunner, path: str, max_edge: int) -> str:
+def resized_jpeg_data_url(ffmpeg: FfmpegRunner, path: str, max_edge: int, *, at_seconds: float | None = None) -> str:
     """The image as a JPEG data URL whose longest edge is at most max_edge. An image already that small keeps its size.
+    For a video, at_seconds picks the moment whose frame is taken (a fast seek, so it lands on the first frame at or after it).
 
     The resized copy exists only in a temporary folder that is deleted before this returns."""
     if not os.path.isfile(path):
@@ -22,7 +23,8 @@ def resized_jpeg_data_url(ffmpeg: FfmpegRunner, path: str, max_edge: int) -> str
         # Bounding both edges by max_edge keeps the shape, and never grows an image that is already smaller.
         scale = f"scale=w='min(iw,{max_edge})':h='min(ih,{max_edge})':force_original_aspect_ratio=decrease"
         try:
-            ffmpeg.run(["-i", f"file:{path}", "-vf", scale, "-frames:v", "1", "-q:v", "3", target])
+            seek = [] if at_seconds is None else ["-ss", f"{at_seconds:.3f}"]  # before -i, so the video is not read up to that point
+            ffmpeg.run([*seek, "-i", f"file:{path}", "-vf", scale, "-frames:v", "1", "-q:v", "3", target])
             with open(target, "rb") as handle:
                 data = handle.read()
         except (FfmpegError, OSError) as error:

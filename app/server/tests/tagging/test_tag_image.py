@@ -161,17 +161,6 @@ def test_with_no_key_the_model_is_not_called(db, image):
     assert send.calls == []
 
 
-def test_a_video_is_refused(db, tmp_path):
-    video = register(db, tmp_path, "v.mp4", kind="video")
-    send = FakeSend(answer(("balance", 0.9)))
-    client = make_client(db, send)
-    add_tags(client, "balance")
-    response = tag(client, video)
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Video tagging is not available yet"
-    assert send.calls == []
-
-
 def test_an_unknown_file_is_not_found(db):
     assert tag(make_client(db), 99).status_code == 404
 

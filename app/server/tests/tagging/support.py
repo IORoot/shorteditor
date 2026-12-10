@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import base64
+import os
+import shutil
 import struct
 import subprocess
 import zlib
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -83,3 +87,27 @@ def register(db, folder: Path, name: str, kind: str = "image", fingerprint: str 
         fingerprint=fingerprint or f"fp-{name}", path=str(folder / name), folder_id=folder_id, size=1, kind=kind, first_seen_at="2026-12-10T10:00:00+00:00"  # type: ignore[arg-type]
     )
     return added.id
+
+
+FFMPEG_INSTALLED = shutil.which("ffmpeg") is not None or os.path.exists("/opt/homebrew/bin/ffmpeg")
+requires_ffmpeg = pytest.mark.skipif(not FFMPEG_INSTALLED, reason="ffmpeg not installed")
+
+
+def make_ramp_video(path: Path, seconds: int = 10, size: str = "64x48") -> Path:
+    """A small real video whose picture gets brighter the further through it you are, so a frame shows when in the video it came from."""
+    brightness = f"format=gray,geq=lum='255*T/{seconds}',format=yuv420p"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s={size}:r=10:d={seconds}", "-vf", brightness, "-g", "5", str(path)],
+        check=True,
+    )
+    return path
+
+
+def brightness_of(data_url: str, tmp_path: Path) -> int:
+    """The average brightness (0 to 255) of a JPEG data URL's picture."""
+    source = tmp_path / "brightness.jpg"
+    source.write_bytes(base64.b64decode(data_url.split(",", 1)[1]))
+    raw = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(source), "-vf", "scale=1:1", "-pix_fmt", "gray", "-f", "rawvideo", "-"], check=True, capture_output=True
+    ).stdout
+    return raw[0]
