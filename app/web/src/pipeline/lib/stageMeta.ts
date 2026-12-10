@@ -17,6 +17,7 @@ export const iconOf = (key: string): LucideIcon => ICONS[key] ?? Layers;
 
 const ORDER: Record<string, string> = { capture_time: 'Capture time', created: 'Created date', name: 'Name', duration: 'Duration', random: 'Random' };
 
+/** Mirrors the fit labels the server's Join in order schema declares. Kept here because the summary can be drawn before (or without) the stage's schema. */
 const FIT: Record<string, string> = { crop: 'Fill', blur: 'Blur', contain: 'Fit', stretch: 'Stretch' };
 
 /** The short line under a stage's name, worded as the design shows it. Stages without a line here use the settings. */
