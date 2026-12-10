@@ -24,6 +24,8 @@ DEFAULT_VIDEO_FRAME_POSITION = 50.0
 VIDEO_INPUT_FRAMES = "frames"  # a video is tagged from frames sampled from it
 VIDEO_INPUT_PROXY = "proxy"  # a video is tagged from a low-resolution proxy of the whole of it
 VIDEO_INPUTS = (VIDEO_INPUT_FRAMES, VIDEO_INPUT_PROXY)
+CONCURRENCY_RANGE = (1, 8)
+DEFAULT_CONCURRENCY = 2
 
 _MAX_TAGS = "max_tags"
 _IMAGE_MAX_EDGE = "image_max_edge"
@@ -34,6 +36,8 @@ _VIDEO_FRAME_COUNT = "video_frame_count"
 _VIDEO_FRAME_POSITION = "video_frame_position"
 _VIDEO_INPUT = "video_input"
 _PROXY_QUALITY = "proxy_quality"
+_CONCURRENCY = "concurrency"
+_AUTO_RESUME = "auto_resume"
 
 
 class InvalidOption(ValueError):
@@ -54,6 +58,8 @@ class TaggingOptions(CamelModel):
     # What a video is sent as: "frames" (the three video_frame_* options apply) or "proxy" (a low-resolution copy of the whole video, made at proxy_quality).
     video_input: str = VIDEO_INPUT_FRAMES
     proxy_quality: str = DEFAULT_PROXY_QUALITY  # a name from PROXY_QUALITIES
+    concurrency: int = DEFAULT_CONCURRENCY  # how many files a run tags at the same time, 1 to 8; a change applies to a run that is going
+    auto_resume: bool = True  # whether a run that was going when the app stopped goes on by itself at the next start, rather than waiting paused
 
 
 def _checked(label: str, value: int, allowed: tuple[int, int]) -> int:
@@ -63,12 +69,27 @@ def _checked(label: str, value: int, allowed: tuple[int, int]) -> int:
     return value
 
 
+def checked_concurrency(value: object) -> int:
+    """How many files a run tags at once: a whole number from 1 to 8. Raises InvalidOption for anything else, including text, decimals, true or false and null."""
+    low, high = CONCURRENCY_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise InvalidOption(f"At the same time must be between {low} and {high}")
+    return value
+
+
 def checked_threshold(value: object) -> float:
     """The threshold as a number from 0 to 1. Raises InvalidOption for anything else, including text and true or false."""
     low, high = THRESHOLD_RANGE
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:  # NaN fails the range test
         raise InvalidOption(f"Threshold must be a number between {low:g} and {high:g}")
     return float(value)
+
+
+def checked_auto_resume(value: object) -> bool:
+    """Whether to resume automatically. Raises InvalidOption for anything but true or false."""
+    if not isinstance(value, bool):
+        raise InvalidOption("Resume interrupted runs automatically must be on or off")
+    return value
 
 
 def checked_video_frame_mode(value: object) -> str:
@@ -134,12 +155,15 @@ class TaggingOptionsRepository:
             video_frame_position=float(stored.get(_VIDEO_FRAME_POSITION, defaults.video_frame_position)),
             video_input=stored.get(_VIDEO_INPUT, defaults.video_input),
             proxy_quality=stored.get(_PROXY_QUALITY, defaults.proxy_quality),
+            concurrency=int(stored.get(_CONCURRENCY, defaults.concurrency)),
+            auto_resume=stored.get(_AUTO_RESUME, "1" if defaults.auto_resume else "0") == "1",
         )
 
     def update(
         self, *, max_tags: int | None = None, image_max_edge: int | None = None, threshold: object = None, model: str | None = None, clear_model: bool = False,
         video_frame_mode: object = None, video_frame_count: int | None = None, video_frame_position: object = None,
         video_input: object = None, proxy_quality: object = None,
+        concurrency: object = None, auto_resume: object = None,
     ) -> TaggingOptions:
         """Change the given options and leave the others. An empty model id, or clear_model, removes the choice.
         Raises InvalidOption, changing nothing, when any value is not allowed."""
@@ -160,6 +184,10 @@ class TaggingOptionsRepository:
             changes[_VIDEO_INPUT] = checked_video_input(video_input)
         if proxy_quality is not None:
             changes[_PROXY_QUALITY] = checked_proxy_quality(proxy_quality)
+        if concurrency is not None:
+            changes[_CONCURRENCY] = str(checked_concurrency(concurrency))
+        if auto_resume is not None:
+            changes[_AUTO_RESUME] = "1" if checked_auto_resume(auto_resume) else "0"
         chosen = checked_model(model) if model is not None else None
         if chosen is not None:
             changes[_MODEL] = chosen

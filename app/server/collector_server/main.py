@@ -37,6 +37,7 @@ from .tagging.api import build_tagging_router
 from .tagging.proposal_queue import ProposalQueue
 from .tagging.proxy_cache import ProxyCache
 from .tagging.review_queue import ReviewQueue
+from .tagging.run_manager import RunManager
 from .tagging.file_repository import FileRepository
 from .tagging.folder_repository import TaggingFolderRepository
 from .tagging.model_catalog import ModelCatalog
@@ -75,9 +76,19 @@ def create_default_app() -> FastAPI:
 
     production = build_production(db, output_root, library, pipeline.service, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client)
 
+    tagging_files, tagging_tags, tagging_options = FileRepository(db), TagRepository(db), TaggingOptionsRepository(db)
+    tagging_proxies = ProxyCache(os.path.join(os.path.dirname(os.path.abspath(db_path)), "tagging-proxies"), db)  # in the app's data folder, never beside the originals
+    tagging_proposals = ProposalQueue(db, tagging_tags, proxies=tagging_proxies)
+    tagger = Tagger(
+        tagging_files, tagging_tags, tagging_proposals, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None), tagging_proxies,
+        send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL,
+    )
+    tagging_runs = RunManager(db, tagging_options, tagger.tag, clock)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         production.queue.recover()  # nothing can still be running now; one server process only
+        tagging_runs.start_safely()  # files that were being tagged are queued again; a run that was going goes on
         async def loop() -> None:
             while True:
                 await asyncio.to_thread(scheduler.tick)
@@ -96,6 +107,7 @@ def create_default_app() -> FastAPI:
         yield
         for task in tasks:
             task.cancel()
+        await asyncio.to_thread(tagging_runs.shutdown)  # waits a few seconds at most; files still being tagged are queued again at the next start
 
     app = FastAPI(title="Short Editor", lifespan=lifespan)
     app.include_router(build_router(service, FolderBrowser(), run_service))
@@ -103,14 +115,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    tagging_files, tagging_tags, tagging_options = FileRepository(db), TagRepository(db), TaggingOptionsRepository(db)
-    tagging_proxies = ProxyCache(os.path.join(os.path.dirname(os.path.abspath(db_path)), "tagging-proxies"), db)  # in the app's data folder, never beside the originals
-    tagging_proposals = ProposalQueue(db, tagging_tags, proxies=tagging_proxies)
-    tagger = Tagger(
-        tagging_files, tagging_tags, tagging_proposals, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None), tagging_proxies,
-        send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL,
-    )
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs))
     return app
 
 

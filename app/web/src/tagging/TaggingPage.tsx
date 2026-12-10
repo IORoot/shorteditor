@@ -11,12 +11,13 @@ import { FilesCard } from './FilesCard';
 import { ProposalsCard } from './ProposalsCard';
 import { ProxyCacheCard } from './ProxyCacheCard';
 import { ReviewCard } from './ReviewCard';
+import { RunCard } from './RunCard';
 import { TagListCard } from './TagListCard';
 import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache' | 'runPreview' | 'startRun' | 'currentRun' | 'pauseRun' | 'resumeRun' | 'stopRun'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -45,6 +46,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   const [scanned, setScanned] = useState<{ id: number; message: string } | null>(null);
   const [scanningId, setScanningId] = useState<number | null>(null);
 
+  // While a run tags files, the folder counts, the Review and Proposals cards and the Files card read again.
+  const onRunProgress = () => { list.reload(); setTaggedRevision((n) => n + 1); setReviewRevision((n) => n + 1); };
+
   const add = async () => {
     const added = await change.run(() => api.addFolder(draft.trim()));
     if (added) {
@@ -69,6 +73,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   return (
     <main className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
       <h1 className="text-[30px] font-bold tracking-[-0.6px]">Tagging</h1>
+      <RunCard api={api} onProgress={onRunProgress} />
       <SectionCard title="Folders" description="The folders of videos and images to tag. Scanning a folder registers the videos and images in it and in its subfolders. Folders are only read, never changed.">
         <div className="flex flex-col gap-4">
           <div className="flex items-end gap-3">

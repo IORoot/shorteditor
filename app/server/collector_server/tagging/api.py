@@ -12,11 +12,12 @@ from collector_server.shared.clock import Clock
 from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepository, FileStatus
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
 from .model_catalog import ModelCatalog, ModelSuggestions
-from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository
+from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository, checked_concurrency
 from .proxy_cache import ProxyCache, ProxyCacheCleared, ProxyCacheStats
 from .proposal_queue import AddAsNewTag, ApprovalChoice, BadProposalCursor, ProposalNotFound, ProposalPage, ProposalQueue, RewriteTo, UseSuggestion
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .review_queue import BadCursor, NotWaitingForReview, ReviewPage, ReviewQueue
+from .run_manager import RunManager, RunPreview, RunRefused, RunView
 from .scanner import FolderMissing, FolderScanner, ScanResult
 from .tagger import Tagger, TaggingError
 
@@ -75,6 +76,8 @@ class OptionsChange(CamelModel):
     video_input: object = None  # "frames" or "proxy"; anything else is refused with a 400 when applied
     proxy_quality: object = None  # "low", "medium" or "high"; anything else is refused with a 400 when applied
     model: object = None  # text; null or empty clears the choice; leaving it out keeps it. Anything else is refused with a 400 when applied.
+    concurrency: object = None  # a whole number from 1 to 8; anything else, null included, is refused with a 400 when applied
+    auto_resume: object = None  # true or false; anything else is refused with a 400 when applied
 
 
 class ReviewTotal(CamelModel):
@@ -97,7 +100,7 @@ class OptionsView(TaggingOptions):
 
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
-    review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache,
+    review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache, runs: RunManager,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -174,6 +177,8 @@ def build_tagging_router(
 
     @router.post("/files/{file_id}/tag", response_model=FileListing)
     def tag_file(file_id: int) -> FileListing:
+        if runs.is_being_tagged(file_id):
+            raise HTTPException(status_code=409, detail="That file is being tagged by the current run")
         try:
             return tagger.tag(file_id)
         except TaggingError as error:
@@ -191,15 +196,47 @@ def build_tagging_router(
         if change.model is not None and not isinstance(change.model, str):
             raise HTTPException(status_code=400, detail="Model must be text")
         try:
+            if "concurrency" in change.model_fields_set:  # null is not "leave it": the others ignore null, but a sent concurrency must be a number
+                checked_concurrency(change.concurrency)
             options.update(
                 max_tags=change.max_tags, image_max_edge=change.image_max_edge, threshold=change.threshold, model=change.model,
                 video_frame_mode=change.video_frame_mode, video_frame_count=change.video_frame_count, video_frame_position=change.video_frame_position,
-                video_input=change.video_input, proxy_quality=change.proxy_quality,
+                video_input=change.video_input, proxy_quality=change.proxy_quality, concurrency=change.concurrency, auto_resume=change.auto_resume,
                 clear_model="model" in change.model_fields_set and change.model is None,
             )
         except InvalidOption as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return _options_view()
+
+    def _run_call(action: Callable[[], RunView]) -> RunView:
+        try:
+            return action()
+        except RunRefused as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from error
+
+    @router.get("/runs/preview", response_model=RunPreview)
+    def preview_run() -> RunPreview:
+        return runs.preview()
+
+    @router.post("/runs", response_model=RunView, status_code=201)
+    def start_run() -> RunView:
+        return _run_call(runs.start)
+
+    @router.get("/runs/current", response_model=RunView | None)
+    def current_run() -> RunView | None:
+        return runs.current()
+
+    @router.post("/runs/current/pause", response_model=RunView)
+    def pause_run() -> RunView:
+        return _run_call(runs.pause)
+
+    @router.post("/runs/current/resume", response_model=RunView)
+    def resume_run() -> RunView:
+        return _run_call(runs.resume)
+
+    @router.post("/runs/current/stop", response_model=RunView)
+    def stop_run() -> RunView:
+        return _run_call(runs.stop)
 
     @router.get("/review", response_model=ReviewPage)
     def list_review(before: str | None = None, limit: int = DEFAULT_PAGE_SIZE) -> ReviewPage:

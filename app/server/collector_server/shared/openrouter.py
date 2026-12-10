@@ -16,6 +16,10 @@ LOAD_FAILED = "Could not load the list of models from OpenRouter"
 class OpenRouterError(Exception):
     """OpenRouter could not answer, for a reason the user can read as it is."""
 
+    def __init__(self, message: str = "", *, lasting: bool = False) -> None:
+        super().__init__(message)
+        self.lasting = lasting  # the next request will fail the same way until the user changes something: the key, the model or the connection
+
 
 class OpenRouterRefused(Exception):
     """OpenRouter would not look at what was sent (HTTP 422)."""
@@ -32,12 +36,12 @@ def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str
         if error.code == 422:
             raise OpenRouterRefused() from error
         if error.code in (401, 403):
-            raise OpenRouterError("OpenRouter did not accept the key. Check it in Settings") from error
+            raise OpenRouterError("OpenRouter did not accept the key. Check it in Settings", lasting=True) from error
         if error.code == 404:
-            raise OpenRouterError(f"OpenRouter does not know the model {model}. Check the model in Settings") from error
+            raise OpenRouterError(f"OpenRouter does not know the model {model}. Check the model in Settings", lasting=True) from error
         raise OpenRouterError(f"OpenRouter answered {error.code}. Try again, or check the model in Settings") from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise OpenRouterError("Could not reach OpenRouter. Check the connection") from error
+        raise OpenRouterError("Could not reach OpenRouter. Check the connection", lasting=True) from error
     try:
         choice = reply["choices"][0]
         return str(choice["message"]["content"] or ""), str(choice.get("finish_reason") or "")

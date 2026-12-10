@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProposalsCard } from './ProposalsCard';
 import { ProxyCacheCard } from './ProxyCacheCard';
 import { TaggingPage } from './TaggingPage';
+import { fakeRunApi, makeRun } from './testing/fakeRunApi';
 import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ProxyCacheCleared, ProxyCacheStats, ProposalQuery, ProposedTag, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
@@ -14,6 +15,7 @@ function fakeApi(initial: TaggingFolder[] = []) {
     ...fakeReviewApi(),
     ...fakeProposalApi(),
     ...fakeProxyApi(),
+    ...fakeRunApi(),
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
       const folder = { id: nextId++, path, pendingCount: 0 };
@@ -70,7 +72,7 @@ function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
   return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], reviewTags: [], waitingForReview: false, stamp: null, ...extra };
 }
 
-const VIDEO_DEFAULTS = { videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50, videoInput: 'frames', proxyQuality: 'low' } as const;
+const VIDEO_DEFAULTS = { videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true } as const;
 // What a save sends in spread mode: only the field for the mode.
 const SPREAD_CHANGE = { videoInput: 'frames', videoFrameMode: 'spread', videoFrameCount: 6 } as const;
 
@@ -530,6 +532,31 @@ describe('TaggingPage tag list', () => {
       expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024, threshold: 0.6, model: null, ...SPREAD_CHANGE });
     });
 
+    it('shows the run settings with their defaults', async () => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      expect(await screen.findByLabelText('Files tagged at the same time')).toHaveValue(2);
+      expect(screen.getByRole('checkbox', { name: 'Resume interrupted runs automatically' })).toBeChecked();
+    });
+
+    it('saves a changed concurrency and auto resume, and sends them only when changed', async () => {
+      const api = fakeApi();
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Files tagged at the same time'), { target: { value: '4' } });
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Resume interrupted runs automatically' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...SPREAD_CHANGE, concurrency: 4, autoResume: false });
+      expect(screen.getByLabelText('Files tagged at the same time')).toHaveValue(4);
+      expect(screen.getByRole('checkbox', { name: 'Resume interrupted runs automatically' })).not.toBeChecked();
+    });
+
+    it.each(['0', '9', '', '2.5'])('refuses a concurrency of "%s" before saving', async (value) => {
+      render(<TaggingPage api={fakeApi()} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Files tagged at the same time'), { target: { value } });
+      expect(screen.getByText('Enter a whole number from 1 to 8')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
+    });
+
     it('shows the server message when the options are refused', async () => {
       const api = fakeApi();
       api.changeOptions.mockRejectedValueOnce(new Error('Tags per file must be between 1 and 20'));
@@ -599,7 +626,7 @@ describe('TaggingPage tag list', () => {
 
       it('shows the saved one-frame mode when the options load', async () => {
         const api = fakeApi();
-        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, videoInput: 'frames', proxyQuality: 'low', defaultModel: 'pipe/model' });
+        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true, defaultModel: 'pipe/model' });
         render(<TaggingPage api={api} browse={browse} />);
         expect(await screen.findByLabelText('Frame position (%)')).toHaveValue(80);
       });
@@ -1259,6 +1286,44 @@ describe('TaggingPage tag list', () => {
       api.files.mockResolvedValue({ files: [file(2, { kind: 'video', name: 'p.mp4', status: 'tagged', stamp: { engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings: { kind: 'video', mode: 'proxy', quality: 'low', maxHeight: 240, fps: 4 }, taggedAt: '2026-12-10T10:00:00+00:00' } })], hasMore: false });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByText('Input: low quality proxy')).toBeInTheDocument();
+    });
+  });
+});
+
+describe('Run card on the page', () => {
+  it('is the first card, above the folders', async () => {
+    render(<TaggingPage api={fakeApi()} browse={browse} />);
+    await screen.findByRole('button', { name: 'Tag now' });
+    expect(screen.getAllByRole('region')[0]).toHaveAccessibleName('Run');
+  });
+
+  describe('while a run is going', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('reads the folder counts and the files again as files are tagged', async () => {
+      const runs = fakeRunApi(makeRun({ total: 10, done: 0, queued: 10 }));
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 10 }]), ...runs };
+      render(<TaggingPage api={api} browse={browse} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const folderReads = api.folders.mock.calls.length;
+      const fileReads = api.files.mock.calls.length;
+      const reviewReads = api.reviewQueue.mock.calls.length;
+      runs.set(makeRun({ total: 10, done: 4, queued: 6 }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(api.folders.mock.calls.length).toBeGreaterThan(folderReads);
+      expect(api.files.mock.calls.length).toBeGreaterThan(fileReads);
+      expect(api.reviewQueue.mock.calls.length).toBeGreaterThan(reviewReads);
+    });
+
+    it('does not keep reading while nothing changes', async () => {
+      const runs = fakeRunApi(makeRun({ total: 10, done: 4, queued: 6 }));
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 10 }]), ...runs };
+      render(<TaggingPage api={api} browse={browse} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const folderReads = api.folders.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+      expect(api.folders.mock.calls.length).toBe(folderReads);
     });
   });
 });

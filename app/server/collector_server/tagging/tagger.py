@@ -69,9 +69,12 @@ class ModelInput:
 class TaggingError(Exception):
     """Tagging a file did not work, and the file is left as it was. The message is for the user."""
 
-    def __init__(self, message: str, *, status: int) -> None:
+    def __init__(self, message: str, *, status: int, lasting: bool = False) -> None:
         super().__init__(message)
         self.status = status  # the HTTP status the API answers with
+        # The next file will fail the same way until the user changes something (the key, the model, the offered tags or the connection),
+        # as opposed to a failure about this one file. A run pauses when several files in a row fail like this.
+        self.lasting = lasting
 
 
 class Tagger:
@@ -96,11 +99,11 @@ class Tagger:
             raise TaggingError("That file is not in the library", status=404)
         key = self._key()
         if not key:
-            raise TaggingError("Add your OpenRouter key in Settings", status=400)
+            raise TaggingError("Add your OpenRouter key in Settings", status=400, lasting=True)
         vocabulary, version = self._tags.list_with_version()
         offered = {tag.name: tag.id for tag in vocabulary if tag.offered}  # primary names only: aliases are never sent
         if not offered:
-            raise TaggingError("Add some tags offered to the AI model first", status=400)
+            raise TaggingError("Add some tags offered to the AI model first", status=400, lasting=True)
         options = self._options.get()
         succeeded = False
         try:
@@ -111,7 +114,7 @@ class Tagger:
             except OpenRouterRefused as error:
                 raise TaggingError(f"OpenRouter would not look at this {file.kind}, so it was left pending", status=422) from error
             except OpenRouterError as error:
-                raise TaggingError(str(error), status=502) from error
+                raise TaggingError(str(error), status=502, lasting=error.lasting) from error
             except (ValueError, OSError) as error:  # e.g. a reply that was not JSON; the file is left as it was
                 raise TaggingError(UNREADABLE_REPLY, status=502) from error
             parsed = model_input.parse(text, _known_names(vocabulary, self._proposals.rejected_names()))

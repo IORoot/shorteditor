@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import uuid
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from collector_server.tagging.options_repository import TaggingOptionsRepository
 from collector_server.tagging.proposal_queue import ProposalQueue
 from collector_server.tagging.proxy_cache import ProxyCache
 from collector_server.tagging.review_queue import ReviewQueue
+from collector_server.tagging.run_manager import RunManager
 from collector_server.tagging.tag_repository import TagRepository
 from collector_server.tagging.tagger import Tagger
 
@@ -57,18 +59,22 @@ class FakeSend:
 
 def make_client(
     db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None, models: ModelCatalog | None = None,
-    proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None,
+    proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None, tag: Callable[[int], object] | None = None,
 ) -> TestClient:
-    """The Tagging API over a database. proxy_folder is where proxies are kept (a new folder name in the temporary folder when not given, made only if a proxy is)."""
+    """The Tagging API over a database. proxy_folder is where proxies are kept (a new folder name in the temporary folder when not given, made only if a proxy is).
+    The run manager is on client.app.state.runs, with no threads started: tests step it by hand or start its threads themselves.
+    tag stands in for the tagger the runs use (the real tagger when not given)."""
     folders, files, tags, options = TaggingFolderRepository(db), FileRepository(db), tags or TagRepository(db), TaggingOptionsRepository(db)
     clock = SystemClock()
     ffmpeg = ffmpeg or FfmpegRunner(LocalWorker(), lambda line: None)
     proxies = ProxyCache(str(proxy_folder or os.path.join(tempfile.gettempdir(), f"proxies-{uuid.uuid4().hex}")), db)  # a folder made only when a proxy is
     proposals = ProposalQueue(db, tags, proxies=proxies)
     tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, proxies, send=send or FakeSend(), key=lambda: key, model=lambda: model)
+    runs = RunManager(db, options, tag or tagger.tag, clock, poll_seconds=0.02, shutdown_seconds=0.5)
     app = FastAPI()
+    app.state.runs = runs
     catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies))
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs))
     return TestClient(app)
 
 

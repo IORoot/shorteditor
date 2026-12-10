@@ -116,6 +116,10 @@ export interface TaggingOptions {
   videoInput: VideoInput;
   /** How small the proxy is made: low is 240 px tall at 4 frames a second, medium 360 at 6, high 480 at 8. */
   proxyQuality: ProxyQuality;
+  /** How many files a run tags at the same time, 1 to 8. A change applies to a run that is going. */
+  concurrency: number;
+  /** Whether a run that was going when the app stopped goes on by itself at the next start. When off it comes back paused. */
+  autoResume: boolean;
   /** The OpenRouter model id chosen for tagging. Null means no choice: the pipeline's model (`defaultModel`) is used. */
   model: string | null;
   /** The model used while none is chosen: the one the pipeline uses. */
@@ -206,6 +210,46 @@ export interface ProposalQuery {
 /** The place after this proposal in the list (the list is in name order), to pass as `before`. */
 export function proposalCursor(item: ProposedTag): string {
   return item.name;
+}
+
+/** Where a run is: `running` and `paused` are the active ones, and at most one run is active. */
+export type RunStatus = 'running' | 'paused' | 'stopped' | 'finished';
+
+/** What starting a run would do now. There is no cost in money: prices change, so the app does not guess them. */
+export interface RunPreview {
+  files: number;
+  images: number;
+  videos: number;
+  folders: number;
+  /** Model requests: one per file. */
+  requests: number;
+  /** Images or videos sent to the model in all, given the video options. */
+  imagesSent: number;
+}
+
+export interface RunFailure {
+  fileId: number;
+  fileName: string;
+  message: string;
+}
+
+export interface TaggingRun {
+  id: number;
+  status: RunStatus;
+  /** Why the run paused itself (or came back paused after a restart). Null when there is nothing to say. */
+  message: string | null;
+  total: number;
+  done: number;
+  failed: number;
+  skipped: number;
+  queued: number;
+  running: number;
+  /** The files tagged at the same time now. */
+  concurrency: number;
+  startedAt: string;
+  finishedAt: string | null;
+  /** The latest failed files, at most 20. */
+  failures: RunFailure[];
 }
 
 /** What can be changed: the model may be null to go back to the pipeline's model. defaultModel is read-only. */
@@ -327,6 +371,29 @@ export class TaggingApi extends HttpClient {
     return this.request<ProxyCacheCleared>(`${BASE}/proxies`, { method: 'DELETE' });
   }
 
+  /** What starting a run would do now. */
+  runPreview(): Promise<RunPreview> {
+    return this.request<RunPreview>(`${BASE}/runs/preview`);
+  }
+  /** Starts a run over the pending files of the listed folders. */
+  startRun(): Promise<TaggingRun> {
+    return this.send<TaggingRun>(`${BASE}/runs`, 'POST', {});
+  }
+  /** The run that is going or paused, else the latest one that ended, else null. */
+  currentRun(): Promise<TaggingRun | null> {
+    return this.request<TaggingRun | null>(`${BASE}/runs/current`);
+  }
+  /** Starts no new files; the ones being tagged finish and are saved. */
+  pauseRun(): Promise<TaggingRun> {
+    return this.send<TaggingRun>(`${BASE}/runs/current/pause`, 'POST', {});
+  }
+  resumeRun(): Promise<TaggingRun> {
+    return this.send<TaggingRun>(`${BASE}/runs/current/resume`, 'POST', {});
+  }
+  /** Ends the run: files not started are skipped, and the ones being tagged finish. */
+  stopRun(): Promise<TaggingRun> {
+    return this.send<TaggingRun>(`${BASE}/runs/current/stop`, 'POST', {});
+  }
   changeOptions(change: TaggingOptionsChange): Promise<TaggingOptions> {
     return this.send<TaggingOptions>(`${BASE}/options`, 'PATCH', change);
   }

@@ -4,6 +4,7 @@ import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
+import { Checkbox } from '../shared/components/ui/Checkbox';
 import { SelectField } from '../shared/components/ui/SelectField';
 import type { ProxyQuality, TaggingApi, TaggingOptions, TaggingOptionsChange, VideoFrameMode, VideoInput } from './lib/api';
 
@@ -29,6 +30,7 @@ const PROXY_QUALITY_OPTIONS: { value: ProxyQuality; label: string }[] = [
   { value: 'high', label: 'High (480 px tall, 8 frames a second)' },
 ];
 const FRAME_COUNT_RANGE = { min: 2, max: 16 };
+const CONCURRENCY_RANGE = { min: 1, max: 8 };
 
 const isWholeNumberIn = (text: string, min: number, max: number) => text.trim() !== '' && Number.isInteger(Number(text)) && Number(text) >= min && Number(text) <= max;
 
@@ -48,6 +50,8 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   const [framePosition, setFramePosition] = useState(String(saved.videoFramePosition));
   const [videoInput, setVideoInput] = useState<VideoInput>(saved.videoInput);
   const [proxyQuality, setProxyQuality] = useState<ProxyQuality>(saved.proxyQuality);
+  const [concurrency, setConcurrency] = useState(String(saved.concurrency));
+  const [autoResume, setAutoResume] = useState(saved.autoResume);
   const suggestions = useLoad(() => api.models(), [api]);
   const [justSaved, setJustSaved] = useState(false);
   const chosenModel = model.trim() === '' ? null : model.trim();
@@ -57,7 +61,9 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
     ? `${modelSaved ? 'Using' : 'Will use'} the pipeline's model${modelSaved ? '' : ' once saved'}: ${current.defaultModel}`
     : modelSaved ? `Using ${chosenModel} for tagging. Type any OpenRouter model id, or pick a suggestion.` : `Will use ${chosenModel} once saved. Type any OpenRouter model id, or pick a suggestion.`;
   const edited = maxTags !== String(current.maxTags) || imageMaxEdge !== String(current.imageMaxEdge) || threshold !== percentText(current.threshold) || chosenModel !== current.model
-    || videoInput !== current.videoInput || proxyQuality !== current.proxyQuality || frameMode !== current.videoFrameMode || frameCount !== String(current.videoFrameCount) || framePosition !== String(current.videoFramePosition);
+    || videoInput !== current.videoInput || proxyQuality !== current.proxyQuality || frameMode !== current.videoFrameMode || frameCount !== String(current.videoFrameCount) || framePosition !== String(current.videoFramePosition)
+    || concurrency !== String(current.concurrency) || autoResume !== current.autoResume;
+  const concurrencyValid = isWholeNumberIn(concurrency, CONCURRENCY_RANGE.min, CONCURRENCY_RANGE.max);
   const thresholdValid = threshold.trim() !== '' && Number.isFinite(Number(threshold)) && Number(threshold) >= 0 && Number(threshold) <= 100;
   const frameCountValid = isWholeNumberIn(frameCount, FRAME_COUNT_RANGE.min, FRAME_COUNT_RANGE.max);
   const framePositionValid = framePosition.trim() !== '' && Number.isFinite(Number(framePosition)) && Number(framePosition) >= 0 && Number(framePosition) <= 100;
@@ -66,7 +72,7 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
   // The model in use for tagging is the chosen one, else the pipeline's. It is only said not to take video when the list says so.
   const modelInUse = suggestions.state.status === 'ready' ? suggestions.state.data.models.find((m) => m.id === (chosenModel ?? current.defaultModel)) : undefined;
   const noVideoModel = videoInput === 'proxy' && modelInUse !== undefined && !modelInUse.video;
-  const valid = videoValid && thresholdValid && modelError === undefined && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
+  const valid = videoValid && thresholdValid && concurrencyValid && modelError === undefined && Number.isInteger(Number(maxTags)) && maxTags.trim() !== '' && Number.isInteger(Number(imageMaxEdge)) && imageMaxEdge.trim() !== '';
 
   // Only the settings for the chosen input are sent, and for frames only the field for the chosen mode.
   const videoChange = (): TaggingOptionsChange => {
@@ -74,10 +80,16 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
     return { videoInput, videoFrameMode: frameMode, ...(frameMode === 'spread' ? { videoFrameCount: Number(frameCount) } : { videoFramePosition: Number(framePosition) }) };
   };
 
+  // The run settings are sent only when changed, so saving other options never changes a run that is going.
+  const runChange = (): TaggingOptionsChange => ({
+    ...(concurrency !== String(current.concurrency) ? { concurrency: Number(concurrency) } : {}),
+    ...(autoResume !== current.autoResume ? { autoResume } : {}),
+  });
+
   const save = async () => {
     setJustSaved(false);
     let result: TaggingOptions | null = null;
-    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel, ...videoChange() }); });
+    const ok = await change.run(async () => { result = await api.changeOptions({ maxTags: Number(maxTags), imageMaxEdge: Number(imageMaxEdge), threshold: Number(threshold) / 100, model: chosenModel, ...videoChange(), ...runChange() }); });
     if (ok && result) {
       const done: TaggingOptions = result;
       setCurrent(done);
@@ -90,6 +102,8 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
       setFrameMode(done.videoFrameMode);
       setFrameCount(String(done.videoFrameCount));
       setFramePosition(String(done.videoFramePosition));
+      setConcurrency(String(done.concurrency));
+      setAutoResume(done.autoResume);
       setJustSaved(true);
     }
   };
@@ -180,6 +194,22 @@ function OptionsForm({ saved, api }: { saved: TaggingOptions; api: TaggingOption
           {suggestions.state.status === 'ready' ? suggestions.state.data.models.map((m) => <option key={m.id} value={m.id} label={m.name} />) : null}
         </datalist>
       </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="text-small font-semibold">Runs</legend>
+        <FormField
+          label="Files tagged at the same time"
+          type="number"
+          min={CONCURRENCY_RANGE.min}
+          max={CONCURRENCY_RANGE.max}
+          value={concurrency}
+          onChange={edit(setConcurrency)}
+          error={concurrencyValid ? undefined : `Enter a whole number from ${CONCURRENCY_RANGE.min} to ${CONCURRENCY_RANGE.max}`}
+          helper="How many files a run sends to the model at once. A change applies to a run that is going."
+          className="max-w-[320px]"
+        />
+        <Checkbox label="Resume interrupted runs automatically" checked={autoResume} onChange={(on) => { setAutoResume(on); setJustSaved(false); change.clear(); }} />
+        <p className="text-small text-text-3">When the app starts again, a run that was going carries on by itself. Turn this off to have it wait, paused, until you resume it.</p>
+      </fieldset>
       {suggestions.state.status === 'ready' && suggestions.state.data.note ? <p className="text-small text-text-3">{suggestions.state.data.note}</p> : null}
       {change.error ? <p role="alert" className="text-small text-bad">{change.error}</p> : null}
       {justSaved ? <p role="status" className="text-small text-text-3">Options saved.</p> : null}

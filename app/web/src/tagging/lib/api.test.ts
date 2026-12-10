@@ -121,4 +121,26 @@ describe('TaggingApi', () => {
     expect(await api.clearProxyCache()).toEqual({ removed: 2, bytes: 30 });
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/proxies', { method: 'DELETE' });
   });
+
+  it('reads the run preview and the current run, which may be null', async () => {
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/preview') ? { files: 2 } : null), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    expect(await api.runPreview()).toEqual({ files: 2 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/preview', undefined);
+    expect(await api.currentRun()).toBeNull();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/current', undefined);
+  });
+
+  it('starts, pauses, resumes and stops a run', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 1 }), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.startRun();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs', expect.objectContaining({ method: 'POST' }));
+    await api.pauseRun();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/current/pause', expect.objectContaining({ method: 'POST' }));
+    await api.resumeRun();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/current/resume', expect.objectContaining({ method: 'POST' }));
+    await api.stopRun();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/runs/current/stop', expect.objectContaining({ method: 'POST' }));
+  });
 });
