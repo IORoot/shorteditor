@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-Depends on: `.scratch/card-stage-settings-and-postiz-replace/spec.md`. Its code is already committed on this branch: running from any stage, the stage settings modal, the Postiz replace path and the confirm before replace. This spec reuses them and changes them only where listed in Implementation Decisions.
+Depends on: `docs/superpowers/specs/2026-12-01-card-stage-settings-and-postiz-replace-design.md`. Its code is already committed on this branch: running from any stage, the stage settings modal, the Postiz replace path and the confirm before replace. This spec reuses them and changes them only where listed in Implementation Decisions.
 
 The one external dependency is the Postiz fork changes described in that spec (the group route and the attachments route). They must be deployed to the Postiz server before a repost can replace anything.
 

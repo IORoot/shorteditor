@@ -1,13 +1,13 @@
 # Issue tracker: ask each time (local Markdown or GitHub)
 
-Specs and tickets for this repo can live in two places. Do not pick one by default. Every time a skill needs to publish a spec or tickets, ask the user which to use: **local** (markdown files in `.scratch/`) or **GitHub** (issues on `IORoot/shorteditor`). Wait for the answer before writing anything.
+Specs always go in `docs/superpowers/specs/<YYYY-MM-DD-feature-slug>-design.md`, never in the tracker, and need no question. Tickets can live in two places. Do not pick one by default. Every time a skill needs to publish tickets, ask the user which to use: **local** (markdown files in `.scratch/`) or **GitHub** (issues on `IORoot/shorteditor`). Wait for the answer before writing anything.
 
 ## Local Markdown
 
 Files live in `.scratch/`.
 
 - One feature per directory: `.scratch/<feature-slug>/`
-- The spec is `.scratch/<feature-slug>/spec.md`
+- The spec is not stored here. It lives in `docs/superpowers/specs/<YYYY-MM-DD-feature-slug>-design.md`
 - Implementation tickets are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
 - Triage state is recorded as a `Status:` line near the top of each ticket file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading

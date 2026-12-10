@@ -5,8 +5,8 @@ import { useAction } from '../../../shared/hooks/useAction';
 import { useDebouncedValue } from '../../../shared/hooks/useDebouncedValue';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import type { PipelineApi } from '../../lib/api';
-import { fromText, type Field } from '../../lib/schemaForm';
-import { addStage, moveTo, setEnabled, setSetting, titleOf } from '../../lib/steps';
+import { fieldsOf, fromText, isShown, type Field } from '../../lib/schemaForm';
+import { addStage, moveTo, setEnabled, titleOf } from '../../lib/steps';
 import type { PipelineDetail, StageInfo, StageStep, UsageItem } from '../../lib/types';
 import { ChecksPanel } from './ChecksPanel';
 import { RecentBatches } from './RecentBatches';
@@ -94,13 +94,28 @@ function Editor({ api, id, detail, initial, library, onOpen, onClose, stage }: E
   const current = index >= 0 ? rows[index] : null;
   const draftFor = (uid: number) => Object.fromEntries(Object.entries(drafts).filter(([key]) => key.startsWith(`${uid}.`)).map(([key, value]) => [key.slice(String(uid).length + 1), value]));
   const liveUids = new Set(rows.map((row) => row.uid));
-  const badNumber = Object.entries(drafts).some(([key, draft]) => draft.error !== null && liveUids.has(Number(key.split('.')[0])));
+  // a bad draft only blocks Save while its field is on screen: once another setting hides it, the last good value is what saves
+  const blocks = (key: string): boolean => {
+    const dot = key.indexOf('.');
+    const row = rows.find((item) => item.uid === Number(key.slice(0, dot)));
+    if (!row) return false;
+    const fields = fieldsOf(library.find((info) => info.key === row.step.key)?.settingsSchema ?? {});
+    const field = fields.find((item) => item.name === key.slice(dot + 1));
+    return !field || isShown(field, fields, row.step.settings);
+  };
+  const badNumber = Object.entries(drafts).some(([key, draft]) => draft.error !== null && liveUids.has(Number(key.split('.')[0])) && blocks(key));
+
+  /** One setting of the open stage. Reads the latest rows, so two settings set in one click (a size preset) both land. */
+  const patch = (name: string, value: unknown) => {
+    const uid = current?.uid;
+    setRows((all) => all.map((row) => (row.uid === uid ? { ...row, step: { ...row.step, settings: { ...row.step.settings, [name]: value } } } : row)));
+  };
 
   const onText = (field: Field, text: string) => {
     if (!current) return;
     const parsed = fromText(field, text);
     setDrafts((all) => ({ ...all, [`${current.uid}.${field.name}`]: { text, error: 'error' in parsed ? parsed.error : null } }));
-    if ('value' in parsed) update(setSetting(steps, index, field.name, parsed.value));
+    if ('value' in parsed) patch(field.name, parsed.value);
   };
   const onValue = (field: Field, value: unknown) => {
     if (!current) return;
@@ -109,7 +124,7 @@ function Editor({ api, id, detail, initial, library, onOpen, onClose, stage }: E
       delete next[`${current.uid}.${field.name}`];
       return next;
     });
-    update(setSetting(steps, index, field.name, value));
+    patch(field.name, value);
   };
 
   const add = (info: StageInfo) => {
