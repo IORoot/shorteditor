@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are local markdown files in `.scratch/<feature-slug>/`, one folder per feature. See `docs/agents/issue-tracker.md`.
+Specs live in `docs/superpowers/specs/`. Issues are local markdown files in `.scratch/<feature-slug>/`, one folder per feature. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
