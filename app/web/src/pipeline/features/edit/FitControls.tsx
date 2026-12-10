@@ -61,18 +61,54 @@ export function PresetRow({ label, presets, current, onPick }: PresetRowProps) {
   );
 }
 
-/** A wide clip (the filled bar) inside a tall frame, drawn for what each fit does to it. */
+const FRAME = <rect x="1" y="1" width="26" height="38" rx="3" />;
+const CLIP = <rect x="1" y="13" width="26" height="14" fill="currentColor" stroke="none" />;
+
+/** What each fit does to a wide clip in a tall frame. The frame outline is drawn over every one. */
+const FIT_SHAPES: Record<string, ReactNode> = {
+  // the clip is scaled up past the frame: the dashed parts are cut off
+  crop: (
+    <>
+      <rect x="-5" y="1" width="38" height="38" strokeDasharray="2 2" strokeWidth="1" opacity="0.5" />
+      <rect x="1" y="1" width="26" height="38" rx="3" fill="currentColor" fillOpacity="0.8" stroke="none" />
+    </>
+  ),
+  // the whole clip, over a blurred, enlarged copy of itself that fills the frame
+  blur: (
+    <>
+      <defs>
+        <filter id="fit-icon-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" /></filter>
+        <clipPath id="fit-icon-frame"><rect x="1" y="1" width="26" height="38" rx="3" /></clipPath>
+      </defs>
+      <g clipPath="url(#fit-icon-frame)">
+        <rect x="-4" y="-4" width="36" height="48" fill="currentColor" fillOpacity="0.55" stroke="none" filter="url(#fit-icon-blur)" />
+      </g>
+      {CLIP}
+    </>
+  ),
+  // the whole clip, with plain solid bars above and below
+  contain: (
+    <>
+      <rect x="1" y="1" width="26" height="12" rx="3" fill="currentColor" fillOpacity="0.35" stroke="none" />
+      <rect x="1" y="27" width="26" height="12" rx="3" fill="currentColor" fillOpacity="0.35" stroke="none" />
+      {CLIP}
+    </>
+  ),
+  // the clip is squashed to the frame: the dashed band is its true shape
+  stretch: (
+    <>
+      <rect x="1" y="1" width="26" height="38" rx="3" fill="currentColor" fillOpacity="0.8" stroke="none" />
+      <rect x="1" y="13" width="26" height="14" stroke="white" strokeWidth="1" strokeDasharray="2 2" />
+      <path d="M14 5v8M14 5l-3 3M14 5l3 3M14 35v-8M14 35l-3-3M14 35l3-3" stroke="white" />
+    </>
+  ),
+};
+
 function FitIcon({ value }: { value: string }) {
   return (
-    <svg width="28" height="40" viewBox="0 0 28 40" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.5">
-      {value === 'blur' ? <rect x="1" y="1" width="26" height="38" rx="3" fill="currentColor" fillOpacity="0.25" stroke="none" /> : null}
-      {value === 'contain' ? <rect x="1" y="1" width="26" height="38" rx="3" fill="currentColor" fillOpacity="0.5" stroke="none" /> : null}
-      {value === 'crop' ? <rect x="-6" y="13" width="40" height="14" fill="currentColor" fillOpacity="0.25" stroke="none" strokeDasharray="2 2" /> : null}
-      {value === 'crop' ? <rect x="1" y="1" width="26" height="38" rx="3" fill="currentColor" fillOpacity="0.8" stroke="none" /> : null}
-      {value === 'stretch' ? <rect x="1" y="1" width="26" height="38" rx="3" fill="currentColor" fillOpacity="0.8" stroke="none" /> : null}
-      {value === 'stretch' ? <path d="M7 20h14M7 20l3-3M7 20l3 3M21 20l-3-3M21 20l-3 3" stroke="white" /> : null}
-      {value === 'blur' || value === 'contain' ? <rect x="1" y="13" width="26" height="14" fill="currentColor" stroke="none" /> : null}
-      <rect x="1" y="1" width="26" height="38" rx="3" />
+    <svg width="38" height="40" viewBox="-5 0 38 40" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.5">
+      {FIT_SHAPES[value]}
+      {FRAME}
     </svg>
   );
 }
