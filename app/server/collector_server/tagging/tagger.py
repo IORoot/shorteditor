@@ -122,6 +122,8 @@ class Tagger:
         file = self._files.get(file_id)
         if file is None:
             raise TaggingError("That file is not in the library", status=404)
+        if file.missing:
+            raise TaggingError("That file is missing", status=409)
         options = self._options.get()
         if options.engine == ENGINE_APPLE:
             self._require_apple()

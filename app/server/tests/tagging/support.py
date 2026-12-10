@@ -23,6 +23,7 @@ from collector_server.tagging.apple_vision import AppleAvailability
 from collector_server.tagging.file_repository import FileRepository
 from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.shared.openrouter import VisionModel
+from collector_server.tagging.missing_files import MissingFiles
 from collector_server.tagging.model_catalog import ModelCatalog
 from collector_server.tagging.options_repository import TaggingOptionsRepository
 from collector_server.tagging.proposal_queue import ProposalQueue
@@ -98,7 +99,7 @@ def make_client(
     app.state.runs = runs
     app.state.tagger = tagger
     catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs))
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies)))
     return TestClient(app)
 
 

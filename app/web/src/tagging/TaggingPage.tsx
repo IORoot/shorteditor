@@ -17,18 +17,23 @@ import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions' | 'models' | 'engines' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache' | 'runPreview' | 'startRun' | 'currentRun' | 'pauseRun' | 'resumeRun' | 'stopRun'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'clearMissingFiles' | 'missingFilesCount' | 'options' | 'changeOptions' | 'models' | 'engines' | 'reviewQueue' | 'approveReview' | 'rejectReview' | 'approveAllReview' | 'rejectAllReview' | 'proposals' | 'approveProposal' | 'rejectProposal' | 'proxyCache' | 'clearProxyCache' | 'runPreview' | 'startRun' | 'currentRun' | 'pauseRun' | 'resumeRun' | 'stopRun'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
 /** The scan's counts in plain words, leaving out what is zero. */
 export function scanMessage(result: ScanResult): string {
+  if (!result.folderFound) return 'Folder not found; its files are marked missing.';
+  if (result.emptyFolder) return 'That folder is empty, so nothing was marked missing. If the drive is not connected, connect it and scan again.';
   const parts = [`${result.new} new`];
   if (result.moved > 0) parts.push(`${result.moved} moved or renamed`);
   parts.push(`${result.alreadyKnown} already known`);
   if (result.duplicateCopies > 0) parts.push(`${result.duplicateCopies} skipped as ${result.duplicateCopies === 1 ? 'a copy' : 'copies'}`);
   if (result.unreadable > 0) parts.push(`${result.unreadable} could not be read`);
-  return `Scan finished: ${parts.join(', ')}.`;
+  if (result.missing > 0) parts.push(`${result.missing} marked missing`);
+  if (result.foundAgain > 0) parts.push(`${result.foundAgain} found again`);
+  const note = result.incomplete ? ' Part of the folder could not be read, so no file was marked missing.' : '';
+  return `Scan finished: ${parts.join(', ')}.${note}`;
 }
 
 export function TaggingPage({ api, browse }: TaggingPageProps) {
@@ -102,6 +107,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
                     <span className="truncate font-mono text-small">{folder.path}</span>
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="text-small text-text-3">{folder.pendingCount} pending</span>
+                      {folder.missingCount > 0 ? <span className="text-small text-warn">{folder.missingCount} missing</span> : null}
                       <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void scan(folder.id)}>{scanningId === folder.id ? 'Scanning…' : 'Scan'}</Button>
                       <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void remove(folder.id)}>Remove</Button>
                     </div>
@@ -127,6 +133,7 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
         api={api}
         folders={list.state.status === 'ready' ? list.state.data : []}
         onTagged={() => { list.reload(); setTaggedRevision((n) => n + 1); }}
+        onCleared={() => { list.reload(); setTaggedRevision((n) => n + 1); setReviewRevision((n) => n + 1); setProposalRevision((n) => n + 1); }}
         reviewRevision={reviewRevision}
       />
       {picking ? (

@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
@@ -12,7 +12,7 @@ from collector_server.shared.database import Database
 from .media_files import MediaKind
 from .proposal_store import FileProposal, create_proposal_tables, replace_file_proposals
 
-FileStatus = Literal["pending", "tagged"]  # later work adds missing
+FileStatus = Literal["pending", "tagged"]  # whether a file is missing is a separate flag, so a missing file keeps its status
 PENDING: FileStatus = "pending"
 TAGGED: FileStatus = "tagged"
 FILE_STATUSES: tuple[FileStatus, ...] = (PENDING, TAGGED)
@@ -37,6 +37,12 @@ class TaggedFile(CamelModel):
     kind: MediaKind
     first_seen_at: str
     status: FileStatus
+    missing: bool  # the file could not be found where it was; it keeps its status and its tags
+
+
+class RegisteredPath(NamedTuple):
+    id: int
+    path: str
 
 
 class FileTag(CamelModel):
@@ -62,6 +68,7 @@ class FileListing(CamelModel):
     folder_path: str | None  # None when the folder has since been removed from the list
     kind: MediaKind
     status: FileStatus
+    missing: bool
     tags: list[FileTag]  # the applied tags
     review_tags: list[FileTag]  # the queued tags, waiting for the user
     waiting_for_review: bool  # whether any tag is queued, or any proposed tag is waiting
@@ -81,8 +88,12 @@ class FileRepository:
         db.execute(
             "CREATE TABLE IF NOT EXISTS tagging_files ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, fingerprint TEXT NOT NULL UNIQUE, path TEXT NOT NULL, folder_id INTEGER NOT NULL, "
-            "size INTEGER NOT NULL, kind TEXT NOT NULL, first_seen_at TEXT NOT NULL, status TEXT NOT NULL)"
+            "size INTEGER NOT NULL, kind TEXT NOT NULL, first_seen_at TEXT NOT NULL, status TEXT NOT NULL, missing INTEGER NOT NULL DEFAULT 0)"
         )
+        # A table made before files could be marked missing has no missing column; none of its files were missing.
+        if "missing" not in {row["name"] for row in db.query("PRAGMA table_info(tagging_files)")}:
+            db.execute("ALTER TABLE tagging_files ADD COLUMN missing INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE INDEX IF NOT EXISTS tagging_files_by_missing ON tagging_files (missing, folder_id)")
         # tag_id points at the tags table, which TagRepository creates, so it is not declared as a foreign key here.
         db.execute(
             "CREATE TABLE IF NOT EXISTS tagging_file_tags ("
@@ -107,10 +118,12 @@ class FileRepository:
         rows = self._db.query(_LISTING_SQL + " WHERE f.id = ?", (file_id,))
         return self._listings(rows)[0] if rows else None
 
-    def page(self, *, folder_id: int | None = None, status: FileStatus | None = None, before: int | None = None, limit: int = 50) -> FilePage:
-        """Files newest first, at most limit of them, all older than the file id `before` when given."""
+    def page(
+        self, *, folder_id: int | None = None, status: FileStatus | None = None, missing: bool | None = None, before: int | None = None, limit: int = 50,
+    ) -> FilePage:
+        """Files newest first, at most limit of them, all older than the file id `before` when given. `missing` keeps only the missing files (True) or only the others (False)."""
         conditions, params = [], []
-        for condition, value in (("f.folder_id = ?", folder_id), ("f.status = ?", status), ("f.id < ?", before)):
+        for condition, value in (("f.folder_id = ?", folder_id), ("f.status = ?", status), ("f.missing = ?", None if missing is None else int(missing)), ("f.id < ?", before)):
             if value is not None:
                 conditions.append(condition)
                 params.append(value)
@@ -159,7 +172,7 @@ class FileRepository:
         return [
             FileListing(
                 id=row["id"], name=os.path.basename(row["path"]), path=row["path"], folder_id=row["folder_id"], folder_path=row["folder_path"],
-                kind=row["kind"], status=row["status"], tags=tags.get((row["id"], APPLIED), []), review_tags=tags.get((row["id"], REVIEW), []),
+                kind=row["kind"], status=row["status"], missing=bool(row["missing"]), tags=tags.get((row["id"], APPLIED), []), review_tags=tags.get((row["id"], REVIEW), []),
                 waiting_for_review=(row["id"], REVIEW) in tags or row["id"] in proposing, stamp=stamps.get(row["id"]),
             )
             for row in rows
@@ -177,18 +190,52 @@ class FileRepository:
             )
         except sqlite3.IntegrityError as error:
             raise FileAlreadyRegistered(fingerprint) from error
-        return TaggedFile(id=int(cursor.lastrowid), fingerprint=fingerprint, path=path, folder_id=folder_id, size=size, kind=kind, first_seen_at=first_seen_at, status=PENDING)
+        return TaggedFile(id=int(cursor.lastrowid), fingerprint=fingerprint, path=path, folder_id=folder_id, size=size, kind=kind, first_seen_at=first_seen_at, status=PENDING, missing=False)
 
     def move(self, file_id: int, *, path: str, folder_id: int) -> None:
-        self._db.execute("UPDATE tagging_files SET path = ?, folder_id = ? WHERE id = ?", (path, folder_id, file_id))
+        """The file is now at this path, so it is not missing."""
+        self._db.execute("UPDATE tagging_files SET path = ?, folder_id = ?, missing = 0 WHERE id = ?", (path, folder_id, file_id))
 
     def pending_counts(self) -> dict[int, int]:
-        rows = self._db.query("SELECT folder_id, COUNT(*) AS n FROM tagging_files WHERE status = ? GROUP BY folder_id", (PENDING,))
+        """Files waiting to be tagged in each folder. A missing file cannot be tagged, so it is not counted."""
+        rows = self._db.query("SELECT folder_id, COUNT(*) AS n FROM tagging_files WHERE status = ? AND missing = 0 GROUP BY folder_id", (PENDING,))
         return {row["folder_id"]: row["n"] for row in rows}
+
+    def missing_counts(self) -> dict[int, int]:
+        rows = self._db.query("SELECT folder_id, COUNT(*) AS n FROM tagging_files WHERE missing = 1 GROUP BY folder_id")
+        return {row["folder_id"]: row["n"] for row in rows}
+
+    def missing_count(self) -> int:
+        """How many files are marked missing, in every folder, including folders no longer on the list."""
+        return self._db.query("SELECT COUNT(*) AS n FROM tagging_files WHERE missing = 1")[0]["n"]
+
+    def registered_in(self, folder_id: int) -> list[RegisteredPath]:
+        """The id and path of each file of the folder that is not already marked missing."""
+        return [RegisteredPath(row["id"], row["path"]) for row in self._db.query("SELECT id, path FROM tagging_files WHERE folder_id = ? AND missing = 0", (folder_id,))]
+
+    def mark_missing(self, file_ids: Sequence[int]) -> int:
+        """Mark these files missing, in one statement. Nothing else about them changes. Returns how many were not missing before."""
+        return self._set_missing(file_ids, missing=True)
+
+    def mark_found(self, file_ids: Sequence[int]) -> int:
+        """Clear the missing mark of these files, in one statement. Returns how many were missing before."""
+        return self._set_missing(file_ids, missing=False)
+
+    def mark_folder_missing(self, folder_id: int) -> int:
+        """Mark every file of the folder missing. Returns how many were not missing before."""
+        return self._db.execute("UPDATE tagging_files SET missing = 1 WHERE folder_id = ? AND missing = 0", (folder_id,)).rowcount
+
+    def _set_missing(self, file_ids: Sequence[int], *, missing: bool) -> int:
+        if not file_ids:
+            return 0
+        # The ids go in as one JSON list, so any number of them is one statement.
+        return self._db.execute(
+            "UPDATE tagging_files SET missing = ? WHERE missing = ? AND id IN (SELECT value FROM json_each(?))", (int(missing), int(not missing), json.dumps(list(file_ids)))
+        ).rowcount
 
 
 _LISTING_SQL = (
-    "SELECT f.id AS id, f.path AS path, f.folder_id AS folder_id, d.path AS folder_path, f.kind AS kind, f.status AS status "
+    "SELECT f.id AS id, f.path AS path, f.folder_id AS folder_id, d.path AS folder_path, f.kind AS kind, f.status AS status, f.missing AS missing "
     "FROM tagging_files f LEFT JOIN tagging_folders d ON d.id = f.folder_id"
 )
 
@@ -196,5 +243,5 @@ _LISTING_SQL = (
 def _file(row) -> TaggedFile:
     return TaggedFile(
         id=row["id"], fingerprint=row["fingerprint"], path=row["path"], folder_id=row["folder_id"], size=row["size"],
-        kind=row["kind"], first_seen_at=row["first_seen_at"], status=row["status"],
+        kind=row["kind"], first_seen_at=row["first_seen_at"], status=row["status"], missing=bool(row["missing"]),
     )

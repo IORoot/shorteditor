@@ -176,15 +176,15 @@ def test_the_folder_list_shows_pending_files_per_folder(db, tmp_path):
     assert {f["id"]: f["pendingCount"] for f in client.get("/api/tagging/folders").json()} == {first: 2, second: 0}
 
 
-def test_scanning_a_folder_that_has_gone_gives_a_plain_message(db, tmp_path):
+def test_scanning_a_folder_that_has_gone_says_the_folder_was_not_found(db, tmp_path):
     gone = tmp_path / "gone"
     gone.mkdir()
     client = make_client(db)
     folder_id = add_folder(client, gone)
     gone.rmdir()
     response = client.post(f"/api/tagging/folders/{folder_id}/scan")
-    assert response.status_code == 400
-    assert response.json()["detail"] == "That folder is no longer on disk"
+    assert response.status_code == 200  # was a 400 before files could be marked missing; the files are marked, so the scan did something
+    assert response.json()["folderFound"] is False
 
 
 def test_scanning_a_folder_that_is_not_in_the_list_is_a_404(db):
@@ -270,6 +270,15 @@ def test_a_scan_that_loses_a_race_to_register_a_file_treats_it_as_already_known(
 
         def move(self, *args, **kwargs):
             return files.move(*args, **kwargs)
+
+        def registered_in(self, *args, **kwargs):
+            return files.registered_in(*args, **kwargs)
+
+        def mark_missing(self, *args, **kwargs):
+            return files.mark_missing(*args, **kwargs)
+
+        def mark_found(self, *args, **kwargs):
+            return files.mark_found(*args, **kwargs)
 
     result = FolderScanner(BlindOnce(), SystemClock()).scan(folder)
     assert counts_of(result) == {"new": 0, "moved": 0, "alreadyKnown": 1, "duplicateCopies": 0, "unreadable": 0}

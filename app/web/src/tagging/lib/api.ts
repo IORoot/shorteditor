@@ -8,6 +8,8 @@ export interface TaggingFolder {
   path: string;
   /** Files registered from this folder that have not been tagged yet. */
   pendingCount: number;
+  /** Files registered from this folder that can no longer be found. They are not counted in `pendingCount`. */
+  missingCount: number;
 }
 
 /** What a scan of a folder found. */
@@ -18,6 +20,16 @@ export interface ScanResult {
   /** Second paths with the same contents as a file already registered; only the first is kept. */
   duplicateCopies: number;
   unreadable: number;
+  /** Files newly marked missing: registered in this folder and not found in it now. */
+  missing: number;
+  /** Files that were marked missing and are in this folder again. */
+  foundAgain: number;
+  /** False when the folder itself is not on disk (an unplugged drive, say): all its files are then marked missing. */
+  folderFound: boolean;
+  /** True when some part of the folder could not be read, so no file was marked missing. */
+  incomplete: boolean;
+  /** True when the folder has no media files at all but files are registered in it: nothing was marked missing, as its drive may not be connected. */
+  emptyFolder: boolean;
 }
 
 /** A tag on the controlled tag list. Names are in the stored form (lowercase, hyphens for spaces). */
@@ -69,6 +81,8 @@ export interface FileEntry {
   folderPath: string | null;
   kind: 'video' | 'image';
   status: FileStatus;
+  /** The file can no longer be found. It keeps its status and its tags. */
+  missing: boolean;
   /** The applied tags. */
   tags: FileTag[];
   /** Tags queued for review: below the threshold when the file was tagged, and not yet approved or rejected. */
@@ -76,6 +90,15 @@ export interface FileEntry {
   /** Whether any tag is queued for review. */
   waitingForReview: boolean;
   stamp: TaggingStamp | null;
+}
+
+export interface MissingFilesCleared {
+  removed: number;
+}
+
+export interface MissingFilesCount {
+  /** Every missing file in every folder, including folders no longer on the list: what clearing removes. */
+  count: number;
 }
 
 export interface FilePage {
@@ -86,6 +109,8 @@ export interface FilePage {
 export interface FileQuery {
   folderId?: number;
   status?: FileStatus;
+  /** True for only the missing files. */
+  missing?: boolean;
   /** Only files older than the file with this id: the id of the last file of the page before. */
   before?: number;
   limit?: number;
@@ -314,6 +339,15 @@ export class TaggingApi extends HttpClient {
     for (const [name, value] of Object.entries(query)) if (value !== undefined) params.set(name, String(value));
     const text = params.toString();
     return this.request<FilePage>(text === '' ? `${BASE}/files` : `${BASE}/files?${text}`);
+  }
+
+  /** Removes the files marked missing (those of one folder when given) from the library, with their tags. Files on disk are never touched. */
+  clearMissingFiles(folderId?: number): Promise<MissingFilesCleared> {
+    return this.request<MissingFilesCleared>(folderId === undefined ? `${BASE}/files/missing` : `${BASE}/files/missing?folderId=${folderId}`, { method: 'DELETE' });
+  }
+
+  missingFilesCount(): Promise<MissingFilesCount> {
+    return this.request<MissingFilesCount>(`${BASE}/files/missing/count`);
   }
 
   /** Sends the image to the model and stores the tags it chose. Takes several seconds. */

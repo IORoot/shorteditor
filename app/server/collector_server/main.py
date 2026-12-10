@@ -41,6 +41,7 @@ from .tagging.review_queue import ReviewQueue
 from .tagging.run_manager import RunManager
 from .tagging.file_repository import FileRepository
 from .tagging.folder_repository import TaggingFolderRepository
+from .tagging.missing_files import MissingFiles
 from .tagging.model_catalog import ModelCatalog
 from .tagging.options_repository import TaggingOptionsRepository
 from .tagging.tag_repository import TagRepository
@@ -117,7 +118,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs, MissingFiles(db, tagging_proxies)))
     return app
 
 

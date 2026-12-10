@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Literal
 
 MediaKind = Literal["video", "image"]
@@ -21,9 +21,10 @@ def media_kind(name: str) -> MediaKind | None:
     return None
 
 
-def find_media(folder: str) -> Iterator[tuple[str, MediaKind]]:
-    """The videos and images in a folder and its subfolders, in name order. Hidden files and folders, links and anything that is not a regular file are left out."""
-    for current, subfolders, names in os.walk(folder):
+def find_media(folder: str, on_error: Callable[[OSError], None] | None = None) -> Iterator[tuple[str, MediaKind]]:
+    """The videos and images in a folder and its subfolders, in name order. Hidden files and folders, links and anything that is not a regular file are left out.
+    on_error is told about each folder or file that could not be read (it is then missing from the answer); without it such things are skipped silently."""
+    for current, subfolders, names in os.walk(folder, onerror=on_error):
         subfolders[:] = sorted(name for name in subfolders if not name.startswith("."))
         for name in sorted(names):
             kind = media_kind(name)
@@ -33,5 +34,6 @@ def find_media(folder: str) -> Iterator[tuple[str, MediaKind]]:
             try:
                 if stat.S_ISREG(os.lstat(path).st_mode):
                     yield path, kind
-            except OSError:
-                continue
+            except OSError as error:
+                if on_error is not None:
+                    on_error(error)

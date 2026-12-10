@@ -10,7 +10,7 @@ def test_files_are_listed_newest_first_with_their_details(db, tmp_path):
     assert [f["id"] for f in page["files"]] == [second, first]
     assert page["files"][0] == {
         "id": second, "name": "b.mp4", "path": str(tmp_path / "b.mp4"), "folderId": 1, "folderPath": str(tmp_path),
-        "kind": "video", "status": "pending", "tags": [], "reviewTags": [], "waitingForReview": False, "stamp": None,
+        "kind": "video", "status": "pending", "missing": False, "tags": [], "reviewTags": [], "waitingForReview": False, "stamp": None,
     }
     assert page["hasMore"] is False
 

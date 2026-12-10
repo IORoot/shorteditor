@@ -19,7 +19,8 @@ from .proposal_queue import AddAsNewTag, ApprovalChoice, BadProposalCursor, Prop
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .review_queue import BadCursor, NotWaitingForReview, ReviewPage, ReviewQueue
 from .run_manager import RunManager, RunPreview, RunRefused, RunView
-from .scanner import FolderMissing, FolderScanner, ScanResult
+from .missing_files import MissingFiles, MissingFilesCleared
+from .scanner import FolderScanner, FolderUnreadable, ScanResult
 from .tagger import Tagger, TaggingError
 
 MAX_PAGE_SIZE = 200
@@ -27,7 +28,12 @@ DEFAULT_PAGE_SIZE = 50
 
 
 class FolderListing(TaggingFolder):
-    pending_count: int
+    pending_count: int  # files waiting to be tagged, not counting the missing ones
+    missing_count: int
+
+
+class MissingFilesCount(CamelModel):
+    count: int  # every missing file, which is what clearing removes, whether or not its folder is still on the list
 
 
 class NewFolder(CamelModel):
@@ -107,20 +113,21 @@ class OptionsView(TaggingOptions):
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
     review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache, runs: RunManager,
+    missing_files: MissingFiles,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
 
     @router.get("/folders", response_model=list[FolderListing])
     def list_folders() -> list[FolderListing]:
-        pending = files.pending_counts()
-        return [FolderListing(id=f.id, path=f.path, pending_count=pending.get(f.id, 0)) for f in folders.list()]
+        pending, missing = files.pending_counts(), files.missing_counts()
+        return [FolderListing(id=f.id, path=f.path, pending_count=pending.get(f.id, 0), missing_count=missing.get(f.id, 0)) for f in folders.list()]
 
     @router.post("/folders", response_model=FolderListing, status_code=201)
     def add_folder(new: NewFolder) -> FolderListing:
         try:
             added = folders.add(_checked_path(new.path))
-            return FolderListing(id=added.id, path=added.path, pending_count=0)
+            return FolderListing(id=added.id, path=added.path, pending_count=0, missing_count=0)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         except FolderAlreadyListed as error:
@@ -139,8 +146,8 @@ def build_tagging_router(
             raise HTTPException(status_code=404, detail="That folder is not in the list")
         try:
             return scanner.scan(folder)
-        except FolderMissing as error:
-            raise HTTPException(status_code=400, detail="That folder is no longer on disk") from error
+        except FolderUnreadable as error:
+            raise HTTPException(status_code=400, detail=f"That folder could not be read ({error.reason}), so nothing was marked missing") from error
 
     def _tag_call(action: Callable[[], Tag]) -> Tag:
         try:
@@ -173,13 +180,24 @@ def build_tagging_router(
     def remove_alias(tag_id: int, alias: str) -> Tag:
         return _tag_call(lambda: tags.remove_alias(tag_id, alias))
 
+    # Before any route with a file id in its path, so "missing" is never taken for one.
+    @router.delete("/files/missing", response_model=MissingFilesCleared)
+    def clear_missing_files(folder_id: int | None = Query(None, alias="folderId")) -> MissingFilesCleared:
+        return missing_files.clear(folder_id)
+
+    @router.get("/files/missing/count", response_model=MissingFilesCount)
+    def count_missing_files() -> MissingFilesCount:
+        return MissingFilesCount(count=files.missing_count())
+
     @router.get("/files", response_model=FilePage)
-    def list_files(folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, before: int | None = None, limit: int = DEFAULT_PAGE_SIZE) -> FilePage:
+    def list_files(
+        folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, missing: bool | None = None, before: int | None = None, limit: int = DEFAULT_PAGE_SIZE,
+    ) -> FilePage:
         if status is not None and status not in FILE_STATUSES:
             raise HTTPException(status_code=400, detail=f"Status must be one of: {', '.join(FILE_STATUSES)}")
         if not 1 <= limit <= MAX_PAGE_SIZE:
             raise HTTPException(status_code=400, detail=f"Limit must be between 1 and {MAX_PAGE_SIZE}")
-        return files.page(folder_id=folder_id, status=cast(FileStatus | None, status), before=before, limit=limit)
+        return files.page(folder_id=folder_id, status=cast(FileStatus | None, status), missing=missing, before=before, limit=limit)
 
     @router.post("/files/{file_id}/tag", response_model=FileListing)
     def tag_file(file_id: int) -> FileListing:

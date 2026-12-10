@@ -18,13 +18,13 @@ function fakeApi(initial: TaggingFolder[] = []) {
     ...fakeRunApi(),
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
-      const folder = { id: nextId++, path, pendingCount: 0 };
+      const folder = { id: nextId++, path, pendingCount: 0, missingCount: 0 };
       folders = [...folders, folder];
       return folder;
     }),
     scanFolder: vi.fn(async (id: number): Promise<ScanResult> => {
       folders = folders.map((f) => (f.id === id ? { ...f, pendingCount: f.pendingCount + 3 } : f));
-      return { new: 3, moved: 0, alreadyKnown: 0, duplicateCopies: 0, unreadable: 0 };
+      return { new: 3, moved: 0, alreadyKnown: 0, duplicateCopies: 0, unreadable: 0, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false };
     }),
     removeFolder: vi.fn(async (id: number) => {
       folders = folders.filter((f) => f.id !== id);
@@ -69,7 +69,7 @@ function fakeProxyApi(initial: ProxyCacheStats = { count: 0, bytes: 0 }) {
 }
 
 function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
-  return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], reviewTags: [], waitingForReview: false, stamp: null, ...extra };
+  return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', missing: false, tags: [], reviewTags: [], waitingForReview: false, stamp: null, ...extra };
 }
 
 const VIDEO_DEFAULTS = { engine: 'ai', videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true } as const;
@@ -80,6 +80,8 @@ function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxT
   let current = options;
   return {
     files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
+    clearMissingFiles: vi.fn(async (_folderId?: number) => ({ removed: 0 })),
+    missingFilesCount: vi.fn(async () => ({ count: 0 })),
     tagFile: vi.fn(async (id: number): Promise<FileEntry> => file(id, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })),
     models: vi.fn(async (): Promise<ModelSuggestions> => ({ models: [{ id: 'vendor/vision', name: 'Vendor Vision', video: true }, { id: 'other/seer', name: 'Other Seer', video: false }], note: null })),
     options: vi.fn(async () => current),
@@ -146,7 +148,7 @@ describe('TaggingPage', () => {
   });
 
   it('lists the saved folders', async () => {
-    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4 }])} browse={browse} />);
+    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4, missingCount: 0 }])} browse={browse} />);
     const items = await screen.findAllByRole('listitem');
     expect(items.map((li) => li.textContent)).toEqual(['/Volumes/a0 pendingScanRemove', '/Volumes/b4 pendingScanRemove']);
   });
@@ -177,7 +179,7 @@ describe('TaggingPage', () => {
   });
 
   it('removes a folder from the list', async () => {
-    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4 }]);
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4, missingCount: 0 }]);
     render(<TaggingPage api={api} browse={browse} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove /Volumes/a' }));
     await waitFor(() => expect(folderList().queryByText('/Volumes/a')).not.toBeInTheDocument());
@@ -200,13 +202,13 @@ describe('TaggingPage', () => {
   });
 
   it('shows the pending count for each folder', async () => {
-    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 12 }])} browse={browse} />);
+    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 12, missingCount: 0 }])} browse={browse} />);
     expect(await screen.findByText('12 pending')).toBeInTheDocument();
     expect(screen.getByText('0 pending')).toBeInTheDocument();
   });
 
   it('scans a folder, shows Scanning while it runs, then the result and the new pending count', async () => {
-    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]);
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]);
     let finish: (result: ScanResult) => void = () => {};
     api.scanFolder.mockImplementationOnce(() => new Promise<ScanResult>((resolve) => { finish = resolve; }));
     render(<TaggingPage api={api} browse={browse} />);
@@ -214,23 +216,23 @@ describe('TaggingPage', () => {
     expect(await screen.findByRole('button', { name: 'Scan /Volumes/a' })).toHaveTextContent('Scanning…');
     expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toBeDisabled();
     expect(api.scanFolder).toHaveBeenCalledWith(1);
-    api.folders.mockImplementationOnce(async () => [{ id: 1, path: '/Volumes/a', pendingCount: 5 }]);
-    finish({ new: 5, moved: 0, alreadyKnown: 2, duplicateCopies: 0, unreadable: 0 });
+    api.folders.mockImplementationOnce(async () => [{ id: 1, path: '/Volumes/a', pendingCount: 5, missingCount: 0 }]);
+    finish({ new: 5, moved: 0, alreadyKnown: 2, duplicateCopies: 0, unreadable: 0, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false });
     expect(await screen.findByText('Scan finished: 5 new, 2 already known.')).toBeInTheDocument();
     expect(await screen.findByText('5 pending')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toHaveTextContent('Scan');
   });
 
   it('mentions moved files, copies and unreadable files in the scan result', async () => {
-    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]);
-    api.scanFolder.mockResolvedValueOnce({ new: 0, moved: 2, alreadyKnown: 1, duplicateCopies: 1, unreadable: 3 });
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]);
+    api.scanFolder.mockResolvedValueOnce({ new: 0, moved: 2, alreadyKnown: 1, duplicateCopies: 1, unreadable: 3, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false });
     render(<TaggingPage api={api} browse={browse} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByText('Scan finished: 0 new, 2 moved or renamed, 1 already known, 1 skipped as a copy, 3 could not be read.')).toBeInTheDocument();
   });
 
   it('shows a plain message when the folder has gone and leaves the list usable', async () => {
-    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]);
+    const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]);
     api.scanFolder.mockRejectedValueOnce(new Error('That folder is no longer on disk'));
     render(<TaggingPage api={api} browse={browse} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
@@ -394,7 +396,7 @@ describe('TaggingPage tag list', () => {
   });
 
   describe('Files card', () => {
-    const folders: TaggingFolder[] = [{ id: 1, path: '/Volumes/a', pendingCount: 2 }, { id: 2, path: '/Volumes/b', pendingCount: 0 }];
+    const folders: TaggingFolder[] = [{ id: 1, path: '/Volumes/a', pendingCount: 2, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 0, missingCount: 0 }];
 
     function pageApi(files: FileEntry[]) {
       const api = { ...fakeApi(folders), ...fakeFileApi(files) };
@@ -882,7 +884,7 @@ describe('TaggingPage tag list', () => {
     const queueList = () => screen.findByRole('list', { name: 'Review queue' });
 
     function reviewPageApi(items: ReviewItem[], files: FileEntry[] = []) {
-      return { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi(files), ...fakeReviewApi(items) };
+      return { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]), ...fakeFileApi(files), ...fakeReviewApi(items) };
     }
 
     it('says so when nothing is waiting for review', async () => {
@@ -1017,14 +1019,14 @@ describe('TaggingPage tag list', () => {
 
   describe('Files card queued tags', () => {
     it('shows queued tags apart from applied ones, with the words to review', async () => {
-      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }], reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }], reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
       render(<TaggingPage api={api} browse={browse} />);
       const tags = within(await screen.findByRole('list', { name: 'Tags of clip-1.jpg' }));
       expect(tags.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['balance 90%', 'rail 40% to review']);
     });
 
     it('does not say "No tags fitted" when only queued tags exist', async () => {
-      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]), ...fakeFileApi([file(1, { status: 'tagged', reviewTags: [{ name: 'rail', confidence: 0.4 }], waitingForReview: true })]) };
       render(<TaggingPage api={api} browse={browse} />);
       await screen.findByText('rail 40% to review');
       expect(screen.queryByText('No tags fitted')).not.toBeInTheDocument();
@@ -1037,7 +1039,7 @@ describe('TaggingPage tag list', () => {
     const proposalList = () => screen.findByRole('list', { name: 'Proposed tags' });
 
     function proposalPageApi(items: ProposedTag[], files: FileEntry[] = []) {
-      return { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeTagApi([balance, rail]), ...fakeFileApi(files), ...fakeProposalApi(items) };
+      return { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]), ...fakeTagApi([balance, rail]), ...fakeFileApi(files), ...fakeProposalApi(items) };
     }
     const wording = proposedTag('balancing-on-a-rail', { suggestedPrimaryId: 7, suggestedPrimaryName: 'balance', fileCount: 3, confidence: 0.82, examples: ['a.jpg', 'b.jpg', 'c.jpg'] });
 
@@ -1308,7 +1310,7 @@ describe('TaggingPage tag list', () => {
   });
 
   describe('Proxy cache card', () => {
-    const cachePageApi = (stats: ProxyCacheStats) => ({ ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }]), ...fakeFileApi([file(1, { kind: 'video', name: 'run.mp4' })]), ...fakeProxyApi(stats) });
+    const cachePageApi = (stats: ProxyCacheStats) => ({ ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, missingCount: 0 }]), ...fakeFileApi([file(1, { kind: 'video', name: 'run.mp4' })]), ...fakeProxyApi(stats) });
 
     it('says how many proxies are kept and their size', async () => {
       render(<TaggingPage api={cachePageApi({ count: 3, bytes: 5 * 1024 * 1024 })} browse={browse} />);
@@ -1401,7 +1403,7 @@ describe('Run card on the page', () => {
 
     it('reads the folder counts and the files again as files are tagged', async () => {
       const runs = fakeRunApi(makeRun({ total: 10, done: 0, queued: 10 }));
-      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 10 }]), ...runs };
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 10, missingCount: 0 }]), ...runs };
       render(<TaggingPage api={api} browse={browse} />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       const folderReads = api.folders.mock.calls.length;
@@ -1416,12 +1418,185 @@ describe('Run card on the page', () => {
 
     it('does not keep reading while nothing changes', async () => {
       const runs = fakeRunApi(makeRun({ total: 10, done: 4, queued: 6 }));
-      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 10 }]), ...runs };
+      const api = { ...fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 10, missingCount: 0 }]), ...runs };
       render(<TaggingPage api={api} browse={browse} />);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       const folderReads = api.folders.mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
       expect(api.folders.mock.calls.length).toBe(folderReads);
+    });
+  });
+});
+
+describe('Missing files', () => {
+  const SCAN: ScanResult = { new: 0, moved: 0, alreadyKnown: 2, duplicateCopies: 0, unreadable: 0, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false };
+
+  /** A page with files, some missing, and a folder list that goes down as the missing files are cleared. */
+  function missingApi(missingCount: number, files: FileEntry[] = [file(2, { name: 'gone.mp4', kind: 'video', missing: true }), file(1)], removedFolderMissing = 0) {
+    let orphans = removedFolderMissing; // missing files of a folder no longer on the list: counted by the server, in no folder row
+    let folders: TaggingFolder[] = [{ id: 1, path: '/Volumes/a', pendingCount: 1, missingCount }, { id: 2, path: '/Volumes/b', pendingCount: 0, missingCount: 0 }];
+    return {
+      ...fakeApi(),
+      ...fakeFileApi(files),
+      folders: vi.fn(async () => folders),
+      missingFilesCount: vi.fn(async () => ({ count: folders.reduce((sum, f) => sum + f.missingCount, 0) + orphans })),
+      clearMissingFiles: vi.fn(async (_folderId?: number) => {
+        const removed = folders.reduce((sum, f) => sum + f.missingCount, 0) + orphans;
+        orphans = 0;
+        folders = folders.map((f) => ({ ...f, missingCount: 0 }));
+        return { removed };
+      }),
+    };
+  }
+
+  it('shows how many files are missing in a folder, only when there are some', async () => {
+    render(<TaggingPage api={missingApi(3)} browse={browse} />);
+    await screen.findByRole('list', { name: 'Tagging folders' });
+    const rows = within(screen.getByRole('list', { name: 'Tagging folders' })).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('3 missing');
+    expect(rows[1]).not.toHaveTextContent('missing');
+  });
+
+  it('marks a missing file with a Missing badge and does not offer to tag it', async () => {
+    render(<TaggingPage api={missingApi(1)} browse={browse} />);
+    const list = await screen.findByRole('list', { name: 'Files' });
+    const rows = within(list).getAllByRole('listitem').filter((li) => li.closest('ul') === list);
+    expect(within(rows[0]).getByText('Missing')).toBeInTheDocument();
+    expect(within(rows[0]).getByRole('button', { name: /gone\.mp4/ })).toBeDisabled();
+    expect(within(rows[1]).queryByText('Missing')).not.toBeInTheDocument();
+    expect(within(rows[1]).getByRole('button', { name: 'Tag clip-1.jpg' })).toBeEnabled();
+  });
+
+  it('keeps the tags of a missing file on show', async () => {
+    const api = missingApi(1, [file(2, { name: 'gone.mp4', status: 'tagged', missing: true, tags: [{ name: 'balance', confidence: 0.9 }] })]);
+    render(<TaggingPage api={api} browse={browse} />);
+    expect(await screen.findByRole('list', { name: 'Tags of gone.mp4' })).toHaveTextContent('balance 90%');
+  });
+
+  it('can show only the missing files', async () => {
+    const api = missingApi(1);
+    render(<TaggingPage api={api} browse={browse} />);
+    await screen.findByText('gone.mp4');
+    fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'missing' } });
+    await waitFor(() => expect(api.files).toHaveBeenLastCalledWith({ folderId: undefined, status: undefined, missing: true }));
+  });
+
+  it('says in the scan result that files were marked missing or found again', async () => {
+    const api = missingApi(0);
+    api.scanFolder.mockResolvedValueOnce({ ...SCAN, missing: 2, foundAgain: 1 });
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByText('Scan finished: 0 new, 2 already known, 2 marked missing, 1 found again.')).toBeInTheDocument();
+  });
+
+  it('says plainly when the folder was not found and its files are marked missing', async () => {
+    const api = missingApi(0);
+    api.scanFolder.mockResolvedValueOnce({ ...SCAN, folderFound: false, missing: 4 });
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByText('Folder not found; its files are marked missing.')).toBeInTheDocument();
+  });
+
+  it('says plainly when the folder was empty, so nothing was marked missing', async () => {
+    const api = missingApi(0);
+    api.scanFolder.mockResolvedValueOnce({ ...SCAN, alreadyKnown: 0, emptyFolder: true });
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByText('That folder is empty, so nothing was marked missing. If the drive is not connected, connect it and scan again.')).toBeInTheDocument();
+  });
+
+  it('says when a part of the folder could not be read, so no file was marked missing', async () => {
+    const api = missingApi(0);
+    api.scanFolder.mockResolvedValueOnce({ ...SCAN, incomplete: true });
+    render(<TaggingPage api={api} browse={browse} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
+    expect(await screen.findByText(/Part of the folder could not be read, so no file was marked missing/)).toBeInTheDocument();
+  });
+
+  describe('Clear missing files', () => {
+    it('cannot be used when no file is missing', async () => {
+      render(<TaggingPage api={missingApi(0, [file(1)])} browse={browse} />);
+      await screen.findByText('clip-1.jpg');
+      expect(screen.getByRole('button', { name: 'Clear missing files' })).toBeDisabled();
+    });
+
+    it('asks first, in plain words, and keeps everything when cancelled', async () => {
+      const api = missingApi(12);
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear missing files' }));
+      const dialog = screen.getByRole('dialog', { name: 'Clear missing files' });
+      expect(dialog).toHaveTextContent('Remove 12 missing files from the list? Their tags are removed from the library. Nothing on disk is touched.');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(api.clearMissingFiles).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog', { name: 'Clear missing files' })).not.toBeInTheDocument();
+    });
+
+    it('counts every missing file, including those of a folder no longer on the list, in the line and the dialog', async () => {
+      const api = missingApi(2, undefined, 3);
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText(/5 files are missing/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear missing files' }));
+      expect(screen.getByRole('dialog', { name: 'Clear missing files' })).toHaveTextContent('Remove 5 missing files from the list?');
+      expect(screen.getByText('2 missing')).toBeInTheDocument();  // the folder row keeps its own count
+    });
+
+    it('can clear when only a removed folder had missing files', async () => {
+      const api = missingApi(0, [file(1)], 4);
+      render(<TaggingPage api={api} browse={browse} />);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Clear missing files' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Clear missing files' }));
+      expect(screen.getByRole('dialog', { name: 'Clear missing files' })).toHaveTextContent('Remove 4 missing files from the list?');
+    });
+
+    it('keeps the last count on screen while it is read again', async () => {
+      const api = missingApi(2);
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByText('2 missing')).toBeInTheDocument();
+      expect(await screen.findByText(/2 files are missing/)).toBeInTheDocument();
+      await waitFor(() => expect(api.missingFilesCount).toHaveBeenCalledTimes(2));  // when the page opened, and when the folders came in
+      let release: (value: { count: number }) => void = () => {};
+      api.missingFilesCount.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; })).mockResolvedValue({ count: 7 });
+      api.folders.mockResolvedValue([{ id: 1, path: '/Volumes/a', pendingCount: 1, missingCount: 7 }, { id: 2, path: '/Volumes/b', pendingCount: 0, missingCount: 0 }]);  // the scan changes the folder's count
+      fireEvent.click(screen.getByRole('button', { name: 'Scan /Volumes/a' }));
+      await waitFor(() => expect(api.missingFilesCount).toHaveBeenCalledTimes(3));
+      expect(screen.getByText(/2 files are missing/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear missing files' })).toBeEnabled();
+      await act(async () => { release({ count: 7 }); });
+      expect(await screen.findByText(/7 files are missing/)).toBeInTheDocument();
+    });
+
+    it('says "file" for one', async () => {
+      render(<TaggingPage api={missingApi(1)} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear missing files' }));
+      expect(screen.getByRole('dialog', { name: 'Clear missing files' })).toHaveTextContent('Remove 1 missing file from the list?');
+    });
+
+    it('removes them once confirmed and reads the folders and files again', async () => {
+      const api = missingApi(2);
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear missing files' }));
+      const filesBefore = api.files.mock.calls.length;
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Clear missing files' })).getByRole('button', { name: 'Remove missing files' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Clear missing files' })).not.toBeInTheDocument());
+      expect(api.clearMissingFiles).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByText('2 missing')).not.toBeInTheDocument());
+      expect(api.files.mock.calls.length).toBeGreaterThan(filesBefore);
+      expect(screen.getByRole('button', { name: 'Clear missing files' })).toBeDisabled();
+    });
+
+    it('is busy while clearing, and shows the message when it fails', async () => {
+      const api = missingApi(2);
+      let fail: (error: Error) => void = () => {};
+      api.clearMissingFiles.mockImplementationOnce(() => new Promise<{ removed: number }>((_resolve, reject) => { fail = reject; }));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear missing files' }));
+      const dialog = screen.getByRole('dialog', { name: 'Clear missing files' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove missing files' }));
+      expect(await within(dialog).findByRole('button', { name: 'Removing…' })).toBeDisabled();
+      await act(async () => { fail(new Error('The database is locked')); });
+      expect(await screen.findByRole('alert')).toHaveTextContent('The database is locked');
+      expect(screen.queryByRole('dialog', { name: 'Clear missing files' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear missing files' })).toBeEnabled();
     });
   });
 });

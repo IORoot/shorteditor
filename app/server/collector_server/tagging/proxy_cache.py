@@ -109,6 +109,13 @@ class ProxyCache:
     def discard(self, fingerprint: str, quality: str) -> None:
         _remove(self.path_for(fingerprint, quality))
 
+    def discard_all(self, fingerprints: Iterable[str]) -> None:
+        """Remove the proxies (every quality) of the files with these fingerprints. Never raises because a file could not be removed."""
+        with self._lock:
+            for fingerprint in fingerprints:
+                for quality in PROXY_QUALITIES:
+                    _remove(self.path_for(fingerprint, quality))
+
     def release_if_settled(self, file_ids: Iterable[int]) -> None:
         """Remove the proxies (every quality) of those files that have nothing waiting for review: no queued tag and no proposed tag.
         Never raises because a file could not be removed."""

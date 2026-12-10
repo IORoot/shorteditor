@@ -22,8 +22,8 @@ ITEM_STATES: tuple[ItemState, ...] = (ITEM_QUEUED, ITEM_RUNNING, ITEM_DONE, ITEM
 
 PENDING = "pending"  # a file's status before it is tagged (file_repository.PENDING, written out here so SQL and Python agree on one place)
 
-# The one rule for which files a run (and its preview) covers: pending files in a folder that is on the Tagging folder list now.
-_FILES_TO_TAG = f"FROM tagging_files f JOIN tagging_folders d ON d.id = f.folder_id WHERE f.status = '{PENDING}'"
+# The one rule for which files a run (and its preview) covers: pending files that are not missing, in a folder that is on the Tagging folder list now.
+_FILES_TO_TAG = f"FROM tagging_files f JOIN tagging_folders d ON d.id = f.folder_id WHERE f.status = '{PENDING}' AND f.missing = 0"
 
 
 class RunAlreadyGoing(Exception):

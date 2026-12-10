@@ -4,10 +4,10 @@ import { TaggingApi } from './api';
 describe('TaggingApi', () => {
   it('lists, adds and removes folders', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
-      init?.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify([{ id: 1, path: '/a', pendingCount: 0 }]), { status: 200 }),
+      init?.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify([{ id: 1, path: '/a', pendingCount: 0, missingCount: 0 }]), { status: 200 }),
     );
     const api = new TaggingApi(fetchMock);
-    expect(await api.folders()).toEqual([{ id: 1, path: '/a', pendingCount: 0 }]);
+    expect(await api.folders()).toEqual([{ id: 1, path: '/a', pendingCount: 0, missingCount: 0 }]);
     await api.addFolder('/a');
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/folders', expect.objectContaining({ method: 'POST', body: JSON.stringify({ path: '/a' }) }));
     await api.removeFolder(1);
@@ -15,7 +15,7 @@ describe('TaggingApi', () => {
   });
 
   it('scans a folder', async () => {
-    const result = { new: 1, moved: 0, alreadyKnown: 0, duplicateCopies: 0, unreadable: 0 };
+    const result = { new: 1, moved: 0, alreadyKnown: 0, duplicateCopies: 0, unreadable: 0, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(result), { status: 200 }));
     expect(await new TaggingApi(fetchMock).scanFolder(3)).toEqual(result);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/folders/3/scan', expect.objectContaining({ method: 'POST' }));
@@ -55,6 +55,23 @@ describe('TaggingApi', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?folderId=2&status=tagged&before=9&limit=20', undefined);
     await api.files({ folderId: undefined, status: 'pending' });
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?status=pending', undefined);
+  });
+
+  it('lists only missing files, and clears the missing files of all folders or one', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === 'DELETE' ? { removed: 4 } : { files: [], hasMore: false }), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.files({ missing: true });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?missing=true', undefined);
+    expect(await api.clearMissingFiles()).toEqual({ removed: 4 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files/missing', { method: 'DELETE' });
+    await api.clearMissingFiles(3);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files/missing?folderId=3', { method: 'DELETE' });
+  });
+
+  it('reads how many files are missing in all folders', async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ count: 6 }), { status: 200 }));
+    expect(await new TaggingApi(fetchMock).missingFilesCount()).toEqual({ count: 6 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files/missing/count', undefined);
   });
 
   it('tags a file and reads and changes the options', async () => {
