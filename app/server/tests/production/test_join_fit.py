@@ -27,6 +27,7 @@ def test_join_schema_offers_size_presets_and_fit_options():
     options = {o["value"]: o["label"] for o in props["fit"]["options"]}
     assert options == {"crop": "Fill", "blur": "Blur", "contain": "Fit", "stretch": "Stretch"}
     assert all(o["caption"] for o in props["fit"]["options"])
+    assert props["barColor"]["widget"] == "color"
     assert props["barColor"]["showWhen"] == {"field": "fit", "equals": "contain"}
 
 

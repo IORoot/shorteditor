@@ -42,7 +42,7 @@ class JoinSettings(CamelModel):
     height: int = Field(1920, ge=16, le=7680, multiple_of=2, title="Height (pixels)", description="Every clip is shaped to this height.", json_schema_extra={"presets": _SIZE_PRESETS})
     fps: int = Field(30, ge=1, le=120, title="Frame rate", description="Frames per second in the joined video.")
     fit: Literal["crop", "blur", "contain", "stretch"] = Field("crop", title="Fit", description="How a clip that is not the frame's shape is fitted to it.", json_schema_extra={"options": _FIT_OPTIONS})
-    bar_color: str = Field("#000000", pattern=r"^#[0-9A-Fa-f]{6}$", title="Bar colour", description="The colour of the bars around a clip that is fitted to the frame.", json_schema_extra={"showWhen": {"field": "fit", "equals": "contain"}})
+    bar_color: str = Field("#000000", pattern=r"^#[0-9A-Fa-f]{6}$", title="Bar colour", description="The colour of the bars around a clip that is fitted to the frame.", json_schema_extra={"widget": "color", "showWhen": {"field": "fit", "equals": "contain"}})
     loudness: bool = Field(True, title="Level the loudness", description="Evens out the volume between clips.")
 
 

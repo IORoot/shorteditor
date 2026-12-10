@@ -21,7 +21,7 @@ A pipeline is the list of stages that turns folders of clips into one finished v
 | Order clips | **Order by, Direction, Random seed**; fallback when a clip has no capture time (use created date or name) |
 | Limit length | **Max length (seconds), When over the limit (ask me, drop shortest, keep first)**; trim from the end or the start |
 | Detect action (AI) | **Model, Prompt**; frames per second; padding before and after each action; merge actions closer than N seconds; drop actions shorter than N seconds; reuse saved results so a re-run doesn't call the AI again |
-| Join in order | **Width, Height, FPS, Fit (crop or blurred background)**; transition between clips (cut or crossfade, length in seconds); loudness levelling on or off |
+| Join in order | **Width, Height (with size presets: Portrait, Landscape, Square, Portrait 4:5), FPS, Fit (Fill, Blur, Fit or Stretch), Bar colour (only for Fit)**; transition between clips (cut or crossfade, length in seconds); loudness levelling on or off |
 | FFmpeg (optional) | Run on (each clip or joined video); **FFmpeg options** (raw text, with `{input}` and `{output}` placeholders); keep audio on or off |
 | Render output | **FPS, Audio bitrate, Max size (MB), File name**; preset (social 9:16 1080×1920, or custom); video quality |
 
