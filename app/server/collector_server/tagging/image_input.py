@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+import base64
+import os
+import tempfile
+
+from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
+
+
+class ImageUnreadable(Exception):
+    """The image could not be opened or converted."""
+
+
+def resized_jpeg_data_url(ffmpeg: FfmpegRunner, path: str, max_edge: int) -> str:
+    """The image as a JPEG data URL whose longest edge is at most max_edge. An image already that small keeps its size.
+
+    The resized copy exists only in a temporary folder that is deleted before this returns."""
+    if not os.path.isfile(path):
+        raise ImageUnreadable(path)
+    with tempfile.TemporaryDirectory(prefix="tagging-") as folder:
+        target = os.path.join(folder, "image.jpg")
+        # Bounding both edges by max_edge keeps the shape, and never grows an image that is already smaller.
+        scale = f"scale=w='min(iw,{max_edge})':h='min(ih,{max_edge})':force_original_aspect_ratio=decrease"
+        try:
+            ffmpeg.run(["-i", f"file:{path}", "-vf", scale, "-frames:v", "1", "-q:v", "3", target])
+            with open(target, "rb") as handle:
+                data = handle.read()
+        except (FfmpegError, OSError) as error:
+            raise ImageUnreadable(path) from error
+    return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")

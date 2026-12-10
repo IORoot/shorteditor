@@ -7,11 +7,13 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
+import { FilesCard } from './FilesCard';
 import { TagListCard } from './TagListCard';
+import { TaggingOptionsCard } from './TaggingOptionsCard';
 import type { ScanResult, TaggingApi } from './lib/api';
 
 export interface TaggingPageProps {
-  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias'>;
+  api: Pick<TaggingApi, 'folders' | 'addFolder' | 'removeFolder' | 'scanFolder' | 'tags' | 'addTag' | 'changeTag' | 'addAlias' | 'removeAlias' | 'files' | 'tagFile' | 'options' | 'changeOptions'>;
   browse: (path?: string) => Promise<BrowseResult>;
 }
 
@@ -98,6 +100,8 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
         </div>
       </SectionCard>
       <TagListCard api={api} />
+      <TaggingOptionsCard api={api} />
+      <FilesCard api={api} folders={list.state.status === 'ready' ? list.state.data : []} onTagged={list.reload} />
       {picking ? (
         <FolderPicker
           startPath={draft}

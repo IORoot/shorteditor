@@ -28,12 +28,17 @@ from .pipeline.wiring import build_pipeline
 from .settings.app_settings import OPENROUTER_KEY, OPENROUTER_MODEL, AppSettings, build_settings_router
 from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
+from .shared import openrouter
+from .shared.ffmpeg import FfmpegRunner
+from .shared.worker import LocalWorker
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage
 from .tagging.api import build_tagging_router
 from .tagging.file_repository import FileRepository
 from .tagging.folder_repository import TaggingFolderRepository
+from .tagging.options_repository import TaggingOptionsRepository
 from .tagging.tag_repository import TagRepository
+from .tagging.tagger import Tagger
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
@@ -94,7 +99,12 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), TagRepository(db), clock))
+    tagging_files, tagging_tags, tagging_options = FileRepository(db), TagRepository(db), TaggingOptionsRepository(db)
+    tagger = Tagger(
+        tagging_files, tagging_tags, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None),
+        send=openrouter.send, key=lambda: app_settings.get(OPENROUTER_KEY), model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL,
+    )
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock))
     return app
 
 

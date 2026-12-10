@@ -7,17 +7,12 @@ from fastapi.testclient import TestClient
 
 from collector_server.shared.clock import SystemClock
 from collector_server.tagging import scanner
-from collector_server.tagging.api import build_tagging_router
 from collector_server.tagging.file_repository import FileRepository
 from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.tagging.tag_repository import TagRepository
+
+from .support import make_client
 from collector_server.tagging.scanner import FolderScanner
-
-
-def make_client(db) -> TestClient:
-    app = FastAPI()
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), TagRepository(db), SystemClock()))
-    return TestClient(app)
 
 
 def add_folder(client, path) -> int:

@@ -44,4 +44,27 @@ describe('TaggingApi', () => {
     await api.removeAlias(4, 'café');
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/tags/4/aliases/caf%C3%A9', { method: 'DELETE' });
   });
+
+  it('lists files with only the given filters in the query', async () => {
+    const page = { files: [], hasMore: false };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(page), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    expect(await api.files()).toEqual(page);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files', undefined);
+    await api.files({ folderId: 2, status: 'tagged', before: 9, limit: 20 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?folderId=2&status=tagged&before=9&limit=20', undefined);
+    await api.files({ folderId: undefined, status: 'pending' });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?status=pending', undefined);
+  });
+
+  it('tags a file and reads and changes the options', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.tagFile(7);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files/7/tag', expect.objectContaining({ method: 'POST' }));
+    await api.options();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/options', undefined);
+    await api.changeOptions({ maxTags: 3 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/options', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ maxTags: 3 }) }));
+  });
 });

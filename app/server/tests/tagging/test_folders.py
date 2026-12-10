@@ -4,16 +4,11 @@ from fastapi.testclient import TestClient
 from collector_server.main import create_default_app
 from collector_server.shared.clock import SystemClock
 from collector_server.shared.database import Database
-from collector_server.tagging.api import build_tagging_router
 from collector_server.tagging.file_repository import FileRepository
 from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.tagging.tag_repository import TagRepository
 
-
-def make_client(db: Database) -> TestClient:
-    app = FastAPI()
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), TagRepository(db), SystemClock()))
-    return TestClient(app)
+from .support import make_client
 
 
 def test_the_list_starts_empty(db):

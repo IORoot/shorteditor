@@ -6,18 +6,12 @@ from fastapi.testclient import TestClient
 
 from collector_server.shared.clock import SystemClock
 from collector_server.shared.database import Database
-from collector_server.tagging.api import build_tagging_router
 from collector_server.tagging.file_repository import FileRepository
 from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.tagging.tag_repository import TagRepository
+from .support import make_client
 
 TAGS = "/api/tagging/tags"
-
-
-def make_client(db: Database) -> TestClient:
-    app = FastAPI()
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), TagRepository(db), SystemClock()))
-    return TestClient(app)
 
 
 def add(client: TestClient, name: str, **extra):
@@ -329,14 +323,11 @@ def test_the_repository_returns_the_list_and_version_from_one_read(db):
 def test_the_list_endpoint_reads_the_pair_in_one_call(db):
     repository = TagRepository(db)
     repository.create("rail")
-    app = FastAPI()
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), FileRepository(db), repository, SystemClock()))
-
     def refuse(*_args, **_kwargs):
         raise AssertionError("the list and the version must come from list_with_version")
 
     repository.list = refuse  # type: ignore[method-assign]
     repository.vocabulary_version = refuse  # type: ignore[method-assign]
-    body = TestClient(app).get(TAGS).json()
+    body = make_client(db, tags=repository).get(TAGS).json()
     assert body["vocabularyVersion"] == 1
     assert [t["name"] for t in body["tags"]] == ["rail"]

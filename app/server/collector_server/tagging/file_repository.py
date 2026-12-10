@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
-from typing import Literal
+from typing import Any, Literal
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
 from .media_files import MediaKind
 
-FileStatus = Literal["pending"]  # later work adds tagged and missing
+FileStatus = Literal["pending", "tagged"]  # later work adds missing
 PENDING: FileStatus = "pending"
+TAGGED: FileStatus = "tagged"
+FILE_STATUSES: tuple[FileStatus, ...] = (PENDING, TAGGED)
 
 
 class FileAlreadyRegistered(Exception):
@@ -27,6 +31,38 @@ class TaggedFile(CamelModel):
     status: FileStatus
 
 
+class FileTag(CamelModel):
+    name: str
+    confidence: float
+
+
+class TaggingStamp(CamelModel):
+    """How a file's tags were made, so later work can tell which files are out of date."""
+
+    engine: str
+    model: str
+    vocabulary_version: int
+    input_settings: dict[str, Any]
+    tagged_at: str
+
+
+class FileListing(CamelModel):
+    id: int
+    name: str
+    path: str
+    folder_id: int
+    folder_path: str | None  # None when the folder has since been removed from the list
+    kind: MediaKind
+    status: FileStatus
+    tags: list[FileTag]
+    stamp: TaggingStamp | None
+
+
+class FilePage(CamelModel):
+    files: list[FileListing]
+    has_more: bool
+
+
 class FileRepository:
     """The files registered from Tagging folders, each identified by its fingerprint."""
 
@@ -37,6 +73,71 @@ class FileRepository:
             "id INTEGER PRIMARY KEY AUTOINCREMENT, fingerprint TEXT NOT NULL UNIQUE, path TEXT NOT NULL, folder_id INTEGER NOT NULL, "
             "size INTEGER NOT NULL, kind TEXT NOT NULL, first_seen_at TEXT NOT NULL, status TEXT NOT NULL)"
         )
+        # tag_id points at the tags table, which TagRepository creates, so it is not declared as a foreign key here.
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS tagging_file_tags ("
+            "file_id INTEGER NOT NULL REFERENCES tagging_files(id), tag_id INTEGER NOT NULL, confidence REAL NOT NULL, PRIMARY KEY (file_id, tag_id))"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS tagging_stamps ("
+            "file_id INTEGER PRIMARY KEY REFERENCES tagging_files(id), engine TEXT NOT NULL, model TEXT NOT NULL, "
+            "vocabulary_version INTEGER NOT NULL, input_settings TEXT NOT NULL, tagged_at TEXT NOT NULL)"
+        )
+
+    def get(self, file_id: int) -> TaggedFile | None:
+        rows = self._db.query("SELECT * FROM tagging_files WHERE id = ?", (file_id,))
+        return _file(rows[0]) if rows else None
+
+    def listing(self, file_id: int) -> FileListing | None:
+        rows = self._db.query(_LISTING_SQL + " WHERE f.id = ?", (file_id,))
+        return self._listings(rows)[0] if rows else None
+
+    def page(self, *, folder_id: int | None = None, status: FileStatus | None = None, before: int | None = None, limit: int = 50) -> FilePage:
+        """Files newest first, at most limit of them, all older than the file id `before` when given."""
+        conditions, params = [], []
+        for condition, value in (("f.folder_id = ?", folder_id), ("f.status = ?", status), ("f.id < ?", before)):
+            if value is not None:
+                conditions.append(condition)
+                params.append(value)
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        rows = self._db.query(f"{_LISTING_SQL}{where} ORDER BY f.id DESC LIMIT ?", (*params, limit + 1))
+        return FilePage(files=self._listings(rows[:limit]), has_more=len(rows) > limit)
+
+    def replace_tags(self, file_id: int, tags: list[tuple[int, float]], stamp: TaggingStamp) -> None:
+        """Make these the file's tags and stamp, dropping any it had before, and mark it tagged, all in one transaction."""
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM tagging_file_tags WHERE file_id = ?", (file_id,))
+            conn.executemany("INSERT INTO tagging_file_tags (file_id, tag_id, confidence) VALUES (?, ?, ?)", [(file_id, tag_id, confidence) for tag_id, confidence in tags])
+            conn.execute(
+                "INSERT OR REPLACE INTO tagging_stamps (file_id, engine, model, vocabulary_version, input_settings, tagged_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (file_id, stamp.engine, stamp.model, stamp.vocabulary_version, json.dumps(stamp.input_settings, sort_keys=True), stamp.tagged_at),
+            )
+            conn.execute("UPDATE tagging_files SET status = ? WHERE id = ?", (TAGGED, file_id))
+
+    def _listings(self, rows: list[sqlite3.Row]) -> list[FileListing]:
+        ids = [row["id"] for row in rows]
+        marks = ",".join("?" * len(ids))
+        tags: dict[int, list[FileTag]] = {}
+        stamps: dict[int, TaggingStamp] = {}
+        if ids:
+            for row in self._db.query(
+                "SELECT ft.file_id AS file_id, n.name AS name, ft.confidence AS confidence FROM tagging_file_tags ft "
+                f"JOIN tag_names n ON n.tag_id = ft.tag_id AND n.is_primary = 1 WHERE ft.file_id IN ({marks}) ORDER BY ft.confidence DESC, n.name",
+                ids,
+            ):
+                tags.setdefault(row["file_id"], []).append(FileTag(name=row["name"], confidence=row["confidence"]))
+            for row in self._db.query(f"SELECT * FROM tagging_stamps WHERE file_id IN ({marks})", ids):
+                stamps[row["file_id"]] = TaggingStamp(
+                    engine=row["engine"], model=row["model"], vocabulary_version=row["vocabulary_version"],
+                    input_settings=json.loads(row["input_settings"]), tagged_at=row["tagged_at"],
+                )
+        return [
+            FileListing(
+                id=row["id"], name=os.path.basename(row["path"]), path=row["path"], folder_id=row["folder_id"], folder_path=row["folder_path"],
+                kind=row["kind"], status=row["status"], tags=tags.get(row["id"], []), stamp=stamps.get(row["id"]),
+            )
+            for row in rows
+        ]
 
     def find(self, fingerprint: str) -> TaggedFile | None:
         rows = self._db.query("SELECT * FROM tagging_files WHERE fingerprint = ?", (fingerprint,))
@@ -58,6 +159,12 @@ class FileRepository:
     def pending_counts(self) -> dict[int, int]:
         rows = self._db.query("SELECT folder_id, COUNT(*) AS n FROM tagging_files WHERE status = ? GROUP BY folder_id", (PENDING,))
         return {row["folder_id"]: row["n"] for row in rows}
+
+
+_LISTING_SQL = (
+    "SELECT f.id AS id, f.path AS path, f.folder_id AS folder_id, d.path AS folder_path, f.kind AS kind, f.status AS status "
+    "FROM tagging_files f LEFT JOIN tagging_folders d ON d.id = f.folder_id"
+)
 
 
 def _file(row) -> TaggedFile:

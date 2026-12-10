@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import struct
+import subprocess
+import zlib
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from collector_server.shared.clock import SystemClock
+from collector_server.shared.ffmpeg import FfmpegRunner
+from collector_server.shared.worker import LocalWorker
+from collector_server.tagging.api import build_tagging_router
+from collector_server.tagging.file_repository import FileRepository
+from collector_server.tagging.folder_repository import TaggingFolderRepository
+from collector_server.tagging.options_repository import TaggingOptionsRepository
+from collector_server.tagging.tag_repository import TagRepository
+from collector_server.tagging.tagger import Tagger
+
+
+class FakeSend:
+    """Stands in for the OpenRouter client: records each request and answers with the text it was given."""
+
+    def __init__(self, answer: str = "[]", error: Exception | None = None, finish: str = "stop") -> None:
+        self.answer = answer
+        self.error = error
+        self.finish = finish
+        self.calls: list[tuple[str, list[dict], str]] = []
+
+    def __call__(self, model: str, messages: list[dict], key: str) -> tuple[str, str]:
+        self.calls.append((model, messages, key))
+        if self.error:
+            raise self.error
+        return self.answer, self.finish
+
+    def prompt_text(self) -> str:
+        return self.calls[-1][1][0]["content"][0]["text"]
+
+    def image_url(self) -> str:
+        return self.calls[-1][1][0]["content"][1]["image_url"]["url"]
+
+
+def make_client(db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None) -> TestClient:
+    folders, files, tags, options = TaggingFolderRepository(db), FileRepository(db), tags or TagRepository(db), TaggingOptionsRepository(db)
+    clock = SystemClock()
+    ffmpeg = FfmpegRunner(LocalWorker(), lambda line: None)
+    tagger = Tagger(files, tags, options, clock, ffmpeg, send=send or FakeSend(), key=lambda: key, model=lambda: model)
+    app = FastAPI()
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock))
+    return TestClient(app)
+
+
+def write_png(path: Path, width: int, height: int) -> Path:
+    """A real PNG of one flat colour, made without any image library."""
+    row = b"\x00" + b"\x20\x80\xc0" * width
+    raw = zlib.compress(row * height)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", raw) + chunk(b"IEND", b""))
+    return path
+
+
+def convert(source: Path, target: Path) -> Path:
+    """The same picture in another format, made with the local ffmpeg."""
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-frames:v", "1", str(target)], check=True)
+    return target
+
+
+def register(db, folder: Path, name: str, kind: str = "image", fingerprint: str | None = None) -> int:
+    """A registered file, as a scan would leave it."""
+    folders = TaggingFolderRepository(db)
+    existing = [f for f in folders.list() if f.path == str(folder)]
+    folder_id = existing[0].id if existing else folders.add(str(folder)).id
+    added = FileRepository(db).add(
+        fingerprint=fingerprint or f"fp-{name}", path=str(folder / name), folder_id=folder_id, size=1, kind=kind, first_seen_at="2026-12-10T10:00:00+00:00"  # type: ignore[arg-type]
+    )
+    return added.id

@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaggingPage } from './TaggingPage';
-import type { ScanResult, Tag, TagList, TaggingFolder } from './lib/api';
+import type { FileEntry, FilePage, FileQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
   let nextId = 100;
   return {
     ...fakeTagApi(),
+    ...fakeFileApi(),
     folders: vi.fn(async () => folders),
     addFolder: vi.fn(async (path: string) => {
       const folder = { id: nextId++, path, pendingCount: 0 };
@@ -48,6 +49,20 @@ function fakeTagApi(initial: Tag[] = [], initialVersion = 0) {
   };
 }
 
+function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
+  return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', tags: [], stamp: null, ...extra };
+}
+
+function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024 }) {
+  let current = options;
+  return {
+    files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
+    tagFile: vi.fn(async (id: number): Promise<FileEntry> => file(id, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })),
+    options: vi.fn(async () => current),
+    changeOptions: vi.fn(async (change: Partial<TaggingOptions>) => (current = { ...current, ...change })),
+  };
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => { resolve = r; });
@@ -55,6 +70,9 @@ function deferred<T>() {
 }
 
 const browse = vi.fn();
+
+/** The folder list only: a folder's path also appears as a choice in the Files card's folder filter. */
+const folderList = () => within(screen.getByRole('list', { name: 'Tagging folders' }));
 
 describe('TaggingPage', () => {
   it('says so when no folder has been added', async () => {
@@ -75,7 +93,8 @@ describe('TaggingPage', () => {
     expect(screen.getByRole('button', { name: 'Add folder' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Folder path'), { target: { value: '  /Volumes/new  ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
-    expect(await screen.findByText('/Volumes/new')).toBeInTheDocument();
+    await screen.findByRole('list', { name: 'Tagging folders' });
+    expect(folderList().getByText('/Volumes/new')).toBeInTheDocument();
     expect(api.addFolder).toHaveBeenCalledWith('/Volumes/new');
     expect(screen.getByLabelText('Folder path')).toHaveValue('');
   });
@@ -96,9 +115,9 @@ describe('TaggingPage', () => {
     const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4 }]);
     render(<TaggingPage api={api} browse={browse} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove /Volumes/a' }));
-    await waitFor(() => expect(screen.queryByText('/Volumes/a')).not.toBeInTheDocument());
+    await waitFor(() => expect(folderList().queryByText('/Volumes/a')).not.toBeInTheDocument());
     expect(api.removeFolder).toHaveBeenCalledWith(1);
-    expect(screen.getByText('/Volumes/b')).toBeInTheDocument();
+    expect(folderList().getByText('/Volumes/b')).toBeInTheDocument();
   });
 
   it('fills the field from the folder picker', async () => {
@@ -307,5 +326,116 @@ describe('TaggingPage tag list', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByText('rail')).not.toBeInTheDocument();
     expect(screen.getByText('vault')).toBeInTheDocument();
+  });
+
+  describe('Files card', () => {
+    const folders: TaggingFolder[] = [{ id: 1, path: '/Volumes/a', pendingCount: 2 }, { id: 2, path: '/Volumes/b', pendingCount: 0 }];
+
+    function pageApi(files: FileEntry[]) {
+      const api = { ...fakeApi(folders), ...fakeFileApi(files) };
+      return api;
+    }
+
+    it('lists files with their kind, status, tags with confidence and folder', async () => {
+      const api = pageApi([
+        file(2, { kind: 'video', name: 'run.mp4' }),
+        file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }, { name: 'rail', confidence: 0.45 }] }),
+      ]);
+      render(<TaggingPage api={api} browse={browse} />);
+      const list = await screen.findByRole('list', { name: 'Files' });
+      const rows = within(list).getAllByRole('listitem').filter((li) => li.closest('ul') === list);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toHaveTextContent('run.mp4');
+      expect(rows[0]).toHaveTextContent('video');
+      expect(rows[1]).toHaveTextContent('clip-1.jpg');
+      expect(rows[1]).toHaveTextContent('tagged');
+      expect(within(screen.getByRole('list', { name: 'Tags of clip-1.jpg' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['balance 90%', 'rail 45%']);
+      expect(rows[1]).toHaveTextContent('/Volumes/a');
+    });
+
+    it('says so when there are no files', async () => {
+      render(<TaggingPage api={pageApi([])} browse={browse} />);
+      expect(await screen.findByText(/No files here yet/)).toBeInTheDocument();
+    });
+
+    it('tags a pending image, showing Tagging while it runs, then its tags, and reads the pending counts again', async () => {
+      const api = pageApi([file(1)]);
+      const pending = deferred<FileEntry>();
+      api.tagFile.mockImplementationOnce(() => pending.promise);
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag clip-1.jpg' }));
+      expect(await screen.findByRole('button', { name: 'Tag clip-1.jpg' })).toHaveTextContent('Tagging…');
+      expect(screen.getByRole('button', { name: 'Tag clip-1.jpg' })).toBeDisabled();
+      const callsBefore = api.folders.mock.calls.length;
+      pending.resolve(file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] }));
+      expect(await screen.findByText('balance 90%')).toBeInTheDocument();
+      expect(api.tagFile).toHaveBeenCalledWith(1);
+      expect(screen.getByRole('button', { name: 'Tag again clip-1.jpg' })).toBeEnabled();
+      await waitFor(() => expect(api.folders.mock.calls.length).toBeGreaterThan(callsBefore));
+    });
+
+    it('shows the plain message when tagging fails and keeps the file pending', async () => {
+      const api = pageApi([file(1)]);
+      api.tagFile.mockRejectedValueOnce(new Error('Add your OpenRouter key in Settings'));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Tag clip-1.jpg' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Add your OpenRouter key in Settings');
+      expect(screen.getByRole('button', { name: 'Tag clip-1.jpg' })).toBeEnabled();
+      expect(screen.queryByRole('list', { name: 'Tags of clip-1.jpg' })).not.toBeInTheDocument();
+    });
+
+    it('disables the Tag button for a video with the reason as its title', async () => {
+      render(<TaggingPage api={pageApi([file(3, { kind: 'video', name: 'run.mp4' })])} browse={browse} />);
+      const button = await screen.findByRole('button', { name: 'Tag run.mp4' });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('title', 'Video tagging is not available yet');
+    });
+
+    it('loads more files after the last one shown, and hides the button when there are no more', async () => {
+      const api = pageApi([]);
+      api.files.mockImplementation(async (query: FileQuery = {}) =>
+        query.before === undefined ? { files: [file(3), file(2)], hasMore: true } : { files: [file(1)], hasMore: false },
+      );
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      expect(await screen.findByText('clip-1.jpg')).toBeInTheDocument();
+      expect(api.files).toHaveBeenLastCalledWith({ folderId: undefined, status: undefined, before: 2 });
+      expect(screen.getByText('clip-3.jpg')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    });
+
+    it('filters by folder and by status', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await screen.findByText('clip-1.jpg');
+      fireEvent.change(screen.getByLabelText('Filter by folder'), { target: { value: '2' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith({ folderId: 2, status: undefined }));
+      fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'tagged' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith({ folderId: 2, status: 'tagged' }));
+    });
+  });
+
+  describe('Tagging options card', () => {
+    it('shows the saved options and saves a change', async () => {
+      const api = fakeApi();
+      render(<TaggingPage api={api} browse={browse} />);
+      expect(await screen.findByLabelText('Tags per file')).toHaveValue(5);
+      expect(screen.getByLabelText('Image longest edge (px)')).toHaveValue(1024);
+      const save = screen.getByRole('button', { name: 'Save options' });
+      expect(save).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Tags per file'), { target: { value: '3' } });
+      fireEvent.click(save);
+      expect(await screen.findByText('Options saved.')).toBeInTheDocument();
+      expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 3, imageMaxEdge: 1024 });
+    });
+
+    it('shows the server message when the options are refused', async () => {
+      const api = fakeApi();
+      api.changeOptions.mockRejectedValueOnce(new Error('Tags per file must be between 1 and 20'));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Tags per file'), { target: { value: '99' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Tags per file must be between 1 and 20');
+    });
   });
 });

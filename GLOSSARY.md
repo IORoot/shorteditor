@@ -34,7 +34,7 @@
 
 **Registered file**: a video or image that a scan of a Tagging folder has found and recorded, with its fingerprint, current path and status. Scans include subfolders and skip hidden files.
 
-**Pending file**: a registered file that has not been tagged yet. Every file starts pending. The Tagging tab shows each folder's pending count.
+**Pending file**: a registered file that has not been tagged yet. Every file starts pending, and a file whose tagging failed or was refused stays pending. The Tagging tab shows each folder's pending count.
 
 **Tag**: an entry on the Tagging tab's controlled tag list, with a primary name, optional aliases and an "offered to the AI model" flag. The list is flat: there are no parents or tree. A name is lowercase letters and digits (any script) joined by single hyphens, at most 40 characters; typing spaces or capitals is fine, as "Balance Beam" is stored as "balance-beam". A name is unique across all primary names and aliases. Names starting with `apple-` are reserved for labels imported from Apple's classifier, so hand-made tags and aliases cannot use them.
 
@@ -42,5 +42,12 @@
 
 **Offered to the AI model**: a tag's flag for whether the model is shown the tag as an option when it tags a file. On by default for hand-made tags.
 
-**Vocabulary version**: a single number kept in the database that goes up by one each time a change could alter what the model is asked or how its answers are rewritten: adding a tag, renaming a tag, adding or removing an alias, or changing an offered flag. Saving unchanged values does not change it. Later work will record it with each file's tags to show which files were tagged with an older vocabulary.
+**Vocabulary version**: a single number kept in the database that goes up by one each time a change could alter what the model is asked or how its answers are rewritten: adding a tag, renaming a tag, adding or removing an alias, or changing an offered flag. Saving unchanged values does not change it. The tagging stamp records it with each file's tags, to show which files were tagged with an older vocabulary.
 
+**Tagged file**: a registered file whose tags have been made, with status `tagged`. A tagged file can carry no tags when the model found none that fit. Tagging a file again replaces its tags and its tagging stamp together.
+
+**Tagging stamp**: the record kept with a tagged file's tags of how they were made: the engine (`openrouter`), the model id used, the vocabulary version at the time, the input settings as JSON (for an image: the kind `image` and the `maxEdge` it was resized to) and when. Later work compares it with the current settings to tell which files are out of date.
+
+**File tag**: a tag applied to a file, stored with a confidence from 0 to 1. For an image the confidence is the model's own score. A file keeps at most the tagging option "tags per file" (default 5), best first.
+
+**Tagging options**: the small set of settings on the Tagging tab, kept in the database: tags per file (default 5) and image longest edge (default 1024 pixels). The model and the OpenRouter key come from Settings, not from here.

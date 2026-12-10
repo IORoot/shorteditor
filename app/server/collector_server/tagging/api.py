@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from typing import cast
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.clock import Clock
 
-from .file_repository import FileRepository
+from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepository, FileStatus
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
+from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository
 from .tag_repository import InvalidTagName, Tag, TagNameClash, TagNotFound, TagRepository
 from .scanner import FolderMissing, FolderScanner, ScanResult
+from .tagger import Tagger, TaggingError
+
+MAX_PAGE_SIZE = 200
+DEFAULT_PAGE_SIZE = 50
 
 
 class FolderListing(TaggingFolder):
@@ -55,7 +61,14 @@ class NewAlias(CamelModel):
     alias: str = ""
 
 
-def build_tagging_router(folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, clock: Clock) -> APIRouter:
+class OptionsChange(CamelModel):
+    max_tags: int | None = None
+    image_max_edge: int | None = None
+
+
+def build_tagging_router(
+    folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock
+) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
 
@@ -120,5 +133,31 @@ def build_tagging_router(folders: TaggingFolderRepository, files: FileRepository
     @router.delete("/tags/{tag_id}/aliases/{alias}", response_model=Tag)
     def remove_alias(tag_id: int, alias: str) -> Tag:
         return _tag_call(lambda: tags.remove_alias(tag_id, alias))
+
+    @router.get("/files", response_model=FilePage)
+    def list_files(folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, before: int | None = None, limit: int = DEFAULT_PAGE_SIZE) -> FilePage:
+        if status is not None and status not in FILE_STATUSES:
+            raise HTTPException(status_code=400, detail=f"Status must be one of: {', '.join(FILE_STATUSES)}")
+        if not 1 <= limit <= MAX_PAGE_SIZE:
+            raise HTTPException(status_code=400, detail=f"Limit must be between 1 and {MAX_PAGE_SIZE}")
+        return files.page(folder_id=folder_id, status=cast(FileStatus | None, status), before=before, limit=limit)
+
+    @router.post("/files/{file_id}/tag", response_model=FileListing)
+    def tag_file(file_id: int) -> FileListing:
+        try:
+            return tagger.tag(file_id)
+        except TaggingError as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from error
+
+    @router.get("/options", response_model=TaggingOptions)
+    def get_options() -> TaggingOptions:
+        return options.get()
+
+    @router.patch("/options", response_model=TaggingOptions)
+    def change_options(change: OptionsChange) -> TaggingOptions:
+        try:
+            return options.update(max_tags=change.max_tags, image_max_edge=change.image_max_edge)
+        except InvalidOption as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
 
     return router

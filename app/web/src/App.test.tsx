@@ -65,7 +65,7 @@ describe('App sections', () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Tagging' }));
-    expect(await screen.findByText('/Volumes/Footage')).toBeInTheDocument();
+    expect(await within(await screen.findByRole('list', { name: 'Tagging folders' })).findByText('/Volumes/Footage')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tagging' })).toHaveAttribute('aria-current', 'page');
   });
 
