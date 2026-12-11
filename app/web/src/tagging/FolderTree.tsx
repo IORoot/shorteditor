@@ -1,19 +1,20 @@
-import { ChevronDown, ChevronRight, Folder, ScanSearch, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, Plus, ScanSearch, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { useLoad } from '../shared/hooks/useLoad';
-import type { BrowseEntry, BrowseResult } from '../shared/lib/types';
+import type { BrowseResult } from '../shared/lib/types';
 import type { TaggingFolder } from './lib/api';
 
 export interface FolderTreeProps {
   folders: TaggingFolder[];
-  /** Lists the folders on disk under a path, as the folder picker does. */
+  /** Lists the folders on disk under a path, as the folder browser does. With no path it gives the top level the tree starts at. */
   browse: (path?: string) => Promise<BrowseResult>;
-  /** The folder whose files the centre shows, or null for every folder. */
+  /** The added folder whose files the centre shows, or null for every folder. */
   selectedId: number | null;
   onSelect: (id: number | null) => void;
+  onAdd: (path: string) => void;
   scanningId: number | null;
-  /** True while another change to the folder list or a scan is running: Scan and Remove wait. */
+  /** True while another change to the folder list or a scan is running: Add, Scan and Remove wait. */
   actionsDisabled: boolean;
   onScan: (id: number) => void;
   onRemove: (id: number) => void;
@@ -21,127 +22,128 @@ export interface FolderTreeProps {
   scanned: { id: number; message: string } | null;
 }
 
-/** The explorer: the library at the top, then each added folder as a root that expands to the folders on disk under it. */
-export function FolderTree({ folders, browse, selectedId, onSelect, scanningId, actionsDisabled, onScan, onRemove, scanned }: FolderTreeProps) {
+/** Whether a path is the ancestor itself or lies somewhere under it. Compared by whole path segments. */
+function isWithin(path: string, ancestor: string): boolean {
+  return path === ancestor || path.startsWith(ancestor.endsWith('/') ? ancestor : `${ancestor}/`);
+}
+
+/** How a folder on disk stands with the list: added itself, inside an added folder, or neither. Matched by path. */
+function statusOf(path: string, folders: TaggingFolder[]): { kind: 'added'; folder: TaggingFolder } | { kind: 'included' } | { kind: 'none' } {
+  const own = folders.find((folder) => folder.path === path);
+  if (own) return { kind: 'added', folder: own };
+  if (folders.some((folder) => isWithin(path, folder.path))) return { kind: 'included' };
+  return { kind: 'none' };
+}
+
+/** The added folders that the browser's top level does not lead to. Each is shown as a root of its own, so none is lost; a folder inside another of them is reached through it. */
+function unreachedRoots(folders: TaggingFolder[], topPaths: string[]): TaggingFolder[] {
+  return folders.filter((folder) =>
+    !topPaths.some((top) => isWithin(folder.path, top))
+    && !folders.some((other) => other.path !== folder.path && isWithin(folder.path, other.path)));
+}
+
+/** The explorer: one tree of folders on disk, starting at the browser's top level. Added folders are highlighted and can be scanned or removed; folders inside them are included; any other folder can be added. */
+export function FolderTree(props: FolderTreeProps) {
+  const top = useLoad(() => props.browse(), []);
+  // Nothing is drawn until the top level is read, so no row is drawn twice; if it cannot be read, the added folders still show.
+  const entries = top.state.status === 'ready' ? top.state.data.entries : [];
+  const roots = unreachedRoots(props.folders, entries.map((entry) => entry.path));
   return (
     <div aria-label="Folder tree" className="flex min-w-0 flex-col gap-2">
-      <button
-        type="button"
-        aria-pressed={selectedId === null}
-        onClick={() => onSelect(null)}
-        className={`rounded-lg px-3 py-2 text-left text-small font-semibold hover:bg-fill-2 ${selectedId === null ? 'bg-primary/10' : ''}`}
-      >
-        All folders
-      </button>
-      <ul aria-label="Tagging folders" className="flex min-w-0 flex-col gap-1">
-        {folders.map((folder) => (
-          <RootFolder
-            key={folder.id}
-            folder={folder}
-            browse={browse}
-            selected={folder.id === selectedId}
-            onSelect={onSelect}
-            scanning={scanningId === folder.id}
-            actionsDisabled={actionsDisabled}
-            onScan={onScan}
-            onRemove={onRemove}
-            scanned={scanned?.id === folder.id ? scanned.message : null}
-          />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-interface RootFolderProps {
-  folder: TaggingFolder;
-  browse: (path?: string) => Promise<BrowseResult>;
-  selected: boolean;
-  onSelect: (id: number | null) => void;
-  scanning: boolean;
-  actionsDisabled: boolean;
-  onScan: (id: number) => void;
-  onRemove: (id: number) => void;
-  scanned: string | null;
-}
-
-function RootFolder({ folder, browse, selected, onSelect, scanning, actionsDisabled, onScan, onRemove, scanned }: RootFolderProps) {
-  const [open, setOpen] = useState(false);
-  return (
-    <li className={`flex min-w-0 flex-col gap-1 rounded-lg px-3 py-2 ${selected ? 'bg-primary/10' : 'bg-fill-2'}`}>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <Button
-            variant="ghost"
-            aria-label={`${open ? 'Collapse' : 'Expand'} ${folder.path}`}
-            aria-expanded={open}
-            icon={open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-            onClick={() => setOpen((value) => !value)}
-          />
-          <button
-            type="button"
-            aria-pressed={selected}
-            onClick={() => onSelect(folder.id)}
-            className="min-w-0 break-all text-left font-mono text-small font-semibold hover:underline"
-          >
-            {folder.path}
-          </button>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-small text-text-3">{folder.pendingCount} pending</span>
-          {folder.staleCount > 0 ? <span className="text-small text-warn">{folder.staleCount} out of date</span> : null}
-          {folder.missingCount > 0 ? <span className="text-small text-warn">{folder.missingCount} missing</span> : null}
-          <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${folder.path}`} disabled={actionsDisabled} onClick={() => onScan(folder.id)}>{scanning ? 'Scanning…' : 'Scan'}</Button>
-          <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${folder.path}`} disabled={actionsDisabled} onClick={() => onRemove(folder.id)}>Remove</Button>
-        </div>
-      </div>
-      {scanned !== null ? <p role="status" className="text-small text-text-3">{scanned}</p> : null}
-      {open ? <Subfolders path={folder.path} label={folder.path} browse={browse} /> : null}
-    </li>
-  );
-}
-
-interface SubfoldersProps {
-  path: string;
-  label: string;
-  browse: (path?: string) => Promise<BrowseResult>;
-}
-
-/** The folders on disk under a path, read when the folder is expanded and read again each time it is. */
-function Subfolders({ path, label, browse }: SubfoldersProps) {
-  const listing = useLoad(() => browse(path), [path]);
-  return (
-    <div className="flex min-w-0 flex-col gap-1 pl-6">
-      {listing.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
-      {listing.state.status === 'error' ? <p role="alert" className="text-small text-bad">{listing.state.message}</p> : null}
-      {listing.state.status === 'ready' ? (
-        <ul aria-label={`Subfolders of ${label}`} className="flex min-w-0 flex-col gap-1">
-          {listing.state.data.entries.map((entry) => <SubfolderNode key={entry.path} entry={entry} browse={browse} />)}
-          {listing.state.data.entries.length === 0 ? <li className="text-small text-text-3">No subfolders.</li> : null}
+      {top.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
+      {top.state.status === 'error' ? <p role="alert" className="text-small text-bad">{top.state.message}</p> : null}
+      {top.state.status !== 'loading' ? (
+        <ul aria-label="Tagging folders" className="flex min-w-0 flex-col gap-1">
+          {entries.map((entry) => <FolderNode key={entry.path} path={entry.path} name={entry.name} tree={props} />)}
+          {roots.map((folder) => <FolderNode key={folder.path} path={folder.path} name={folder.path} tree={props} />)}
         </ul>
       ) : null}
     </div>
   );
 }
 
-/** A folder under an added folder. It is included in its parent, so it cannot be added or scanned on its own, and it is not selectable: the file list filters by added folder only. */
-function SubfolderNode({ entry, browse }: { entry: BrowseEntry; browse: (path?: string) => Promise<BrowseResult> }) {
+interface FolderNodeProps {
+  path: string;
+  /** The folder's name, or its whole path for an added folder that is not under the top level. */
+  name: string;
+  tree: FolderTreeProps;
+}
+
+function FolderNode({ path, name, tree }: FolderNodeProps) {
   const [open, setOpen] = useState(false);
+  const [askedToAdd, setAskedToAdd] = useState(false);
+  const status = statusOf(path, tree.folders);
+  const added = status.kind === 'added' ? status.folder : null;
+  const selected = added !== null && added.id === tree.selectedId;
+  const scanMessage = added !== null && tree.scanned?.id === added.id ? tree.scanned.message : null;
+
+  // An added folder's name chooses it for the centre; any other folder only opens or closes.
+  const onName = () => {
+    if (added !== null) {
+      tree.onSelect(selected ? null : added.id);
+      return;
+    }
+    setAskedToAdd(true);
+    setOpen((value) => !value);
+  };
+
+  const tint = added !== null ? 'bg-primary/15' : status.kind === 'included' ? 'bg-fill-2' : '';
   return (
-    <li className="flex min-w-0 flex-col gap-1">
-      <div className="flex min-w-0 items-center gap-1">
-        <Button
-          variant="ghost"
-          aria-label={`${open ? 'Collapse' : 'Expand'} ${entry.name}`}
-          aria-expanded={open}
-          icon={open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-          onClick={() => setOpen((value) => !value)}
-        />
-        <Folder size={14} aria-hidden="true" className="shrink-0 text-text-2" />
-        <span className="min-w-0 break-all font-mono text-small text-text-2">{entry.name}</span>
-        <span className="shrink-0 text-caption text-text-3">included</span>
+    <li data-status={status.kind} className="flex min-w-0 flex-col gap-1">
+      <div className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg px-2 py-1.5 ${tint} ${selected ? 'bg-primary/30' : ''}`}>
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <Button
+            variant="ghost"
+            aria-label={`${open ? 'Collapse' : 'Expand'} ${path}`}
+            aria-expanded={open}
+            icon={open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+            onClick={() => setOpen((value) => !value)}
+          />
+          {status.kind === 'included' ? <Folder size={14} aria-hidden="true" className="shrink-0 text-text-2" /> : null}
+          <button
+            type="button"
+            title={path}
+            aria-pressed={added !== null ? selected : undefined}
+            onClick={onName}
+            className={`min-w-0 break-all text-left font-mono text-small hover:underline ${added !== null ? 'font-semibold' : status.kind === 'included' ? 'text-text-2' : ''}`}
+          >
+            {name}
+          </button>
+          {status.kind === 'included' ? <span className="shrink-0 text-caption text-text-3">included</span> : null}
+        </div>
+        {added !== null ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-small text-text-3">{added.pendingCount} pending</span>
+            {added.staleCount > 0 ? <span className="text-small text-warn">{added.staleCount} out of date</span> : null}
+            {added.missingCount > 0 ? <span className="text-small text-warn">{added.missingCount} missing</span> : null}
+            <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${path}`} disabled={tree.actionsDisabled} onClick={() => tree.onScan(added.id)}>{tree.scanningId === added.id ? 'Scanning…' : 'Scan'}</Button>
+            <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${path}`} disabled={tree.actionsDisabled} onClick={() => tree.onRemove(added.id)}>Remove</Button>
+          </div>
+        ) : null}
+        {status.kind === 'none' ? (
+          <Button icon={<Plus size={14} aria-hidden="true" />} aria-label={`Add ${path}`} disabled={tree.actionsDisabled} onClick={() => tree.onAdd(path)}>Add</Button>
+        ) : null}
       </div>
-      {open ? <Subfolders path={entry.path} label={entry.path} browse={browse} /> : null}
+      {scanMessage !== null ? <p role="status" className="text-small text-text-3">{scanMessage}</p> : null}
+      {askedToAdd && status.kind === 'none' ? <p className="pl-8 text-small text-text-3">Add this folder to see its files</p> : null}
+      {open ? <Subfolders path={path} tree={tree} /> : null}
     </li>
+  );
+}
+
+/** The folders on disk under a folder, read when it is opened and read again each time it is. */
+function Subfolders({ path, tree }: { path: string; tree: FolderTreeProps }) {
+  const listing = useLoad(() => tree.browse(path), [path]);
+  return (
+    <div className="flex min-w-0 flex-col gap-1 pl-6">
+      {listing.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
+      {listing.state.status === 'error' ? <p role="alert" className="text-small text-bad">{listing.state.message}</p> : null}
+      {listing.state.status === 'ready' ? (
+        <ul aria-label={`Subfolders of ${path}`} className="flex min-w-0 flex-col gap-1">
+          {listing.state.data.entries.map((entry) => <FolderNode key={entry.path} path={entry.path} name={entry.name} tree={tree} />)}
+          {listing.state.data.entries.length === 0 ? <li className="text-small text-text-3">No subfolders.</li> : null}
+        </ul>
+      ) : null}
+    </div>
   );
 }

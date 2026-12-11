@@ -1,6 +1,5 @@
-import { FolderOpen, FolderSearch, PanelRightClose, PanelRightOpen, Plus } from 'lucide-react';
+import { FolderOpen, PanelRightClose, PanelRightOpen, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { FolderPicker } from '../shared/components/FolderPicker';
 import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
@@ -45,7 +44,6 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   const list = useLoad(() => api.folders(), [api]);
   const change = useAction();
   const [draft, setDraft] = useState('');
-  const [picking, setPicking] = useState(false);
   // Each goes up when the other card should read again: the queue changes when a file is tagged, and the files when the queue does.
   const [taggedRevision, setTaggedRevision] = useState(0);
   const [reviewRevision, setReviewRevision] = useState(0);
@@ -102,12 +100,14 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
     }
   };
 
+  // Adds a folder by its path, from the typed field or from its row in the tree. Returns whether it was added.
+  const addPath = async (path: string): Promise<boolean> => {
+    const added = await change.run(() => api.addFolder(path));
+    if (added) list.reload();
+    return added;
+  };
   const add = async () => {
-    const added = await change.run(() => api.addFolder(draft.trim()));
-    if (added) {
-      setDraft('');
-      list.reload();
-    }
+    if (await addPath(draft.trim())) setDraft('');
   };
   const remove = async (id: number) => {
     if (await change.run(() => api.removeFolder(id))) {
@@ -143,7 +143,6 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
                   onKeyDown={(event) => { if (event.key === 'Enter' && draft.trim() !== '' && !change.busy) void add(); }}
                   className="flex-1 font-mono"
                 />
-                <Button icon={<FolderSearch size={15} aria-hidden="true" />} aria-label="Browse for folder path" onClick={() => setPicking(true)}>Browse…</Button>
                 <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add folder</Button>
               </div>
               {scanning.error ? <p role="alert" className="text-small text-bad">{scanning.error}</p> : null}
@@ -151,12 +150,13 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
               {list.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
               {list.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the folder list</p> : null}
               {list.state.status === 'ready' && list.state.data.length === 0 ? <p className="text-small text-text-3">No folders yet. Add one to get started.</p> : null}
-              {list.state.status === 'ready' && list.state.data.length > 0 ? (
+              {list.state.status === 'ready' ? (
                 <FolderTree
                   folders={list.state.data}
                   browse={browse}
                   selectedId={folderId}
                   onSelect={setFolderId}
+                  onAdd={(path) => void addPath(path)}
                   scanningId={scanningId}
                   actionsDisabled={change.busy || scanning.busy}
                   onScan={(id) => void scan(id)}
@@ -219,14 +219,6 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           </div>
         </section>
       </div>
-      {picking ? (
-        <FolderPicker
-          startPath={draft}
-          browse={browse}
-          onChoose={(path) => { setDraft(path); setPicking(false); change.clear(); }}
-          onClose={() => setPicking(false)}
-        />
-      ) : null}
     </div>
   );
 }
