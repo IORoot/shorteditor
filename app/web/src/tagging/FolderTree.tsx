@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Folder, Plus, ScanSearch, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronRight, Folder, Plus, ScanSearch, Trash2 } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
@@ -9,8 +9,9 @@ export interface FolderTreeProps {
   folders: TaggingFolder[];
   /** Lists the folders on disk under a path, as the folder browser does. With no path it gives the top level the tree starts at. */
   browse: (path?: string) => Promise<BrowseResult>;
-  /** The added folder whose files the centre shows, or null for every folder. */
+  /** The added folder whose files the centre shows, or null for every folder. Its row is tinted strongly. */
   selectedId: number | null;
+  /** Called when the centre's folder changes: an added folder's id, or null for every folder. Not called when the centre keeps what it shows. */
   onSelect: (id: number | null) => void;
   onAdd: (path: string) => void;
   scanningId: number | null;
@@ -18,8 +19,20 @@ export interface FolderTreeProps {
   actionsDisabled: boolean;
   onScan: (id: number) => void;
   onRemove: (id: number) => void;
-  /** The message after the last scan of a folder, shown under that folder. */
+  /** The message after the last scan of a folder, shown in the header while that folder is the current one. */
   scanned: { id: number; message: string } | null;
+}
+
+/** One folder the drill-down has opened: the name the breadcrumb shows and the path on disk. */
+interface Crumb {
+  name: string;
+  path: string;
+}
+
+/** What every row and level needs: the props, plus the drill-down's navigation. */
+interface TreeShared extends FolderTreeProps {
+  /** Opens a folder: the list is replaced with its subfolders. */
+  onOpen: (crumb: Crumb) => void;
 }
 
 /** Whether a path is the ancestor itself or lies somewhere under it. Compared by whole path segments. */
@@ -35,115 +48,183 @@ function statusOf(path: string, folders: TaggingFolder[]): { kind: 'added'; fold
   return { kind: 'none' };
 }
 
-/** The added folders that the browser's top level does not lead to. Each is shown as a root of its own, so none is lost; a folder inside another of them is reached through it. */
+/** The added folders that the browser's top level does not lead to. Each is shown at the root under its full path, so none is lost; a folder inside another of them is reached through it. */
 function unreachedRoots(folders: TaggingFolder[], topPaths: string[]): TaggingFolder[] {
   return folders.filter((folder) =>
     !topPaths.some((top) => isWithin(folder.path, top))
     && !folders.some((other) => other.path !== folder.path && isWithin(folder.path, other.path)));
 }
 
-/** The explorer: one tree of folders on disk, starting at the browser's top level. Added folders are highlighted and can be scanned or removed; folders inside them are included; any other folder can be added. */
+/** The folder the centre shows when a level is opened. The root shows every folder; an added folder shows its own files; a folder inside an added folder shows the files of the nearest added folder above it; any other folder keeps what the centre shows (null). */
+function centreFor(path: string | null, folders: TaggingFolder[]): { folderId: number | null } | null {
+  if (path === null) return { folderId: null };
+  const own = folders.find((folder) => folder.path === path);
+  if (own) return { folderId: own.id };
+  const nearest = folders
+    .filter((folder) => isWithin(path, folder.path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  return nearest ? { folderId: nearest.id } : null;
+}
+
+/** The explorer: a breadcrumb drill-down through the folders on disk. The root lists the top level the browser starts at, with added folders outside it; clicking a folder's name enters it, which replaces the list with its subfolders. The current folder's actions are in a header above the list. */
 export function FolderTree(props: FolderTreeProps) {
-  const top = useLoad(() => props.browse(), []);
-  // Nothing is drawn until the top level is read, so no row is drawn twice; if it cannot be read, the added folders still show.
-  const entries = top.state.status === 'ready' ? top.state.data.entries : [];
-  const roots = unreachedRoots(props.folders, entries.map((entry) => entry.path));
+  const [trail, setTrail] = useState<Crumb[]>([]);
+
+  // Going to a level also sets the centre's folder by the level's rule; a level that keeps what the centre shows changes nothing.
+  const goTo = (next: Crumb[]) => {
+    setTrail(next);
+    const centre = centreFor(next.length === 0 ? null : next[next.length - 1].path, props.folders);
+    if (centre !== null) props.onSelect(centre.folderId);
+  };
+
+  const shared: TreeShared = {
+    ...props,
+    onOpen: (crumb) => goTo([...trail, crumb]),
+  };
+  const here = trail.length === 0 ? null : trail[trail.length - 1];
+  const hereStatus = here === null ? null : statusOf(here.path, props.folders).kind;
   return (
     <div aria-label="Folder tree" className="flex min-w-0 flex-col gap-2">
-      {top.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
-      {top.state.status === 'error' ? <p role="alert" className="text-small text-bad">{top.state.message}</p> : null}
-      {top.state.status !== 'loading' ? (
-        <ul aria-label="Tagging folders" className="flex min-w-0 flex-col gap-1">
-          {entries.map((entry) => <FolderNode key={entry.path} path={entry.path} name={entry.name} tree={props} />)}
-          {roots.map((folder) => <FolderNode key={folder.path} path={folder.path} name={folder.path} tree={props} />)}
-        </ul>
-      ) : null}
+      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small">
+        <Breadcrumb trail={trail} onGo={(depth) => goTo(trail.slice(0, depth))} />
+      </nav>
+      {here === null ? null : <CurrentFolder path={here.path} tree={shared} />}
+      {hereStatus === 'none' ? <p className="text-small text-text-3">Add this folder to see its files</p> : null}
+      {here === null ? <RootLevel tree={shared} /> : <Level key={here.path} path={here.path} tree={shared} />}
     </div>
   );
 }
 
-interface FolderNodeProps {
-  path: string;
-  /** The folder's name, or its whole path for an added folder that is not under the top level. */
-  name: string;
-  tree: FolderTreeProps;
+/** The path from the root to the level shown. Every level but the last is a button that goes back to it. */
+function Breadcrumb({ trail, onGo }: { trail: Crumb[]; onGo: (depth: number) => void }) {
+  const crumbs = [{ name: 'Root' }, ...trail];
+  return (
+    <>
+      {crumbs.map((crumb, depth) => {
+        const current = depth === trail.length;
+        return (
+          <Fragment key={depth}>
+            {depth > 0 ? <span aria-hidden="true" className="shrink-0 text-text-3">{' › '}</span> : null}
+            {current ? (
+              <span aria-current="page" className="min-w-0 max-w-full break-all font-mono font-semibold">{crumb.name}</span>
+            ) : (
+              <button type="button" onClick={() => onGo(depth)} className="min-w-0 max-w-full break-all font-mono text-text-2 hover:underline">{crumb.name}</button>
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
 }
 
-function FolderNode({ path, name, tree }: FolderNodeProps) {
-  const [open, setOpen] = useState(false);
-  const [askedToAdd, setAskedToAdd] = useState(false);
+/** The header above the list for the folder the drill-down is in. An added folder shows its counts, Scan and Remove, and the last scan's message; a folder not added shows Add; a folder inside an added one shows "included" and no action. The root has no header. */
+function CurrentFolder({ path, tree }: { path: string; tree: TreeShared }) {
   const status = statusOf(path, tree.folders);
   const added = status.kind === 'added' ? status.folder : null;
-  const selected = added !== null && added.id === tree.selectedId;
   const scanMessage = added !== null && tree.scanned?.id === added.id ? tree.scanned.message : null;
-
-  // An added folder's name chooses it for the centre; any other folder only opens or closes.
-  const onName = () => {
-    if (added !== null) {
-      tree.onSelect(selected ? null : added.id);
-      return;
-    }
-    setAskedToAdd(true);
-    setOpen((value) => !value);
-  };
-
-  const tint = added !== null ? 'bg-primary/15' : status.kind === 'included' ? 'bg-fill-2' : '';
   return (
-    <li data-status={status.kind} className="flex min-w-0 flex-col gap-1">
-      <div className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg px-2 py-1.5 ${tint} ${selected ? 'bg-primary/30' : ''}`}>
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <Button
-            variant="ghost"
-            aria-label={`${open ? 'Collapse' : 'Expand'} ${path}`}
-            aria-expanded={open}
-            icon={open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-            onClick={() => setOpen((value) => !value)}
-          />
-          {status.kind === 'included' ? <Folder size={14} aria-hidden="true" className="shrink-0 text-text-2" /> : null}
-          <button
-            type="button"
-            title={path}
-            aria-pressed={added !== null ? selected : undefined}
-            onClick={onName}
-            className={`min-w-0 break-all text-left font-mono text-small hover:underline ${added !== null ? 'font-semibold' : status.kind === 'included' ? 'text-text-2' : ''}`}
-          >
-            {name}
-          </button>
-          {status.kind === 'included' ? <span className="shrink-0 text-caption text-text-3">included</span> : null}
-        </div>
+    <section aria-label="Current folder" className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {added !== null ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <>
             <span className="text-small text-text-3">{added.pendingCount} pending</span>
             {added.staleCount > 0 ? <span className="text-small text-warn">{added.staleCount} out of date</span> : null}
             {added.missingCount > 0 ? <span className="text-small text-warn">{added.missingCount} missing</span> : null}
             <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${path}`} disabled={tree.actionsDisabled} onClick={() => tree.onScan(added.id)}>{tree.scanningId === added.id ? 'Scanning…' : 'Scan'}</Button>
             <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${path}`} disabled={tree.actionsDisabled} onClick={() => tree.onRemove(added.id)}>Remove</Button>
-          </div>
+          </>
         ) : null}
         {status.kind === 'none' ? (
           <Button icon={<Plus size={14} aria-hidden="true" />} aria-label={`Add ${path}`} disabled={tree.actionsDisabled} onClick={() => tree.onAdd(path)}>Add</Button>
         ) : null}
+        {status.kind === 'included' ? <span className="text-small text-text-3">included</span> : null}
       </div>
       {scanMessage !== null ? <p role="status" className="text-small text-text-3">{scanMessage}</p> : null}
-      {askedToAdd && status.kind === 'none' ? <p className="pl-8 text-small text-text-3">Add this folder to see its files</p> : null}
-      {open ? <Subfolders path={path} tree={tree} /> : null}
-    </li>
+    </section>
   );
 }
 
-/** The folders on disk under a folder, read when it is opened and read again each time it is. */
-function Subfolders({ path, tree }: { path: string; tree: FolderTreeProps }) {
+/** The top level the folder browser starts at, with the added folders that top level does not lead to. */
+function RootLevel({ tree }: { tree: TreeShared }) {
+  const top = useLoad(() => tree.browse(), []);
+  // Nothing is drawn until the top level is read, so no row is drawn twice; if it cannot be read, the added folders still show.
+  const entries = top.state.status === 'ready' ? top.state.data.entries : [];
+  const roots = unreachedRoots(tree.folders, entries.map((entry) => entry.path));
+  return (
+    <>
+      {top.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
+      {top.state.status === 'error' ? <p role="alert" className="text-small text-bad">{top.state.message}</p> : null}
+      {top.state.status !== 'loading' ? (
+        <ul aria-label="Tagging folders" className="flex min-w-0 flex-col gap-0.5">
+          {entries.map((entry) => <FolderRow key={entry.path} path={entry.path} name={entry.name} tree={tree} />)}
+          {roots.map((folder) => <FolderRow key={folder.path} path={folder.path} name={folder.path} tree={tree} />)}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+/** The folders on disk under a folder, read when it is opened. */
+function Level({ path, tree }: { path: string; tree: TreeShared }) {
   const listing = useLoad(() => tree.browse(path), [path]);
   return (
-    <div className="flex min-w-0 flex-col gap-1 pl-6">
+    <>
       {listing.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
       {listing.state.status === 'error' ? <p role="alert" className="text-small text-bad">{listing.state.message}</p> : null}
       {listing.state.status === 'ready' ? (
-        <ul aria-label={`Subfolders of ${path}`} className="flex min-w-0 flex-col gap-1">
-          {listing.state.data.entries.map((entry) => <FolderNode key={entry.path} path={entry.path} name={entry.name} tree={tree} />)}
+        <ul aria-label="Tagging folders" className="flex min-w-0 flex-col gap-0.5">
+          {listing.state.data.entries.map((entry) => <FolderRow key={entry.path} path={entry.path} name={entry.name} tree={tree} />)}
           {listing.state.data.entries.length === 0 ? <li className="text-small text-text-3">No subfolders.</li> : null}
         </ul>
       ) : null}
-    </div>
+    </>
+  );
+}
+
+interface FolderRowProps {
+  path: string;
+  /** The folder's name, or its whole path for an added folder that is not under the top level. */
+  name: string;
+  tree: TreeShared;
+}
+
+/** One folder in a list. Its name enters it, and so does its chevron. The name has the row's full width. An added folder shows its counts under its name; an included one is marked. */
+function FolderRow({ path, name, tree }: FolderRowProps) {
+  const status = statusOf(path, tree.folders);
+  const added = status.kind === 'added' ? status.folder : null;
+  const selected = added !== null && added.id === tree.selectedId;
+  const tint = selected ? 'bg-primary/30' : added !== null ? 'bg-primary/15' : status.kind === 'included' ? 'bg-fill-2' : '';
+  const counts = added !== null ? (
+    <>
+      <span className="text-small text-text-3">{added.pendingCount} pending</span>
+      {added.staleCount > 0 ? <span className="text-small text-warn">{added.staleCount} out of date</span> : null}
+      {added.missingCount > 0 ? <span className="text-small text-warn">{added.missingCount} missing</span> : null}
+    </>
+  ) : null;
+
+  return (
+    <li data-status={status.kind} data-selected={selected ? 'true' : undefined} className="flex min-w-0 flex-col gap-0.5">
+      <div className={`flex min-w-0 flex-col gap-1 rounded-md px-1 py-0.5 ${tint}`}>
+        <div className="flex w-full min-w-0 items-center gap-1">
+          <Button
+            variant="ghost"
+            aria-label={`Open ${path}`}
+            icon={<ChevronRight size={14} aria-hidden="true" />}
+            onClick={() => tree.onOpen({ name, path })}
+          />
+          {status.kind === 'included' ? <Folder size={14} aria-hidden="true" className="shrink-0 text-text-2" /> : null}
+          <button
+            type="button"
+            title={path}
+            onClick={() => tree.onOpen({ name, path })}
+            className={`min-w-0 break-words text-left font-mono text-small leading-tight hover:underline ${added !== null ? 'font-semibold' : status.kind === 'included' ? 'text-text-2' : ''}`}
+          >
+            {name}
+          </button>
+          {status.kind === 'included' ? <span className="shrink-0 text-caption text-text-3">included</span> : null}
+        </div>
+        {counts !== null ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-7">{counts}</div> : null}
+      </div>
+    </li>
   );
 }

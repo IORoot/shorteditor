@@ -129,11 +129,11 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   return (
     <div className="flex w-full flex-col gap-4">
       <h1 className="text-[30px] font-bold tracking-[-0.6px]">Tagging</h1>
-      <div className={`grid grid-cols-1 items-start gap-4 ${panelOpen ? 'min-[1200px]:grid-cols-[280px_minmax(0,1fr)_380px]' : 'min-[1200px]:grid-cols-[280px_minmax(0,1fr)_56px]'}`}>
+      <div className={`grid grid-cols-1 items-start gap-4 ${panelOpen ? 'min-[1200px]:grid-cols-[360px_minmax(0,1fr)_380px]' : 'min-[1200px]:grid-cols-[360px_minmax(0,1fr)_56px]'}`}>
         <section aria-label="Explorer" className="flex min-w-0 flex-col gap-4 min-[1200px]:max-h-[calc(100vh-8rem)] min-[1200px]:overflow-y-auto">
           <SectionCard title="Folders" description="The folders of videos and images to tag. Scanning a folder registers the videos and images in it and in its subfolders. Folders are only read, never changed.">
             <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-end gap-3">
+              <div className="flex flex-col gap-3">
                 <FormField
                   label="Folder path"
                   value={draft}
@@ -141,9 +141,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
                   icon={<FolderOpen size={14} aria-hidden="true" />}
                   onChange={(event) => { setDraft(event.target.value); change.clear(); }}
                   onKeyDown={(event) => { if (event.key === 'Enter' && draft.trim() !== '' && !change.busy) void add(); }}
-                  className="flex-1 font-mono"
+                  className="w-full font-mono"
                 />
-                <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add folder</Button>
+                <Button variant="primary" className="w-full" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add folder</Button>
               </div>
               {scanning.error ? <p role="alert" className="text-small text-bad">{scanning.error}</p> : null}
               {change.error ? <p role="alert" className="text-small text-bad">{change.error}</p> : null}

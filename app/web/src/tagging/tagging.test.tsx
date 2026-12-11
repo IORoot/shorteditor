@@ -142,6 +142,12 @@ const browse = vi.fn(async () => ({ path: '/Volumes', parent: null, entries: [] 
 /** The folder list only: a folder's path also appears as a choice in the Files card's folder filter. */
 const folderList = () => within(screen.getByRole('list', { name: 'Tagging folders' }));
 
+/** Enters a folder by clicking its name in the list. Its Scan, Remove or Add action then shows in the header for the current folder. */
+async function enter(name: string) {
+  const list = await screen.findByRole('list', { name: 'Tagging folders' });
+  fireEvent.click(await within(list).findByRole('button', { name }));
+}
+
 describe('TaggingPage', () => {
   it('says so when no folder has been added', async () => {
     render(<TaggingPage api={fakeApi()} browse={browse} />);
@@ -150,8 +156,19 @@ describe('TaggingPage', () => {
 
   it('lists the saved folders', async () => {
     render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, staleCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4, staleCount: 0, missingCount: 0 }])} browse={browse} />);
-    const items = await screen.findAllByRole('listitem');
-    expect(items.map((li) => li.textContent)).toEqual(['/Volumes/a0 pendingScanRemove', '/Volumes/b4 pendingScanRemove']);
+    const items = await within(await screen.findByRole('list', { name: 'Tagging folders' })).findAllByRole('listitem');
+    expect(items.map((li) => li.textContent)).toEqual(['/Volumes/a0 pending', '/Volumes/b4 pending']);
+  });
+
+  it('shows Scan and Remove in the header for the folder entered, and none on the root rows', async () => {
+    render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, staleCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4, staleCount: 0, missingCount: 0 }])} browse={browse} />);
+    await screen.findByRole('list', { name: 'Tagging folders' });
+    expect(screen.queryByRole('button', { name: /^(Scan|Remove) / })).toBeNull();
+    await enter('/Volumes/b');
+    const header = within(screen.getByRole('region', { name: 'Current folder' }));
+    expect(header.getByRole('button', { name: 'Scan /Volumes/b' })).toBeInTheDocument();
+    expect(header.getByRole('button', { name: 'Remove /Volumes/b' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Scan|Remove) \/Volumes\/a/ })).toBeNull();
   });
 
   it('adds a typed folder, shows it and clears the field', async () => {
@@ -182,9 +199,13 @@ describe('TaggingPage', () => {
   it('removes a folder from the list', async () => {
     const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, staleCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 4, staleCount: 0, missingCount: 0 }]);
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove /Volumes/a' }));
+    await waitFor(() => expect(api.removeFolder).toHaveBeenCalledWith(1));
+    // The folder stays the current one, now unadded, so its header offers Add.
+    expect(await screen.findByRole('button', { name: 'Add /Volumes/a' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('button', { name: 'Root' }));
     await waitFor(() => expect(folderList().queryByText('/Volumes/a')).not.toBeInTheDocument());
-    expect(api.removeFolder).toHaveBeenCalledWith(1);
     expect(folderList().getByText('/Volumes/b')).toBeInTheDocument();
   });
 
@@ -199,6 +220,7 @@ describe('TaggingPage', () => {
     let finish: (result: ScanResult) => void = () => {};
     api.scanFolder.mockImplementationOnce(() => new Promise<ScanResult>((resolve) => { finish = resolve; }));
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByRole('button', { name: 'Scan /Volumes/a' })).toHaveTextContent('Scanning…');
     expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toBeDisabled();
@@ -214,6 +236,7 @@ describe('TaggingPage', () => {
     const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, staleCount: 0, missingCount: 0 }]);
     api.scanFolder.mockResolvedValueOnce({ new: 0, moved: 2, alreadyKnown: 1, duplicateCopies: 1, unreadable: 3, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false });
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByText('Scan finished: 0 new, 2 moved or renamed, 1 already known, 1 skipped as a copy, 3 could not be read.')).toBeInTheDocument();
   });
@@ -222,6 +245,7 @@ describe('TaggingPage', () => {
     const api = fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, staleCount: 0, missingCount: 0 }]);
     api.scanFolder.mockRejectedValueOnce(new Error('That folder is no longer on disk'));
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('That folder is no longer on disk');
     expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toBeEnabled();
@@ -1438,6 +1462,7 @@ describe('Missing files', () => {
     const api = missingApi(0);
     api.scanFolder.mockResolvedValueOnce({ ...SCAN, missing: 2, foundAgain: 1 });
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByText('Scan finished: 0 new, 2 already known, 2 marked missing, 1 found again.')).toBeInTheDocument();
   });
@@ -1446,6 +1471,7 @@ describe('Missing files', () => {
     const api = missingApi(0);
     api.scanFolder.mockResolvedValueOnce({ ...SCAN, folderFound: false, missing: 4 });
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByText('Folder not found; its files are marked missing.')).toBeInTheDocument();
   });
@@ -1454,6 +1480,7 @@ describe('Missing files', () => {
     const api = missingApi(0);
     api.scanFolder.mockResolvedValueOnce({ ...SCAN, alreadyKnown: 0, emptyFolder: true });
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByText('That folder is empty, so nothing was marked missing. If the drive is not connected, connect it and scan again.')).toBeInTheDocument();
   });
@@ -1462,6 +1489,7 @@ describe('Missing files', () => {
     const api = missingApi(0);
     api.scanFolder.mockResolvedValueOnce({ ...SCAN, incomplete: true });
     render(<TaggingPage api={api} browse={browse} />);
+    await enter('/Volumes/a');
     fireEvent.click(await screen.findByRole('button', { name: 'Scan /Volumes/a' }));
     expect(await screen.findByText(/Part of the folder could not be read, so no file was marked missing/)).toBeInTheDocument();
   });
@@ -1510,6 +1538,7 @@ describe('Missing files', () => {
       let release: (value: { count: number }) => void = () => {};
       api.missingFilesCount.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; })).mockResolvedValue({ count: 7 });
       api.folders.mockResolvedValue([{ id: 1, path: '/Volumes/a', pendingCount: 1, staleCount: 0, missingCount: 7 }, { id: 2, path: '/Volumes/b', pendingCount: 0, staleCount: 0, missingCount: 0 }]);  // the scan changes the folder's count
+      await enter('/Volumes/a');
       fireEvent.click(screen.getByRole('button', { name: 'Scan /Volumes/a' }));
       await waitFor(() => expect(api.missingFilesCount).toHaveBeenCalledTimes(3));
       expect(screen.getByText(/2 files are missing/)).toBeInTheDocument();
@@ -1893,177 +1922,246 @@ describe('Folder explorer', () => {
     return { ...fakeApi(folders), ...fakeFileApi(files), ...fakeTagApi() };
   }
 
-  /** The explorer's tree, found by its name. */
+  /** The explorer's tree, found by its name. The breadcrumb is part of it. */
   const tree = () => within(screen.getByLabelText('Folder tree'));
   const explorer = () => within(screen.getByRole('region', { name: 'Explorer' }));
   const filesColumn = () => within(screen.getByRole('region', { name: 'Files' }));
+  const breadcrumb = () => screen.getByRole('navigation', { name: 'Breadcrumb' });
   /** The row of a folder in the tree, from one of its controls. */
   const rowOf = (control: HTMLElement) => control.closest('li') as HTMLElement;
+  /** Every Add button for a folder on the page. The typed-path button is 'Add folder' and is not one of these. */
+  const addButtons = () => screen.queryAllByRole('button', { name: /^Add \// });
+
+  /** The header above the list, for the current folder: its counts and actions, or Add, or nothing at the root. */
+  const current = () => within(screen.getByRole('region', { name: 'Current folder' }));
+  /** Enters a folder by clicking its name: its subfolders replace the list. */
+  const enter = async (name: string) => fireEvent.click(await tree().findByRole('button', { name }));
+  /** Opens a folder by its chevron: the list is replaced with its subfolders. */
+  const open = async (path: string) => fireEvent.click(await tree().findByRole('button', { name: `Open ${path}` }));
+
+  /** Renders the page and waits until the folder tree is drawn, which is after the folder list is read. */
+  async function renderTree(api: ReturnType<typeof treeApi>) {
+    render(<TaggingPage api={api} browse={diskBrowse} />);
+    await screen.findByLabelText('Folder tree');
+  }
 
   beforeEach(() => { diskBrowse.mockClear(); });
 
-  describe('tree', () => {
-    it('starts at the top level the folder browser starts at, and reads nothing deeper until a folder is opened', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      await tree().findByRole('button', { name: 'Expand /Volumes/c' });
+  describe('root list', () => {
+    it('lists the top-level folders the browser starts at, and reads nothing deeper until a folder is opened', async () => {
+      await renderTree(treeApi());
+      await tree().findByRole('button', { name: 'Open /Volumes/c' });
       expect(diskBrowse).toHaveBeenCalledWith();
       expect(diskBrowse).not.toHaveBeenCalledWith('/Volumes/a/Sub1');
-      expect(tree().getByRole('button', { name: 'Add /Volumes/c' })).toBeInTheDocument();
+      expect(tree().getByRole('button', { name: 'a' })).toBeInTheDocument();
+      expect(tree().getByRole('button', { name: 'c' })).toBeInTheDocument();
     });
 
-    it('shows an added folder with the strong highlight, its counts, Scan and Remove', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      const row = rowOf(await tree().findByRole('button', { name: 'Remove /Volumes/a' }));
+    it('shows an added folder outside the top level at the root, by its full path, and it can be opened', async () => {
+      const api = treeApi([file(1)], [...roots, { id: 3, path: '/Users/me/Footage', pendingCount: 0, staleCount: 0, missingCount: 0 }]);
+      await renderTree(api);
+      const row = rowOf(await tree().findByRole('button', { name: '/Users/me/Footage' }));
       expect(row).toHaveAttribute('data-status', 'added');
-      expect(within(row).getByText('2 pending')).toBeInTheDocument();
-      expect(within(row).getByRole('button', { name: 'Scan /Volumes/a' })).toBeInTheDocument();
-      expect(within(row).queryByRole('button', { name: 'Add /Volumes/a' })).toBeNull();
+      await open('/Users/me/Footage');
+      expect(await tree().findByText('No subfolders.')).toBeInTheDocument();
+      expect(diskBrowse).toHaveBeenCalledWith('/Users/me/Footage');
+      expect(breadcrumb()).toHaveTextContent('Root › /Users/me/Footage');
     });
 
-    it('a folder that is not added shows Add, and Add adds it to the list', async () => {
+    it('shows no folder action at the root: no Add, Scan or Remove, and no header', async () => {
+      await renderTree(treeApi());
+      await tree().findByRole('button', { name: 'Open /Volumes/c' });
+      expect(addButtons()).toHaveLength(0);
+      expect(tree().queryByRole('button', { name: /^(Scan|Remove) / })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Current folder' })).toBeNull();
+    });
+
+    it('shows the counts of an added root row, but no Scan or Remove on it', async () => {
+      await renderTree(treeApi());
+      expect(await tree().findByText('2 pending')).toBeInTheDocument();
+      expect(tree().queryByRole('button', { name: /^(Scan|Remove) / })).toBeNull();
+    });
+  });
+
+  describe('current folder header', () => {
+    it('an added folder entered shows its counts, Scan and Remove in the header', async () => {
+      await renderTree(treeApi());
+      await enter('a');
+      expect(await current().findByRole('button', { name: 'Remove /Volumes/a' })).toBeInTheDocument();
+      expect(current().getByRole('button', { name: 'Scan /Volumes/a' })).toBeInTheDocument();
+      expect(current().getByText('2 pending')).toBeInTheDocument();
+      expect(current().queryByRole('button', { name: /^Add / })).toBeNull();
+      expect(addButtons()).toHaveLength(0);
+    });
+
+    it('an unadded folder entered shows Add in the header and no Scan or Remove', async () => {
+      await renderTree(treeApi());
+      await enter('c');
+      expect(await current().findByRole('button', { name: 'Add /Volumes/c' })).toBeInTheDocument();
+      expect(current().queryByRole('button', { name: /^(Remove|Scan) / })).toBeNull();
+      expect(addButtons()).toHaveLength(1);
+    });
+
+    it('Add in the header adds the folder, and the header then shows Remove and Scan', async () => {
       const api = treeApi();
-      render(<TaggingPage api={api} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      const row = rowOf(await tree().findByRole('button', { name: 'Add /Volumes/c' }));
-      expect(row).toHaveAttribute('data-status', 'none');
-      expect(within(row).queryByRole('button', { name: 'Remove /Volumes/c' })).toBeNull();
-      fireEvent.click(within(row).getByRole('button', { name: 'Add /Volumes/c' }));
+      await renderTree(api);
+      await enter('c');
+      fireEvent.click(await current().findByRole('button', { name: 'Add /Volumes/c' }));
       await waitFor(() => expect(api.addFolder).toHaveBeenCalledWith('/Volumes/c'));
-      const added = rowOf(await tree().findByRole('button', { name: 'Remove /Volumes/c' }));
-      expect(added).toHaveAttribute('data-status', 'added');
+      expect(await current().findByRole('button', { name: 'Remove /Volumes/c' })).toBeInTheDocument();
+      expect(current().getByRole('button', { name: 'Scan /Volumes/c' })).toBeInTheDocument();
+      expect(addButtons()).toHaveLength(0);
     });
 
-    it('subfolders of an added folder show as included, with no Add, Scan or Remove, at any depth', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'Expand /Volumes/a' }));
-      const children = await tree().findByRole('list', { name: 'Subfolders of /Volumes/a' });
-      const sub = rowOf(within(children).getByRole('button', { name: 'Expand /Volumes/a/Sub1' }));
-      expect(sub).toHaveAttribute('data-status', 'included');
-      expect(within(sub).getByText('included')).toBeInTheDocument();
-      expect(within(sub).queryByRole('button', { name: /^(Add|Remove|Scan) / })).toBeNull();
-      fireEvent.click(within(sub).getByRole('button', { name: 'Expand /Volumes/a/Sub1' }));
-      const deep = rowOf(await tree().findByRole('button', { name: 'Expand /Volumes/a/Sub1/Deep' }));
+    it('an included folder entered shows included and no action', async () => {
+      await renderTree(treeApi());
+      await open('/Volumes/a');
+      await enter('Sub1');
+      expect(await current().findByText('included')).toBeInTheDocument();
+      expect(current().queryByRole('button', { name: /^(Add|Remove|Scan) / })).toBeNull();
+      expect(tree().queryByRole('button', { name: /^(Add|Remove|Scan) / })).toBeNull();
+    });
+  });
+
+  describe('drilling down', () => {
+    it('clicking a folder name enters it: its subfolders replace the list and the breadcrumb extends', async () => {
+      await renderTree(treeApi());
+      await enter('a');
+      expect(await tree().findByRole('button', { name: 'Sub1' })).toBeInTheDocument();
+      expect(tree().queryByRole('button', { name: 'b' })).toBeNull();
+      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/a');
+      expect(breadcrumb()).toHaveTextContent('Root › a');
+      fireEvent.click(within(breadcrumb()).getByRole('button', { name: 'Root' }));
+      expect(await tree().findByRole('button', { name: 'b' })).toBeInTheDocument();
+    });
+
+    it('opening a folder replaces the list with its subfolders and shows it in the breadcrumb', async () => {
+      await renderTree(treeApi());
+      await open('/Volumes/a');
+      expect(await tree().findByRole('button', { name: 'Sub1' })).toBeInTheDocument();
+      expect(tree().queryByRole('button', { name: 'b' })).toBeNull();
+      expect(tree().queryByRole('button', { name: 'c' })).toBeNull();
+      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/a');
+      expect(breadcrumb()).toHaveTextContent('Root › a');
+    });
+
+    it('a breadcrumb click goes back up to that level, and Root goes back to the top', async () => {
+      await renderTree(treeApi());
+      await open('/Volumes/a');
+      await open('/Volumes/a/Sub1');
+      expect(await tree().findByText('Deep')).toBeInTheDocument();
+      expect(breadcrumb()).toHaveTextContent('Root › a › Sub1');
+      fireEvent.click(within(breadcrumb()).getByRole('button', { name: 'a' }));
+      expect(await tree().findByRole('button', { name: 'Sub2' })).toBeInTheDocument();
+      expect(tree().queryByText('Deep')).toBeNull();
+      expect(breadcrumb()).toHaveTextContent('Root › a');
+      fireEvent.click(within(breadcrumb()).getByRole('button', { name: 'Root' }));
+      expect(await tree().findByRole('button', { name: 'b' })).toBeInTheDocument();
+      expect(tree().queryByRole('button', { name: 'Sub2' })).toBeNull();
+      expect(within(breadcrumb()).queryByRole('button', { name: 'a' })).toBeNull();
+    });
+
+    it('an included folder can be opened to browse further, with no action on its row', async () => {
+      await renderTree(treeApi());
+      await open('/Volumes/a');
+      await open('/Volumes/a/Sub1');
+      const deep = rowOf(await tree().findByRole('button', { name: 'Deep' }));
       expect(deep).toHaveAttribute('data-status', 'included');
       expect(within(deep).queryByRole('button', { name: /^(Add|Remove|Scan) / })).toBeNull();
+      await open('/Volumes/a/Sub1/Deep');
+      expect(await tree().findByText('No subfolders.')).toBeInTheDocument();
+      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/a/Sub1/Deep');
+      expect(breadcrumb()).toHaveTextContent('Root › a › Sub1 › Deep');
     });
 
-    it('opening a folder reads its subfolders from the browser, and only then', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'Expand /Volumes/a' }));
-      await tree().findByRole('list', { name: 'Subfolders of /Volumes/a' });
-      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/a');
-      expect(diskBrowse).not.toHaveBeenCalledWith('/Volumes/a/Sub1');
-      fireEvent.click(tree().getByRole('button', { name: 'Expand /Volumes/a/Sub1' }));
-      expect(await tree().findByText('Deep')).toBeInTheDocument();
-      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/a/Sub1');
+    it('a folder that cannot be read shows a message, and the breadcrumb still goes back to the top', async () => {
+      await renderTree(treeApi());
+      await open('/Volumes/b');
+      expect(await tree().findByRole('alert')).toHaveTextContent('That folder cannot be read');
+      fireEvent.click(within(breadcrumb()).getByRole('button', { name: 'Root' }));
+      expect(await tree().findByRole('button', { name: 'Open /Volumes/a' })).toBeInTheDocument();
+      expect(tree().queryByRole('alert')).toBeNull();
     });
 
-    it('opening a folder that is not added reads its subfolders too', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'Expand /Volumes/c' }));
+    it('entering an added folder by its name asks the file list for its files', async () => {
+      const api = treeApi();
+      await renderTree(api);
+      await enter('a');
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1 })));
+      expect(screen.getByLabelText('Filter by folder')).toHaveValue('1');
+    });
+
+    it('going to the root shows all files again', async () => {
+      const api = treeApi();
+      await renderTree(api);
+      await open('/Volumes/a');
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1 })));
+      fireEvent.click(within(breadcrumb()).getByRole('button', { name: 'Root' }));
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith({}));
+      expect(screen.getByLabelText('Filter by folder')).toHaveValue('all');
+    });
+
+    it('entering an included folder keeps the parent folder files in the centre', async () => {
+      const api = treeApi();
+      await renderTree(api);
+      await open('/Volumes/a');
+      await open('/Volumes/a/Sub1');
+      await tree().findByText('Deep');
+      expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1 }));
+      expect(screen.getByLabelText('Filter by folder')).toHaveValue('1');
+    });
+
+    it('entering an unadded folder asks for none of its files and keeps the centre as it was', async () => {
+      const api = treeApi();
+      await renderTree(api);
+      fireEvent.change(screen.getByLabelText('Filter by folder'), { target: { value: '2' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 2 })));
+      await open('/Volumes/c');
+      expect(await tree().findByText('Add this folder to see its files')).toBeInTheDocument();
       expect(await tree().findByText('No subfolders.')).toBeInTheDocument();
       expect(diskBrowse).toHaveBeenCalledWith('/Volumes/c');
-    });
-
-    it('collapsing a folder hides its subfolders', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'Expand /Volumes/a' }));
-      await tree().findByRole('list', { name: 'Subfolders of /Volumes/a' });
-      fireEvent.click(tree().getByRole('button', { name: 'Collapse /Volumes/a' }));
-      expect(tree().queryByRole('list', { name: 'Subfolders of /Volumes/a' })).toBeNull();
-      expect(tree().getByRole('button', { name: 'Expand /Volumes/a' })).toBeInTheDocument();
-    });
-
-    it('shows a clear message for a folder that cannot be read, and leaves the rest of the tree usable', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'Expand /Volumes/b' }));
-      expect(await tree().findByRole('alert')).toHaveTextContent('That folder cannot be read');
-      expect(tree().getByRole('button', { name: 'Expand /Volumes/a' })).toBeInTheDocument();
-    });
-
-    it('shows an added folder outside the browser top level as a root of its own, so it is not lost', async () => {
-      render(<TaggingPage api={treeApi([file(1)], [...roots, { id: 3, path: '/Users/me/Footage', pendingCount: 0, staleCount: 0, missingCount: 0 }])} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      const row = rowOf(await tree().findByRole('button', { name: 'Remove /Users/me/Footage' }));
-      expect(row).toHaveAttribute('data-status', 'added');
-      expect(within(row).getByText('/Users/me/Footage')).toBeInTheDocument();
-    });
-
-    it('keeps the Scan and Remove actions on the added folders', async () => {
-      const api = treeApi();
-      render(<TaggingPage api={api} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      expect(await tree().findByText('2 pending')).toBeInTheDocument();
-      fireEvent.click(tree().getByRole('button', { name: 'Scan /Volumes/a' }));
-      await waitFor(() => expect(api.scanFolder).toHaveBeenCalledWith(1));
-      fireEvent.click(tree().getByRole('button', { name: 'Remove /Volumes/b' }));
-      await waitFor(() => expect(api.removeFolder).toHaveBeenCalledWith(2));
+      expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 2 }));
+      expect(screen.getByLabelText('Filter by folder')).toHaveValue('2');
     });
   });
 
   describe('selection', () => {
-    it('clicking an added folder selects it and asks the file list for its files', async () => {
+    it('entering an added folder selects it: the file list is asked for its files and the filter follows', async () => {
       const api = treeApi();
-      render(<TaggingPage api={api} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'a' }));
+      await renderTree(api);
+      await enter('a');
       await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1 })));
       expect(api.files).toHaveBeenLastCalledWith(expect.not.objectContaining({ subtree: true }));
-      expect(tree().getByRole('button', { name: 'a' })).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByLabelText('Filter by folder')).toHaveValue('1');
     });
 
-    it('clicking the selected folder again returns to all files', async () => {
-      const api = treeApi();
-      render(<TaggingPage api={api} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'a' }));
-      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1 })));
-      fireEvent.click(tree().getByRole('button', { name: 'a' }));
-      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith({}));
-      expect(tree().getByRole('button', { name: 'a' })).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByLabelText('Filter by folder')).toHaveValue('all');
-    });
-
-    it('clicking a folder that is not added opens it, says to add it, and asks for no files of it', async () => {
-      const api = treeApi();
-      render(<TaggingPage api={api} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'c' }));
-      expect(await tree().findByText('Add this folder to see its files')).toBeInTheDocument();
-      expect(tree().getByRole('button', { name: 'Collapse /Volumes/c' })).toBeInTheDocument();
-      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/c');
-      expect(api.files.mock.calls.every(([query]) => query?.folderId === undefined)).toBe(true);
-      expect(screen.getByLabelText('Filter by folder')).toHaveValue('all');
+    it('the Filter by folder select moves the strong highlight in the tree', async () => {
+      await renderTree(treeApi());
+      await tree().findByRole('button', { name: 'a' });
+      fireEvent.change(screen.getByLabelText('Filter by folder'), { target: { value: '2' } });
+      expect(rowOf(tree().getByRole('button', { name: 'b' }))).toHaveAttribute('data-selected', 'true');
+      expect(rowOf(tree().getByRole('button', { name: 'a' }))).not.toHaveAttribute('data-selected');
+      fireEvent.change(screen.getByLabelText('Filter by folder'), { target: { value: 'all' } });
+      expect(rowOf(tree().getByRole('button', { name: 'b' }))).not.toHaveAttribute('data-selected');
     });
 
     it('asks for the subfolders too when the include option is on for the selected folder', async () => {
       const api = treeApi();
-      render(<TaggingPage api={api} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'a' }));
+      await renderTree(api);
+      await enter('a');
       fireEvent.click(await screen.findByLabelText('Include subfolders'));
       await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1, subtree: true })));
     });
 
     it('keeps the folder filter in step with the tree', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      fireEvent.click(await tree().findByRole('button', { name: 'b' }));
+      await renderTree(treeApi());
+      await enter('b');
       expect(await screen.findByLabelText('Filter by folder')).toHaveValue('2');
     });
 
     it('has no All folders row in the tree and no Browse button on the page', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
-      await screen.findByLabelText('Folder tree');
-      await tree().findByRole('button', { name: 'Expand /Volumes/a' });
+      await renderTree(treeApi());
+      await tree().findByRole('button', { name: 'Open /Volumes/a' });
       expect(tree().queryByRole('button', { name: 'All folders' })).toBeNull();
       expect(screen.queryByRole('button', { name: /browse/i })).toBeNull();
     });
@@ -2071,7 +2169,7 @@ describe('Folder explorer', () => {
 
   describe('thumbnails', () => {
     it('shows a thumbnail from the thumbnail route, loaded lazily, in each file row', async () => {
-      render(<TaggingPage api={treeApi([file(1), file(2, { kind: 'video', name: 'run.mp4' })])} browse={diskBrowse} />);
+      await renderTree(treeApi([file(1), file(2, { kind: 'video', name: 'run.mp4' })]));
       await screen.findByLabelText('Folder tree');
       const thumb = await filesColumn().findByRole('img', { name: 'Thumbnail of clip-1.jpg' });
       expect(thumb).toHaveAttribute('src', '/api/tagging/files/1/thumbnail');
@@ -2080,7 +2178,7 @@ describe('Folder explorer', () => {
     });
 
     it('shows the placeholder when the thumbnail fails, and the rest of the list still shows', async () => {
-      render(<TaggingPage api={treeApi([file(1), file(2)])} browse={diskBrowse} />);
+      await renderTree(treeApi([file(1), file(2)]));
       await screen.findByLabelText('Folder tree');
       fireEvent.error(await filesColumn().findByRole('img', { name: 'Thumbnail of clip-1.jpg' }));
       expect(filesColumn().getByRole('img', { name: 'No thumbnail for clip-1.jpg' })).toBeInTheDocument();
@@ -2089,7 +2187,7 @@ describe('Folder explorer', () => {
     });
 
     it('shows the placeholder for a missing file without asking for its thumbnail', async () => {
-      render(<TaggingPage api={treeApi([file(3, { name: 'gone.jpg', missing: true })])} browse={diskBrowse} />);
+      await renderTree(treeApi([file(3, { name: 'gone.jpg', missing: true })]));
       await screen.findByLabelText('Folder tree');
       expect(await filesColumn().findByRole('img', { name: 'No thumbnail for gone.jpg' })).toBeInTheDocument();
       expect(filesColumn().queryByRole('img', { name: 'Thumbnail of gone.jpg' })).toBeNull();
@@ -2098,14 +2196,47 @@ describe('Folder explorer', () => {
 
   describe('layout', () => {
     it('keeps the explorer to its own column at wide widths, with its long paths inside it', async () => {
-      render(<TaggingPage api={treeApi()} browse={diskBrowse} />);
+      await renderTree(treeApi());
       await screen.findByLabelText('Folder tree');
-      await tree().findByRole('button', { name: 'Expand /Volumes/a' });
+      await tree().findByRole('button', { name: 'Open /Volumes/a' });
       const region = screen.getByRole('region', { name: 'Explorer' });
       expect(region.className).toContain('min-[1200px]:max-h-[calc(100vh-8rem)]');
       expect(region.className).toContain('min-[1200px]:overflow-y-auto');
       expect(region.className).toContain('min-w-0');
       expect(explorer().getByLabelText('Folder tree').className).toContain('min-w-0');
+    });
+
+    it('gives the explorer 360px at wide widths, and the three columns still fit beside it', async () => {
+      await renderTree(treeApi());
+      await tree().findByRole('button', { name: 'Open /Volumes/a' });
+      const grid = screen.getByRole('region', { name: 'Explorer' }).parentElement as HTMLElement;
+      expect(grid.className).toContain('min-[1200px]:grid-cols-[360px_minmax(0,1fr)_380px]');
+    });
+
+    it('spaces the breadcrumb crumbs and their separators with a gap, and lets a long trail wrap', async () => {
+      await renderTree(treeApi());
+      expect(breadcrumb().className).toMatch(/\bgap-x-/);
+      expect(breadcrumb().className).toContain('flex-wrap');
+    });
+
+    it('stacks the typed folder path over its Add folder button, both full width', async () => {
+      await renderTree(treeApi());
+      const input = screen.getByLabelText('Folder path');
+      const button = screen.getByRole('button', { name: 'Add folder' });
+      const form = button.parentElement as HTMLElement;
+      expect(form.contains(input)).toBe(true);
+      expect(form.className).toContain('flex-col');
+      expect(form.className).not.toContain('flex-wrap');
+      expect(button.className).toContain('w-full');
+      expect((input.parentElement?.parentElement as HTMLElement).className).toContain('w-full');
+    });
+
+    it('puts the header actions of the current folder in a wrapping line of their own, not on a list row', async () => {
+      await renderTree(treeApi());
+      await enter('a');
+      const scan = await current().findByRole('button', { name: 'Scan /Volumes/a' });
+      expect(scan.closest('li')).toBeNull();
+      expect((scan.parentElement as HTMLElement).className).toContain('flex-wrap');
     });
   });
 });
