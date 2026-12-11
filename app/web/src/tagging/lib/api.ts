@@ -338,6 +338,11 @@ export interface TaggingRun {
 /** What can be changed: the model may be null to go back to the pipeline's model. defaultModel is read-only. */
 export type TaggingOptionsChange = Partial<Omit<TaggingOptions, 'defaultModel'>>;
 
+/** Where a file's thumbnail comes from. The image is made the first time it is asked for; a missing file answers 404. */
+export function thumbnailUrl(fileId: number): string {
+  return `${BASE}/files/${fileId}/thumbnail`;
+}
+
 export class TaggingApi extends HttpClient {
   folders(): Promise<TaggingFolder[]> {
     return this.request<TaggingFolder[]>(`${BASE}/folders`);

@@ -7,6 +7,7 @@ import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { FileEntry, FileKind, FileQuery, FileSort, FileStatus, SortDirection, TaggingApi, TaggingFolder } from './lib/api';
 import { confidenceText, inputSummary } from './lib/format';
+import { FileThumbnail } from './FileThumbnail';
 
 export interface FileListProps {
   api: Pick<TaggingApi, 'files' | 'tags'>;
@@ -14,6 +15,12 @@ export interface FileListProps {
   /** Files tagged since the list was read, shown in place of the listed ones. */
   tagged: Record<number, FileEntry>;
   selectedId: number | null;
+  /** The folder the list is filtered to (chosen in the explorer or the filter), or null for every folder. */
+  folderId: number | null;
+  /** With a folder: whether its subfolders are included. */
+  subtree: boolean;
+  onFolderChange: (folderId: number | null) => void;
+  onSubtreeChange: (subtree: boolean) => void;
   /** Called with the file clicked, or with null when the selected file is clicked again. */
   onSelect: (file: FileEntry | null) => void;
   /** Called with the listed files each time the list is read, so the selection follows them. Includes any later pages read to find the selected file. */
@@ -33,10 +40,8 @@ const ALL = 'all';
 const STALE = 'stale';  // a choice in the status filter too: tagged files that are out of date
 const MISSING = 'missing';  // a choice in the status filter, though a file's missing mark is separate from its status
 
-/** The filters and sort chosen on the page, as the user sees them (strings from the controls). */
+/** The filters and sort chosen in the list, as the user sees them (strings from the controls). The folder is chosen in the explorer. */
 export interface FileFilters {
-  folder: string;
-  subtree: boolean;
   status: string;
   kind: string;
   tag: string;
@@ -45,19 +50,19 @@ export interface FileFilters {
   direction: SortDirection;
 }
 
-export const NO_FILTERS: FileFilters = { folder: ALL, subtree: false, status: ALL, kind: ALL, tag: ALL, sort: '', direction: 'asc' };
+export const NO_FILTERS: FileFilters = { status: ALL, kind: ALL, tag: ALL, sort: '', direction: 'asc' };
 
-/** Whether any filter or sort is chosen, so the empty list can say the filters leave nothing. */
-export function isFiltered(filters: FileFilters): boolean {
-  return filters.folder !== ALL || filters.status !== ALL || filters.kind !== ALL || filters.tag !== ALL || filters.sort !== '';
+/** Whether any filter or sort is chosen, or a folder, so the empty list can say the filters leave nothing. */
+export function isFiltered(filters: FileFilters, folderId: number | null): boolean {
+  return folderId !== null || filters.status !== ALL || filters.kind !== ALL || filters.tag !== ALL || filters.sort !== '';
 }
 
-/** The file list query for the filters chosen. Each filter is left out when it is not chosen. */
-export function fileQuery(filters: FileFilters): FileQuery {
-  const folderId = filters.folder === ALL ? undefined : Number(filters.folder);
+/** The file list query for the filters and folder chosen. Each filter is left out when it is not chosen. */
+export function fileQuery(filters: FileFilters, folder: { folderId: number | null; subtree: boolean }): FileQuery {
+  const folderId = folder.folderId ?? undefined;
   return {
     folderId,
-    subtree: folderId !== undefined && filters.subtree ? true : undefined,
+    subtree: folderId !== undefined && folder.subtree ? true : undefined,
     status: filters.status === ALL || filters.status === MISSING || filters.status === STALE ? undefined : (filters.status as FileStatus),
     ...(filters.status === MISSING ? { missing: true } : {}),
     ...(filters.status === STALE ? { stale: true } : {}),
@@ -85,10 +90,10 @@ interface LaterPages {
   nextCursor: string | null;
 }
 
-export function FileList({ api, folders, tagged, selectedId, onSelect, onListed, taggingId, tagBusy, tagError, onTag, reviewRevision, settingsRevision, vocabularyRevision }: FileListProps) {
+export function FileList({ api, folders, tagged, selectedId, folderId, subtree, onFolderChange, onSubtreeChange, onSelect, onListed, taggingId, tagBusy, tagError, onTag, reviewRevision, settingsRevision, vocabularyRevision }: FileListProps) {
   const [filters, setFilters] = useState<FileFilters>(NO_FILTERS);
   const update = (change: Partial<FileFilters>) => setFilters((current) => ({ ...current, ...change }));
-  const query = fileQuery(filters);
+  const query = fileQuery(filters, { folderId, subtree });
   const queryKey = JSON.stringify(query);
   const first = useLoad(() => api.files(query), [api, queryKey, reviewRevision, settingsRevision]);
   const tagChoices = useLoad(() => api.tags(), [api, vocabularyRevision]);
@@ -147,12 +152,12 @@ export function FileList({ api, folders, tagged, selectedId, onSelect, onListed,
         <div className="flex flex-wrap items-center gap-2">
           <SelectField
             label="Filter by folder"
-            value={filters.folder}
+            value={folderId === null ? ALL : String(folderId)}
             options={[{ value: ALL, label: 'All folders' }, ...folders.map((f) => ({ value: String(f.id), label: f.path }))]}
-            onChange={(folder) => update({ folder })}
+            onChange={(folder) => onFolderChange(folder === ALL ? null : Number(folder))}
             className="min-w-0 max-w-full flex-1"
           />
-          {filters.folder !== ALL ? <Checkbox label="Include subfolders" checked={filters.subtree} onChange={(subtree) => update({ subtree })} /> : null}
+          {folderId !== null ? <Checkbox label="Include subfolders" checked={subtree} onChange={onSubtreeChange} /> : null}
           <SelectField
             label="Filter by status"
             value={filters.status}
@@ -180,51 +185,60 @@ export function FileList({ api, folders, tagged, selectedId, onSelect, onListed,
               onChange={(direction) => update({ direction })}
             />
           ) : null}
-          <Button variant="ghost" disabled={!isFiltered(filters)} onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
+          <Button
+            variant="ghost"
+            disabled={!isFiltered(filters, folderId)}
+            onClick={() => { setFilters(NO_FILTERS); onFolderChange(null); onSubtreeChange(false); }}
+          >
+            Clear filters
+          </Button>
         </div>
         {tagError ? <p role="alert" className="text-small text-bad">{tagError}</p> : null}
         {first.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
         {first.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the files</p> : null}
-        {firstPage && files.length === 0 ? <p className="text-small text-text-3">{isFiltered(filters) ? 'No files match these filters.' : 'No files here yet. Scan a folder to register its files.'}</p> : null}
+        {firstPage && files.length === 0 ? <p className="text-small text-text-3">{isFiltered(filters, folderId) ? 'No files match these filters.' : 'No files here yet. Scan a folder to register its files.'}</p> : null}
         {files.length > 0 ? (
           <ul aria-label="Files" className="flex flex-col gap-1">
             {files.map((file) => (
-              <li key={file.id} className={`flex flex-col gap-1 rounded-lg px-3 py-2 ${file.id === selectedId ? 'bg-primary/10' : 'bg-fill-2'}`}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    aria-pressed={file.id === selectedId}
-                    onClick={() => onSelect(file.id === selectedId ? null : file)}
-                    className="min-w-0 truncate text-left font-mono text-small font-semibold hover:underline"
-                  >
-                    {file.name}
-                  </button>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-small text-text-3">{file.kind}</span>
-                    <span className="text-small text-text-3">{file.status}</span>
-                    {file.missing ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn">Missing</span> : null}
-                    {file.stale ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn">Out of date</span> : null}
-                    <Button disabled={tagBusy || file.missing} aria-label={`${file.status === 'pending' ? 'Tag' : 'Re-tag'} ${file.name}`} onClick={() => onTag(file)}>
-                      {taggingId === file.id ? 'Tagging…' : file.status === 'pending' ? 'Tag' : 'Re-tag'}
-                    </Button>
+              <li key={file.id} className={`flex min-w-0 gap-3 rounded-lg px-3 py-2 ${file.id === selectedId ? 'bg-primary/10' : 'bg-fill-2'}`}>
+                <FileThumbnail file={file} />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      aria-pressed={file.id === selectedId}
+                      onClick={() => onSelect(file.id === selectedId ? null : file)}
+                      className="min-w-0 truncate text-left font-mono text-small font-semibold hover:underline"
+                    >
+                      {file.name}
+                    </button>
+                    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                      <span className="text-small text-text-3">{file.kind}</span>
+                      <span className="text-small text-text-3">{file.status}</span>
+                      {file.missing ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn">Missing</span> : null}
+                      {file.stale ? <span className="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn">Out of date</span> : null}
+                      <Button disabled={tagBusy || file.missing} aria-label={`${file.status === 'pending' ? 'Tag' : 'Re-tag'} ${file.name}`} onClick={() => onTag(file)}>
+                        {taggingId === file.id ? 'Tagging…' : file.status === 'pending' ? 'Tag' : 'Re-tag'}
+                      </Button>
+                    </div>
                   </div>
+                  {file.status === 'tagged' ? (
+                    <ul aria-label={`Tags of ${file.name}`} className="flex flex-wrap gap-2">
+                      {file.tags.length === 0 && file.reviewTags.length === 0 && !file.waitingForReview ? <li className="text-caption text-text-3">No tags fitted</li> : null}
+                      {file.tags.map((t) => (
+                        <li key={t.name} className="rounded-full bg-surface px-2 py-0.5 font-mono text-caption">{t.name} {confidenceText(t.confidence)}</li>
+                      ))}
+                      {file.waitingForReview && file.reviewTags.length === 0 ? <li className="text-caption text-text-3">Proposed tags waiting</li> : null}
+                      {file.reviewTags.map((t) => (
+                        <li key={`review-${t.name}`} className="rounded-full border border-dashed border-text-3 px-2 py-0.5 font-mono text-caption text-text-2">{t.name} {confidenceText(t.confidence)} to review</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {file.stale && file.staleReason ? <p className="truncate text-caption text-warn">{file.staleReason}</p> : null}
+                  {file.stamp ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
+                  {file.stamp && inputSummary(file.stamp.inputSettings) ? <p className="truncate text-caption text-text-3">Input: {inputSummary(file.stamp.inputSettings)}</p> : null}
+                  <p className="truncate text-caption text-text-3">{file.folderPath ?? 'A folder that is no longer listed'}</p>
                 </div>
-                {file.status === 'tagged' ? (
-                  <ul aria-label={`Tags of ${file.name}`} className="flex flex-wrap gap-2">
-                    {file.tags.length === 0 && file.reviewTags.length === 0 && !file.waitingForReview ? <li className="text-caption text-text-3">No tags fitted</li> : null}
-                    {file.tags.map((t) => (
-                      <li key={t.name} className="rounded-full bg-surface px-2 py-0.5 font-mono text-caption">{t.name} {confidenceText(t.confidence)}</li>
-                    ))}
-                    {file.waitingForReview && file.reviewTags.length === 0 ? <li className="text-caption text-text-3">Proposed tags waiting</li> : null}
-                    {file.reviewTags.map((t) => (
-                      <li key={`review-${t.name}`} className="rounded-full border border-dashed border-text-3 px-2 py-0.5 font-mono text-caption text-text-2">{t.name} {confidenceText(t.confidence)} to review</li>
-                    ))}
-                  </ul>
-                ) : null}
-                {file.stale && file.staleReason ? <p className="truncate text-caption text-warn">{file.staleReason}</p> : null}
-                {file.stamp ? <p className="truncate font-mono text-caption text-text-3">Model: {file.stamp.model}</p> : null}
-                {file.stamp && inputSummary(file.stamp.inputSettings) ? <p className="truncate text-caption text-text-3">Input: {inputSummary(file.stamp.inputSettings)}</p> : null}
-                <p className="truncate text-caption text-text-3">{file.folderPath ?? 'A folder that is no longer listed'}</p>
               </li>
             ))}
           </ul>

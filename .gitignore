@@ -4,3 +4,6 @@ node_modules
 __pycache__
 .env
 .DS_Store
+.run
+tagging-thumbnails
+tagging-previews

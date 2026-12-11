@@ -1,4 +1,4 @@
-import { FolderOpen, FolderSearch, PanelRightClose, PanelRightOpen, Plus, ScanSearch, Trash2 } from 'lucide-react';
+import { FolderOpen, FolderSearch, PanelRightClose, PanelRightOpen, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { FolderPicker } from '../shared/components/FolderPicker';
 import { Button } from '../shared/components/ui/Button';
@@ -9,6 +9,7 @@ import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
 import { FileDetails } from './FileDetails';
 import { FileList } from './FileList';
+import { FolderTree } from './FolderTree';
 import { MissingFilesCard, useMissingTotal } from './MissingFilesCard';
 import { ProposalsCard } from './ProposalsCard';
 import { ProxyCacheCard } from './ProxyCacheCard';
@@ -57,6 +58,9 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   const scanning = useAction();
   const [scanned, setScanned] = useState<{ id: number; message: string } | null>(null);
   const [scanningId, setScanningId] = useState<number | null>(null);
+  // The folder the centre shows, chosen in the explorer or the list's filter, and whether its subfolders are included.
+  const [folderId, setFolderId] = useState<number | null>(null);
+  const [subtree, setSubtree] = useState(false);
 
   // While a run tags files, the folder counts, the Review and Proposals cards and the file list read again.
   const onRunProgress = () => { list.reload(); setTaggedRevision((n) => n + 1); setReviewRevision((n) => n + 1); };
@@ -106,7 +110,10 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
     }
   };
   const remove = async (id: number) => {
-    if (await change.run(() => api.removeFolder(id))) list.reload();
+    if (await change.run(() => api.removeFolder(id))) {
+      if (folderId === id) setFolderId(null);
+      list.reload();
+    }
   };
 
   const scan = async (id: number) => {
@@ -145,23 +152,17 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
               {list.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the folder list</p> : null}
               {list.state.status === 'ready' && list.state.data.length === 0 ? <p className="text-small text-text-3">No folders yet. Add one to get started.</p> : null}
               {list.state.status === 'ready' && list.state.data.length > 0 ? (
-                <ul aria-label="Tagging folders" className="flex flex-col gap-1">
-                  {list.state.data.map((folder) => (
-                    <li key={folder.id} className="flex flex-col gap-1 rounded-lg bg-fill-2 px-3 py-2">
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <span className="truncate font-mono text-small">{folder.path}</span>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span className="text-small text-text-3">{folder.pendingCount} pending</span>
-                          {folder.staleCount > 0 ? <span className="text-small text-warn">{folder.staleCount} out of date</span> : null}
-                          {folder.missingCount > 0 ? <span className="text-small text-warn">{folder.missingCount} missing</span> : null}
-                          <Button icon={<ScanSearch size={14} aria-hidden="true" />} aria-label={`Scan ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void scan(folder.id)}>{scanningId === folder.id ? 'Scanning…' : 'Scan'}</Button>
-                          <Button variant="ghost" icon={<Trash2 size={14} aria-hidden="true" />} aria-label={`Remove ${folder.path}`} disabled={change.busy || scanning.busy} onClick={() => void remove(folder.id)}>Remove</Button>
-                        </div>
-                      </div>
-                      {scanned?.id === folder.id ? <p role="status" className="text-small text-text-3">{scanned.message}</p> : null}
-                    </li>
-                  ))}
-                </ul>
+                <FolderTree
+                  folders={list.state.data}
+                  browse={browse}
+                  selectedId={folderId}
+                  onSelect={setFolderId}
+                  scanningId={scanningId}
+                  actionsDisabled={change.busy || scanning.busy}
+                  onScan={(id) => void scan(id)}
+                  onRemove={(id) => void remove(id)}
+                  scanned={scanned}
+                />
               ) : null}
             </div>
           </SectionCard>
@@ -171,6 +172,10 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
           folders={list.state.status === 'ready' ? list.state.data : []}
           tagged={tagged}
           selectedId={selected?.id ?? null}
+          folderId={folderId}
+          subtree={subtree}
+          onFolderChange={setFolderId}
+          onSubtreeChange={setSubtree}
           onSelect={setSelected}
           onListed={onListed}
           taggingId={taggingId}
