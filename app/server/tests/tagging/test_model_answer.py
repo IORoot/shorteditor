@@ -190,10 +190,6 @@ def test_a_proposed_name_that_is_not_a_valid_tag_name_is_dropped(bad):
     assert read(reply(proposals=[proposal(bad)])).proposals == []
 
 
-def test_a_proposed_name_with_the_reserved_apple_prefix_is_dropped():
-    assert read(reply(proposals=[proposal("Apple-Dog")])).proposals == []
-
-
 def test_a_proposed_name_that_is_an_existing_tag_the_user_excluded_is_dropped():
     parsed = read(reply(proposals=[proposal("secret")]), known(hidden=("secret",)))
     assert parsed.proposals == [] and parsed.tags == []

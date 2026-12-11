@@ -9,7 +9,7 @@ from collector_server.shared.openrouter import OpenRouterError
 from collector_server.shared.worker import LocalWorker
 from collector_server.tagging.file_repository import FileRepository
 
-from .support import FakeApple, FakeSend, make_client, register
+from .support import FakeSend, make_client, register
 
 API = "/api/tagging"
 FILES = f"{API}/files"
@@ -23,8 +23,6 @@ OTHER_MODEL = "other/model"
 IMAGE_REASON = "tagged with different image settings"
 VIDEO_REASON = "tagged with different video settings"
 MODEL_REASON = "tagged with another model"
-ENGINE_REASON = "tagged with another engine"
-LIST_REASON = "tagged before the tag list changed"
 NO_STAMP_REASON = "tagged before settings were recorded"
 
 
@@ -58,13 +56,8 @@ def send():
 
 
 @pytest.fixture
-def apple():
-    return FakeApple([("sky", 0.9)])
-
-
-@pytest.fixture
-def client(db, send, apple, tmp_path):
-    client = make_client(db, send, ffmpeg=FakeFfmpeg(), proxy_folder=tmp_path / "proxies", apple=apple)
+def client(db, send, tmp_path):
+    client = make_client(db, send, ffmpeg=FakeFfmpeg(), proxy_folder=tmp_path / "proxies")
     for name in ("balance", "rail"):
         client.post(f"{API}/tags", json={"name": name})
     return client
@@ -104,15 +97,12 @@ SETUPS = {
     "frames": ({}, "video"),
     "single": ({"videoFrameMode": "single", "videoFramePosition": 25}, "video"),
     "proxy": ({"videoInput": "proxy"}, "video"),
-    "apple-image": ({"engine": "apple"}, "image"),
-    "apple-video": ({"engine": "apple"}, "video"),
 }
 
 CHANGES = [
     # (setup, change, reason; None when the file stays current)
     ("image", {"imageMaxEdge": 512}, IMAGE_REASON),
     ("image", {"model": OTHER_MODEL}, MODEL_REASON),
-    ("image", {"engine": "apple"}, ENGINE_REASON),
     ("image", {"maxTags": 3}, None),
     ("image", {"threshold": 0.9}, None),
     ("image", {"concurrency": 4}, None),
@@ -140,13 +130,6 @@ CHANGES = [
     ("proxy", {"videoFrameCount": 3}, None),
     ("proxy", {"videoFrameMode": "single"}, None),
     ("proxy", {"threshold": 0.9}, None),
-    ("apple-image", {"imageMaxEdge": 512}, IMAGE_REASON),
-    ("apple-image", {"engine": "ai"}, ENGINE_REASON),
-    ("apple-image", {"model": OTHER_MODEL}, None),  # Apple Vision uses no model
-    ("apple-video", {"videoFrameCount": 3}, VIDEO_REASON),
-    ("apple-video", {"videoFrameMode": "single"}, VIDEO_REASON),
-    ("apple-video", {"engine": "ai"}, ENGINE_REASON),
-    ("apple-video", {"proxyQuality": "high"}, None),
 ]
 
 
@@ -164,19 +147,6 @@ def test_a_file_is_out_of_date_exactly_when_a_setting_it_was_tagged_with_changes
 
     options(client, **before)  # changed back
     assert staleness(client, file_id) == (False, None)
-
-
-def test_a_new_tag_makes_a_model_tagged_file_out_of_date_but_not_an_apple_tagged_one(db, tmp_path, client):
-    by_model = new_file(db, tmp_path, "a.png")
-    tag(client, by_model)
-    options(client, engine="apple")
-    by_apple = new_file(db, tmp_path, "b.png")
-    tag(client, by_apple)
-    options(client, engine="ai")
-    client.post(f"{API}/tags", json={"name": "vault"})
-    assert staleness(client, by_model) == (True, LIST_REASON)
-    options(client, engine="apple")
-    assert staleness(client, by_apple) == (False, None)  # Apple's labels do not depend on the tag list
 
 
 def test_a_file_tagged_with_the_default_model_is_current_when_that_model_is_then_chosen(db, tmp_path, client):
@@ -246,7 +216,6 @@ def test_the_tagger_stamp_and_the_out_of_date_check_agree_for_every_kind_of_inpu
     combos = [
         {}, {"imageMaxEdge": 700}, {"model": OTHER_MODEL}, {"videoFrameCount": 9}, {"videoFrameMode": "single", "videoFramePosition": 33.5},
         {"videoInput": "proxy", "proxyQuality": "medium"}, {"videoInput": "proxy", "proxyQuality": "high"},
-        {"videoInput": "frames", "videoFrameMode": "spread", "engine": "apple"}, {"engine": "apple", "videoFrameMode": "single", "videoFramePosition": 5},
     ]
     for number, combo in enumerate(combos):
         options(client, **combo)
@@ -255,9 +224,6 @@ def test_the_tagger_stamp_and_the_out_of_date_check_agree_for_every_kind_of_inpu
             tag(client, file_id)
         assert [staleness(client, file_id) for file_id in ids] == [(False, None)] * 2, combo
         # a stamp that disagrees with the options is caught: every file tagged so far is checked again after each change
-    options(client, engine="ai", model=OTHER_MODEL)
-    everything = client.get(FILES, params={"limit": 200}).json()["files"]
-    assert all(f["stale"] for f in everything if f["stamp"]["engine"] == "apple")
 
 
 # ---- runs ----------------------------------------------------------------------------------------------------------------

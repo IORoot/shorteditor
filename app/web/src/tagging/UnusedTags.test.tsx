@@ -4,7 +4,7 @@ import { TagListCard } from './TagListCard';
 import type { Tag, UnusedTag, UnusedTagList, UnusedTagsRemoved } from './lib/api';
 
 function unused(id: number, name: string, extra: Partial<UnusedTag> = {}): UnusedTag {
-  return { id, name, aliases: [], fileCount: 0, imported: false, offered: true, ...extra };
+  return { id, name, aliases: [], fileCount: 0, offered: true, ...extra };
 }
 
 /** Behaves like the server: deleting removes the listed tags from both lists. */
@@ -45,7 +45,7 @@ describe('Delete unused tags', () => {
   });
 
   it('lists the names with their aliases and says no files are touched, deleting nothing until confirmed', async () => {
-    const api = fakeApi([unused(1, 'apple-beam', { imported: true }), unused(2, 'rail', { aliases: ['fence', 'bar'] })]);
+    const api = fakeApi([unused(1, 'beam'), unused(2, 'rail', { aliases: ['fence', 'bar'] })]);
     render(<TagListCard api={api} />);
     await waitFor(() => expect(openButton()).toBeEnabled());
     fireEvent.click(openButton());
@@ -54,22 +54,21 @@ describe('Delete unused tags', () => {
     expect(dialog).toHaveTextContent('No files are changed');
     const list = within(dialog).getByRole('list', { name: 'Unused tags' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    expect(list).toHaveTextContent('apple-beam');
-    expect(list).toHaveTextContent('imported');
+    expect(list).toHaveTextContent('beam');
     expect(list).toHaveTextContent('rail');
     expect(list).toHaveTextContent('fence, bar');
     expect(api.deleteUnusedTags).not.toHaveBeenCalled();
   });
 
   it('warns that files tagged by the AI model will be marked out of date when a listed tag is offered to it', async () => {
-    render(<TagListCard api={fakeApi([unused(1, 'a'), unused(2, 'apple-b', { imported: true, offered: false })])} />);
+    render(<TagListCard api={fakeApi([unused(1, 'a'), unused(2, 'b', { offered: false })])} />);
     await waitFor(() => expect(openButton()).toBeEnabled());
     fireEvent.click(openButton());
     expect(screen.getByRole('dialog')).toHaveTextContent('Files tagged by the AI model will be marked out of date, because the tag list changes.');
   });
 
   it('does not warn about out of date files when no listed tag is offered to the AI model', async () => {
-    render(<TagListCard api={fakeApi([unused(1, 'apple-a', { imported: true, offered: false })])} />);
+    render(<TagListCard api={fakeApi([unused(1, 'a', { offered: false })])} />);
     await waitFor(() => expect(openButton()).toBeEnabled());
     fireEvent.click(openButton());
     expect(screen.getByRole('dialog')).not.toHaveTextContent('marked out of date');

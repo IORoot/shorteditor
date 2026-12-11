@@ -8,12 +8,11 @@ from typing import Any
 from collector_server.shared.camel_model import CamelModel
 
 from .media_files import MediaKind
-from .options_repository import ENGINE_APPLE, VIDEO_FRAME_MODE_SPREAD, VIDEO_INPUT_PROXY, TaggingOptions, TaggingOptionsRepository
+from .options_repository import VIDEO_FRAME_MODE_SPREAD, VIDEO_INPUT_PROXY, TaggingOptions, TaggingOptionsRepository
 from .proxy_video import PROXY_QUALITIES, proxy_settings
 from .tag_repository import TagRepository
 
-ENGINE_OPENROUTER = "openrouter"  # the engine named in the stamp of a file the AI model tagged (the option for it is ENGINE_AI)
-APPLE_MODEL_NAME = "apple-vision"  # the stamp always has a model, so an Apple tagged file names the classifier
+ENGINE_OPENROUTER = "openrouter"  # the engine named in the stamp of a file the AI model tagged
 
 REASON_ENGINE = "tagged with another engine"
 REASON_MODEL = "tagged with another model"
@@ -38,25 +37,22 @@ def settings_text(settings: Mapping[str, Any]) -> str:
     return json.dumps(settings, sort_keys=True)
 
 
-def input_settings(kind: MediaKind, options: TaggingOptions) -> dict[str, Any] | None:
-    """The input settings a file of this kind is stamped with when tagged under these options. None for a video the options cannot tag (Apple Vision never takes a proxy).
+def input_settings(kind: MediaKind, options: TaggingOptions) -> dict[str, Any]:
+    """The input settings a file of this kind is stamped with when tagged under these options.
 
     Only what the file's own input depends on is in it: an image does not carry the video options, and a video sent as a proxy does not carry the frame
     options or the image edge. The tags per file and the threshold are not in it: they change which tags are applied, not what was looked at."""
-    engine = {"engine": ENGINE_APPLE} if options.engine == ENGINE_APPLE else {}
     if kind == "image":
-        return {**engine, "kind": "image", "maxEdge": options.image_max_edge}
+        return {"kind": "image", "maxEdge": options.image_max_edge}
     if options.video_input == VIDEO_INPUT_PROXY:
-        return None if options.engine == ENGINE_APPLE else proxy_settings(PROXY_QUALITIES[options.proxy_quality])
+        return proxy_settings(PROXY_QUALITIES[options.proxy_quality])
     if options.video_frame_mode == VIDEO_FRAME_MODE_SPREAD:
-        return {**engine, "kind": "video", "mode": VIDEO_FRAME_MODE_SPREAD, "frames": options.video_frame_count, "maxEdge": options.image_max_edge}
-    return {**engine, "kind": "video", "mode": options.video_frame_mode, "position": options.video_frame_position, "maxEdge": options.image_max_edge}
+        return {"kind": "video", "mode": VIDEO_FRAME_MODE_SPREAD, "frames": options.video_frame_count, "maxEdge": options.image_max_edge}
+    return {"kind": "video", "mode": options.video_frame_mode, "position": options.video_frame_position, "maxEdge": options.image_max_edge}
 
 
 def engine_and_model(options: TaggingOptions, pipeline_model: str) -> tuple[str, str]:
-    """The engine and model named in the stamp: the chosen model, else the pipeline's, for the AI model; the classifier for Apple Vision."""
-    if options.engine == ENGINE_APPLE:
-        return ENGINE_APPLE, APPLE_MODEL_NAME
+    """The engine and model named in the stamp: the chosen model, else the pipeline's."""
     return ENGINE_OPENROUTER, options.model or pipeline_model
 
 
@@ -66,22 +62,16 @@ class StampKey:
 
     engine: str
     model: str
-    vocabulary_version: int | None  # None: not compared. Apple Vision's labels do not depend on the tag list
+    vocabulary_version: int
     settings: str  # settings_text of the input settings
 
 
-CurrentStamps = Mapping[MediaKind, StampKey]  # the kinds with a stamp now; a kind that cannot be tagged under the options is left out
+CurrentStamps = Mapping[MediaKind, StampKey]
 
 
 def current_stamps(options: TaggingOptions, pipeline_model: str, vocabulary_version: int) -> CurrentStamps:
     engine, model = engine_and_model(options, pipeline_model)
-    compared_version = None if engine == ENGINE_APPLE else vocabulary_version
-    found: dict[MediaKind, StampKey] = {}
-    for kind in ("image", "video"):
-        settings = input_settings(kind, options)
-        if settings is not None:
-            found[kind] = StampKey(engine, model, compared_version, settings_text(settings))
-    return found
+    return {kind: StampKey(engine, model, vocabulary_version, settings_text(input_settings(kind, options))) for kind in ("image", "video")}
 
 
 class StampPolicy:
@@ -104,17 +94,17 @@ CURRENT = Staleness(stale=False, reason=None)
 
 
 def staleness(kind: MediaKind, stored: TaggingStamp | None, current: CurrentStamps) -> Staleness:
-    """Whether a tagged, not missing file is out of date, and why. A kind with no stamp now (it cannot be tagged under these options) is not called out of date."""
+    """Whether a tagged, not missing file is out of date, and why."""
     key = current.get(kind)
     if key is None:
         return CURRENT
     if stored is None:
         return Staleness(True, REASON_NO_STAMP)
-    if stored.engine != key.engine:
+    if stored.engine != key.engine:  # also a stamp naming an engine that is no longer offered: it is out of date until the file is tagged again
         return Staleness(True, REASON_ENGINE)
     if stored.model != key.model:
         return Staleness(True, REASON_MODEL)
-    if key.vocabulary_version is not None and stored.vocabulary_version != key.vocabulary_version:
+    if stored.vocabulary_version != key.vocabulary_version:
         return Staleness(True, REASON_VOCABULARY)
     if settings_text(stored.input_settings) != key.settings:
         return Staleness(True, REASON_IMAGE_SETTINGS if kind == "image" else REASON_VIDEO_SETTINGS)

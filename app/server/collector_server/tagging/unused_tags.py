@@ -6,7 +6,7 @@ from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
 from .file_repository import FileRepository
-from .tag_repository import APPLE_PREFIX, TagRepository, bump_version
+from .tag_repository import TagRepository, bump_version
 
 MAX_LISTED = 500  # the most tags a list names; `total` is always the real number
 MAX_NAMES_REPORTED = 50  # the most names a deletion reports back
@@ -24,7 +24,6 @@ class UnusedTag(CamelModel):
     name: str
     aliases: list[str]
     file_count: int  # always 0: a tag with a file is not unused. Sent so the list can show the count the user is told about
-    imported: bool  # imported from Apple's classifier
     offered: bool  # offered to the AI model: deleting it changes the vocabulary version, so files tagged by the model show as out of date
 
 
@@ -59,7 +58,7 @@ class UnusedTags:
             for alias in conn.execute(f"SELECT n.tag_id AS id, n.name AS name FROM tag_names n JOIN tags t ON t.id = n.tag_id WHERE n.is_primary = 0 AND {_UNUSED} ORDER BY n.name"):
                 if alias["id"] in aliases:
                     aliases[alias["id"]].append(alias["name"])
-        tags = [UnusedTag(id=row["id"], name=row["name"], aliases=aliases[row["id"]], file_count=0, imported=row["name"].startswith(APPLE_PREFIX), offered=bool(row["offered"])) for row in rows]
+        tags = [UnusedTag(id=row["id"], name=row["name"], aliases=aliases[row["id"]], file_count=0, offered=bool(row["offered"])) for row in rows]
         return UnusedTagList(tags=tags, total=total, truncated=total > len(tags))
 
     def delete(self, ids: Sequence[int] | None = None) -> UnusedTagsRemoved:

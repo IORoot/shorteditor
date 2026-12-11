@@ -4,7 +4,7 @@ import { ProposalsCard } from './ProposalsCard';
 import { ProxyCacheCard } from './ProxyCacheCard';
 import { TaggingPage } from './TaggingPage';
 import { fakeRunApi, makeRun } from './testing/fakeRunApi';
-import type { Engines, FileEntry, FilePage, FileQuery, ModelSuggestions, ProxyCacheCleared, ProxyCacheStats, ProposalQuery, ProposedTag, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
+import type { FileEntry, FilePage, FileQuery, ModelSuggestions, ProxyCacheCleared, ProxyCacheStats, ProposalQuery, ProposedTag, ReviewItem, ReviewQuery, ScanResult, Tag, TagList, TaggingFolder, TaggingOptions, TaggingOptionsChange } from './lib/api';
 
 function fakeApi(initial: TaggingFolder[] = []) {
   let folders = [...initial];
@@ -74,7 +74,7 @@ function file(id: number, extra: Partial<FileEntry> = {}): FileEntry {
   return { id, name: `clip-${id}.jpg`, path: `/Volumes/a/clip-${id}.jpg`, folderId: 1, folderPath: '/Volumes/a', kind: 'image', status: 'pending', missing: false, tags: [], reviewTags: [], waitingForReview: false, stamp: null, stale: false, staleReason: null, ...extra };
 }
 
-const VIDEO_DEFAULTS = { engine: 'ai', videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true } as const;
+const VIDEO_DEFAULTS = { videoFrameMode: 'spread', videoFrameCount: 6, videoFramePosition: 50, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true } as const;
 // What a save sends in spread mode: only the field for the mode.
 const SPREAD_CHANGE = { videoInput: 'frames', videoFrameMode: 'spread', videoFrameCount: 6 } as const;
 
@@ -87,7 +87,6 @@ function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxT
     tagFile: vi.fn(async (id: number): Promise<FileEntry> => file(id, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })),
     models: vi.fn(async (): Promise<ModelSuggestions> => ({ models: [{ id: 'vendor/vision', name: 'Vendor Vision', video: true }, { id: 'other/seer', name: 'Other Seer', video: false }], note: null })),
     options: vi.fn(async () => current),
-    engines: vi.fn(async (): Promise<Engines> => ({ apple: { available: true, reason: null } })),
     changeOptions: vi.fn(async (change: TaggingOptionsChange) => (current = { ...current, ...change })),
   };
 }
@@ -486,17 +485,6 @@ describe('TaggingPage tag list', () => {
       expect(screen.getByRole('button', { name: 'Tag run.mp4' })).toBeEnabled();
     });
 
-    it('shows the engine, not a model, for a file Apple Vision tagged', async () => {
-      const stamp = { engine: 'apple', model: 'apple-vision', vocabularyVersion: 1, inputSettings: { engine: 'apple', kind: 'video', mode: 'spread', frames: 6, maxEdge: 1024 }, taggedAt: '2026-12-10T10:00:00+00:00' };
-      const api = pageApi([file(1, { kind: 'video', name: 'a.mp4', status: 'tagged', tags: [{ name: 'apple-sports-car', confidence: 0.9 }], stamp }), file(2, { status: 'tagged', stamp: { ...stamp, model: 'vendor/vision', engine: 'openrouter', inputSettings: {} } })]);
-      render(<TaggingPage api={api} browse={browse} />);
-      expect(await screen.findByText('Engine: Apple Vision')).toBeInTheDocument();
-      expect(screen.getAllByText(/^Engine:/)).toHaveLength(1);
-      expect(screen.getByText('Input: 6 frames')).toBeInTheDocument();
-      expect(screen.queryByText('Model: apple-vision')).not.toBeInTheDocument();
-      expect(screen.getByText('Model: vendor/vision')).toBeInTheDocument();
-    });
-
     it('says in the stamp line what a video was tagged with', async () => {
       const stamp = (inputSettings: Record<string, unknown>) => ({ engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings, taggedAt: '2026-12-10T10:00:00+00:00' });
       const api = pageApi([
@@ -643,92 +631,6 @@ describe('TaggingPage tag list', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('Tags per file must be between 1 and 20');
     });
 
-    describe('Engine', () => {
-      const APPLE_NOTE = 'Apple Vision runs on this Mac only. It tags with its own fixed list of labels, prefixed apple-, and sends nothing over the internet.';
-
-      it('offers the AI model by default, with Apple Vision marked as this Mac only and a note about it', async () => {
-        render(<TaggingPage api={fakeApi()} browse={browse} />);
-        const engine = await screen.findByLabelText('Engine');
-        expect(engine).toHaveValue('ai');
-        expect(within(engine).getByRole('option', { name: 'AI model' })).toBeEnabled();
-        expect(within(engine).getByRole('option', { name: 'Apple Vision (this Mac only)' })).toBeEnabled();
-        expect(screen.getByText(APPLE_NOTE)).toBeInTheDocument();
-        expect(screen.getByLabelText('Model')).toBeInTheDocument();
-      });
-
-      it('saves Apple Vision, and hides the model and the proxy choice, which do not apply to it', async () => {
-        const api = fakeApi();
-        render(<TaggingPage api={api} browse={browse} />);
-        fireEvent.change(await screen.findByLabelText('Engine'), { target: { value: 'apple' } });
-        expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: "Use the pipeline's model" })).not.toBeInTheDocument();
-        expect(within(screen.getByLabelText('Video input')).getByRole('option', { name: /proxy/ })).toBeDisabled();
-        expect(screen.getByLabelText('Frames per video')).toBeInTheDocument(); // frame options still apply
-        fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-        expect(await screen.findByText('Options saved.')).toBeInTheDocument();
-        expect(api.changeOptions).toHaveBeenCalledWith({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, engine: 'apple', ...SPREAD_CHANGE });
-        expect(screen.getByLabelText('Engine')).toHaveValue('apple');
-      });
-
-      it('shows a saved Apple engine without the model field, and goes back to it when the AI model is chosen', async () => {
-        const api = fakeApi();
-        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: 'vendor/vision', ...VIDEO_DEFAULTS, engine: 'apple', defaultModel: 'pipe/model' });
-        render(<TaggingPage api={api} browse={browse} />);
-        expect(await screen.findByLabelText('Engine')).toHaveValue('apple');
-        expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Save options' })).toBeDisabled();
-        fireEvent.change(screen.getByLabelText('Engine'), { target: { value: 'ai' } });
-        expect(screen.getByLabelText('Model')).toHaveValue('vendor/vision');
-      });
-
-      it('moves a saved proxy choice to sampled frames when Apple Vision is chosen, and says so in what is sent', async () => {
-        const api = fakeApi();
-        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...VIDEO_DEFAULTS, videoInput: 'proxy', defaultModel: 'pipe/model' });
-        render(<TaggingPage api={api} browse={browse} />);
-        fireEvent.change(await screen.findByLabelText('Engine'), { target: { value: 'apple' } });
-        expect(screen.getByLabelText('Video input')).toHaveValue('frames');
-        fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-        await waitFor(() => expect(api.changeOptions).toHaveBeenCalledWith(expect.objectContaining({ engine: 'apple', videoInput: 'frames' })));
-      });
-
-      it('does not hold up saving Apple Vision for a model id that is no longer shown', async () => {
-        const api = fakeApi();
-        render(<TaggingPage api={api} browse={browse} />);
-        fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'has a space' } });
-        fireEvent.change(screen.getByLabelText('Engine'), { target: { value: 'apple' } });
-        expect(screen.getByRole('button', { name: 'Save options' })).toBeEnabled();
-      });
-
-      it('does not offer Apple Vision where it is not available, and says why', async () => {
-        const api = fakeApi();
-        api.engines.mockResolvedValue({ apple: { available: false, reason: 'Apple Vision runs on macOS only' } });
-        render(<TaggingPage api={api} browse={browse} />);
-        const engine = await screen.findByLabelText('Engine');
-        await waitFor(() => expect(within(engine).getByRole('option', { name: /Apple Vision/ })).toBeDisabled());
-        expect(screen.getByText('Apple Vision runs on macOS only')).toBeInTheDocument();
-        expect(engine).toHaveValue('ai');
-      });
-
-      it('still shows the options when the engines cannot be read, with Apple Vision off', async () => {
-        const api = fakeApi();
-        api.engines.mockRejectedValue(new Error('offline'));
-        render(<TaggingPage api={api} browse={browse} />);
-        const engine = await screen.findByLabelText('Engine');
-        await waitFor(() => expect(within(engine).getByRole('option', { name: /Apple Vision/ })).toBeDisabled());
-        expect(screen.getByLabelText('Tags per file')).toBeInTheDocument();
-        expect(await screen.findByText('Could not check whether Apple Vision is available.')).toBeInTheDocument();
-      });
-
-      it('shows the server message when Apple Vision is refused', async () => {
-        const api = fakeApi();
-        api.changeOptions.mockRejectedValueOnce(new Error('Apple Vision runs on macOS only'));
-        render(<TaggingPage api={api} browse={browse} />);
-        fireEvent.change(await screen.findByLabelText('Engine'), { target: { value: 'apple' } });
-        fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-        expect(await screen.findByRole('alert')).toHaveTextContent('Apple Vision runs on macOS only');
-      });
-    });
-
     describe('Video options', () => {
       it('shows the spread frame count by default, with how many images each video sends', async () => {
         render(<TaggingPage api={fakeApi()} browse={browse} />);
@@ -789,7 +691,7 @@ describe('TaggingPage tag list', () => {
 
       it('shows the saved one-frame mode when the options load', async () => {
         const api = fakeApi();
-        api.options.mockResolvedValue({ engine: 'ai', maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true, defaultModel: 'pipe/model' });
+        api.options.mockResolvedValue({ maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, videoFrameMode: 'single', videoFrameCount: 6, videoFramePosition: 80, videoInput: 'frames', proxyQuality: 'low', concurrency: 2, autoResume: true, defaultModel: 'pipe/model' });
         render(<TaggingPage api={api} browse={browse} />);
         expect(await screen.findByLabelText('Frame position (%)')).toHaveValue(80);
       });

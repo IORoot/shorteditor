@@ -140,7 +140,7 @@ def test_a_proposal_that_is_an_offered_tag_or_alias_counts_as_that_tag():
 
 def test_proposal_hygiene_drops_bad_rejected_and_hidden_names_and_non_offered_primaries():
     names = known(hidden=["hidden"], rejected=["nope"])
-    text = reply(frame(1, proposals=[proposal("apple-thing"), proposal("not valid!!"), proposal("nope"), proposal("hidden"), proposal("ledge", "hidden"), proposal("curb", "Rail")]))
+    text = reply(frame(1, proposals=[proposal("not valid!!"), proposal("nope"), proposal("hidden"), proposal("ledge", "hidden"), proposal("curb", "Rail")]))
     parsed = read(text, names, count=1)
     assert [(p.name, p.suggested_primary) for p in parsed.proposals] == [("curb", "rail"), ("ledge", None)]
 

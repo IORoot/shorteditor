@@ -10,7 +10,7 @@ from collector_server.tagging.tag_repository import TagRepository
 
 from collector_server.tagging.unused_tags import UnusedTags
 
-from .support import FakeApple, FakeSend, make_client, register, write_png
+from .support import FakeSend, make_client, register, write_png
 
 UNUSED = "/api/tagging/tags/unused"
 STAMP = TaggingStamp(engine="e", model="m", vocabulary_version=1, input_settings={}, tagged_at="t")
@@ -36,8 +36,8 @@ def test_with_no_files_every_tag_is_unused_with_a_zero_count_sorted_by_name(db):
     body = make_client(db, tags=tags).get(UNUSED).json()
     assert body["total"] == 2 and body["truncated"] is False
     assert body["tags"] == [
-        {"id": tag.id, "name": "bar", "aliases": ["uneven-bars"], "fileCount": 0, "imported": False, "offered": True},
-        {"id": body["tags"][1]["id"], "name": "rail", "aliases": [], "fileCount": 0, "imported": False, "offered": True},
+        {"id": tag.id, "name": "bar", "aliases": ["uneven-bars"], "fileCount": 0, "offered": True},
+        {"id": body["tags"][1]["id"], "name": "rail", "aliases": [], "fileCount": 0, "offered": True},
     ]
 
 
@@ -67,19 +67,13 @@ def test_a_tag_not_offered_to_the_model_is_listed_as_not_offered(db):
     assert [t["offered"] for t in make_client(db, tags=tags).get(UNUSED).json()["tags"]] == [False]
 
 
-def test_apple_imports_are_listed_as_imported(db):
-    tags = TagRepository(db)
-    tags.import_apple(["apple-beam"])
-    tags.create("mine")
-    listed = {t["name"]: t["imported"] for t in make_client(db, tags=tags).get(UNUSED).json()["tags"]}
-    assert listed == {"apple-beam": True, "mine": False}
-
-
 def test_the_list_is_capped_at_500_but_total_is_the_real_number(db):
-    TagRepository(db).import_apple([f"apple-t{i:04d}" for i in range(520)])
-    body = make_client(db).get(UNUSED).json()
+    tags = TagRepository(db)
+    for i in range(520):
+        tags.create(f"t{i:04d}", offered=False)
+    body = make_client(db, tags=tags).get(UNUSED).json()
     assert len(body["tags"]) == 500 and body["total"] == 520 and body["truncated"] is True
-    assert body["tags"][0]["name"] == "apple-t0000"
+    assert body["tags"][0]["name"] == "t0000"
 
 
 def test_nothing_unused_gives_an_empty_list_and_removed_zero(db):
@@ -167,19 +161,10 @@ def test_the_vocabulary_version_goes_up_once_when_offered_tags_are_deleted(db):
     tags = TagRepository(db)
     for n in ("a", "b", "c"):
         tags.create(n)
-    tags.import_apple(["apple-beam"])
+    tags.create("beam", offered=False)
     before = tags.vocabulary_version()
     delete(make_client(db, tags=tags))
     assert tags.vocabulary_version() == before + 1
-
-
-def test_deleting_only_apple_imports_leaves_the_vocabulary_version(db):
-    tags = TagRepository(db)
-    tags.create("quiet", offered=False)  # an unoffered hand-made tag counts like an import: it is not offered to the model
-    tags.import_apple(["apple-beam", "apple-rail"])
-    before = tags.vocabulary_version()
-    assert delete(make_client(db, tags=tags)).json()["removed"] == 3
-    assert tags.vocabulary_version() == before
 
 
 def test_an_unoffered_tag_deleted_alongside_nothing_else_does_not_bump(db):
@@ -200,7 +185,11 @@ def test_nothing_deleted_leaves_the_vocabulary_version(db, tmp_path):
 
 
 def test_twenty_thousand_unused_tags_are_deleted_in_under_two_seconds(db):
-    TagRepository(db).import_apple([f"apple-t{i}" for i in range(20000)])
+    TagRepository(db)
+    with db.transaction() as conn:
+        for i in range(20000):
+            tag_id = int(conn.execute("INSERT INTO tags (offered) VALUES (0)").lastrowid)
+            conn.execute("INSERT INTO tag_names (name, tag_id, is_primary) VALUES (?, ?, 1)", (f"t{i}", tag_id))
     client = make_client(db)
     started = time.monotonic()
     result = delete(client).json()
@@ -316,24 +305,3 @@ def test_a_proposal_suggesting_a_tag_deleted_meanwhile_keeps_its_name_but_no_sug
     UnusedTags(db).delete([gone])
     FileRepository(db).replace_tags(file_id, applied=[], queued=[], stamp=STAMP, proposals=[FileProposal(name="new-thing", confidence=0.5, suggested_tag_id=gone)])
     assert [(r["name"], r["suggested_tag_id"]) for r in db.query("SELECT name, suggested_tag_id FROM tagging_proposals")] == [("new-thing", None)]
-
-
-def test_an_apple_tag_deleted_just_before_the_file_is_stored_is_not_stored(db, tmp_path, monkeypatch):
-    # Apple's tags are made after it has answered and then stored in a second step; a delete can commit between the two.
-    write_png(tmp_path / "a.png", 100, 100)
-    file_id = register(db, tmp_path, "a.png")
-    tags = TagRepository(db)
-    apple = FakeApple([("sky", 0.9), ("sea", 0.9)])
-    client = make_client(db, tags=tags, apple=apple)
-    assert client.patch("/api/tagging/options", json={"engine": "apple"}).status_code == 200
-    original = FileRepository.replace_tags
-
-    def delete_first(self, *args, **kwargs):
-        UnusedTags(db).delete([tags.import_apple(["apple-sea"])["apple-sea"]])
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(FileRepository, "replace_tags", delete_first)
-    response = client.post(f"/api/tagging/files/{file_id}/tag")
-    assert response.status_code == 200, response.text
-    assert [t["name"] for t in response.json()["tags"]] == ["apple-sky"]
-    assert dangling(db) == []

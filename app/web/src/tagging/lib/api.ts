@@ -41,8 +41,6 @@ export interface UnusedTag {
   aliases: string[];
   /** Always 0: a tag with a file is not unused. */
   fileCount: number;
-  /** Imported from Apple's classifier. */
-  imported: boolean;
   /** Offered to the AI model: deleting it changes the vocabulary version, so files the model tagged show as out of date. */
   offered: boolean;
 }
@@ -161,22 +159,7 @@ export type VideoInput = 'frames' | 'proxy';
 /** How small a proxy video is made. */
 export type ProxyQuality = 'low' | 'medium' | 'high';
 
-/** What chooses a file's tags: `ai` is a vision model, `apple` is Apple's built-in classifier (macOS only). */
-export type Engine = 'ai' | 'apple';
-
-/** Whether Apple Vision can be used on the computer the app runs on, and when it cannot, why. */
-export interface EngineAvailability {
-  available: boolean;
-  reason: string | null;
-}
-
-export interface Engines {
-  apple: EngineAvailability;
-}
-
 export interface TaggingOptions {
-  /** What chooses the tags. With `apple`, the model and proxy options do not apply. */
-  engine: Engine;
   /** The most tags kept on one file. */
   maxTags: number;
   /** The longest edge, in pixels, an image is resized to before it is sent. */
@@ -457,11 +440,6 @@ export class TaggingApi extends HttpClient {
 
   options(): Promise<TaggingOptions> {
     return this.request<TaggingOptions>(`${BASE}/options`);
-  }
-
-  /** Which engines can be used here. */
-  engines(): Promise<Engines> {
-    return this.request<Engines>(`${BASE}/engines`);
   }
 
   /** Vision models to suggest for tagging, from OpenRouter or a short built-in list. */

@@ -10,7 +10,7 @@ from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.clock import Clock
 from collector_server.shared.database import Database
 
-from .options_repository import ENGINE_AI, VIDEO_FRAME_MODE_SPREAD, VIDEO_INPUT_PROXY, TaggingOptions, TaggingOptionsRepository
+from .options_repository import VIDEO_FRAME_MODE_SPREAD, VIDEO_INPUT_PROXY, TaggingOptions, TaggingOptionsRepository
 from .run_store import (
     ITEM_DONE, ITEM_FAILED, MODE_ALL, MODE_PENDING, MODE_RETAG, RUN_PAUSED, RUN_RUNNING, Claimed, NothingToTag, RunAlreadyGoing, RunMode, RunRow, RunStatus, RunStore,
 )
@@ -110,11 +110,9 @@ class RunManager:
         current, options = self._current_stamps(), self._options.get()
         counted = {each: self._store.files_to_tag(each, current) for each in (MODE_PENDING, MODE_RETAG)}
         found = counted[mode] if mode in counted else self._store.files_to_tag(mode, current)
-        files = found.images + found.videos
-        sends = options.engine == ENGINE_AI  # Apple Vision runs on this Mac: no request is made and nothing is sent
         return RunPreview(
-            files=files, images=found.images, videos=found.videos, folders=found.folders,
-            requests=files if sends else 0, images_sent=found.images + found.videos * images_sent_per_video(options) if sends else 0,
+            files=found.images + found.videos, images=found.images, videos=found.videos, folders=found.folders,
+            requests=found.images + found.videos, images_sent=found.images + found.videos * images_sent_per_video(options),
             pending=counted[MODE_PENDING].images + counted[MODE_PENDING].videos, stale=counted[MODE_RETAG].images + counted[MODE_RETAG].videos,
         )
 

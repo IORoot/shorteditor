@@ -19,7 +19,6 @@ from collector_server.shared.clock import SystemClock
 from collector_server.shared.ffmpeg import FfmpegRunner
 from collector_server.shared.worker import LocalWorker
 from collector_server.tagging.api import build_tagging_router
-from collector_server.tagging.apple_vision import AppleAvailability
 from collector_server.tagging.file_repository import FileRepository
 from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.shared.openrouter import VisionModel
@@ -60,31 +59,9 @@ class FakeSend:
         return self.calls[-1][1][0]["content"][1]["video_url"]["url"]
 
 
-class FakeApple:
-    """Stands in for Apple Vision: answers each image with the next list of (label, confidence) it was given (the last one again when they run out)."""
-
-    def __init__(self, *answers: list[tuple[str, float]], available: bool = True, reason: str | None = None, error: Exception | None = None) -> None:
-        self.answers = list(answers) or [[]]
-        self.is_available = available
-        self.reason = reason
-        self.error = error
-        self.calls: list[str] = []  # the image path of each call
-        self.seen_as_files: list[bool] = []  # whether the image was a real file when it was classified
-
-    def availability(self) -> AppleAvailability:
-        return AppleAvailability(available=self.is_available, reason=None if self.is_available else self.reason or "Apple Vision runs on macOS only")
-
-    def classify(self, image_path: str) -> list[tuple[str, float]]:
-        self.calls.append(image_path)
-        self.seen_as_files.append(os.path.isfile(image_path) and os.path.getsize(image_path) > 0)
-        if self.error:
-            raise self.error
-        return self.answers[min(len(self.calls) - 1, len(self.answers) - 1)]
-
-
 def make_client(
     db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None, models: ModelCatalog | None = None,
-    proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None, tag: Callable[[int], object] | None = None, apple: FakeApple | None = None,
+    proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None, tag: Callable[[int], object] | None = None,
 ) -> TestClient:
     """The Tagging API over a database. proxy_folder is where proxies are kept (a new folder name in the temporary folder when not given, made only if a proxy is).
     The run manager is on client.app.state.runs, with no threads started: tests step it by hand or start its threads themselves.
@@ -94,11 +71,10 @@ def make_client(
     ffmpeg = ffmpeg or FfmpegRunner(LocalWorker(), lambda line: None)
     proxies = ProxyCache(str(proxy_folder or os.path.join(tempfile.gettempdir(), f"proxies-{uuid.uuid4().hex}")), db)  # a folder made only when a proxy is
     proposals = ProposalQueue(db, tags, proxies=proxies)
-    tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, proxies, send=send or FakeSend(), key=lambda: key, model=lambda: model, apple=apple or FakeApple())
+    tagger = Tagger(files, tags, proposals, options, clock, ffmpeg, proxies, send=send or FakeSend(), key=lambda: key, model=lambda: model)
     runs = RunManager(db, options, tag or tagger.tag, clock, current_stamps=tagger.current_stamps, poll_seconds=0.02, shutdown_seconds=0.5)
     app = FastAPI()
     app.state.runs = runs
-    app.state.tagger = tagger
     catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
     app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies), UnusedTags(db)))
     return TestClient(app)

@@ -95,16 +95,6 @@ describe('RunCard', () => {
     expect(runs.startRun).not.toHaveBeenCalled();
   });
 
-  it('says Apple Vision runs on this Mac, with nothing sent and no cost, instead of naming a model', async () => {
-    setup(null, { engine: 'apple', model: 'vendor/vision' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Tag now' });
-    expect(within(dialog).getByText(/Tag 1,240 files \(1,100 images, 140 videos\) from 3 folders\./)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Apple Vision classifies them on this Mac\. Nothing is sent over the internet, and it costs nothing\./)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/The model is/)).toBeNull();
-    expect(within(dialog).queryByText(/charges for each request/)).toBeNull();
-  });
-
   it('names the pipeline model when no model is chosen', async () => {
     setup();
     fireEvent.click(await screen.findByRole('button', { name: 'Tag now' }));

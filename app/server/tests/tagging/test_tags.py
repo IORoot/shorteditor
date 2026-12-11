@@ -71,17 +71,6 @@ def test_the_longest_allowed_name_is_accepted(db):
     assert add(make_client(db), "x" * 40).status_code == 201
 
 
-def test_the_apple_prefix_is_reserved_for_tags_and_aliases(db):
-    client = make_client(db)
-    refused = add(client, "Apple-Pie")
-    assert refused.status_code == 400
-    assert "apple-" in refused.json()["detail"]
-    tag_id = add(client, "pie").json()["id"]
-    assert client.post(f"{TAGS}/{tag_id}/aliases", json={"alias": "apple-pie"}).status_code == 400
-    assert client.patch(f"{TAGS}/{tag_id}", json={"name": "apple-pie"}).status_code == 400
-    assert add(client, "apple").status_code == 201
-
-
 def test_a_tag_cannot_repeat_a_tag_name(db):
     client = make_client(db)
     add(client, "rail")

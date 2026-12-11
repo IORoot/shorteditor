@@ -48,7 +48,6 @@ function DeleteUnusedDialog({ unused, busy, error, onConfirm, onClose }: DeleteU
           {unused.tags.map((tag) => (
             <li key={tag.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-fill-2 px-3 py-1.5">
               <span className="font-mono text-small font-semibold">{tag.name}</span>
-              {tag.imported ? <span className="rounded-full bg-surface px-2 py-0.5 text-caption text-text-3">imported</span> : null}
               {tag.aliases.length > 0 ? <span className="font-mono text-caption text-text-3">{tag.aliases.join(', ')}</span> : null}
               <span className="ml-auto text-caption text-text-3">{plural(tag.fileCount, 'file', 'files')}</span>
             </li>

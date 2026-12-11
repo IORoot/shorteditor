@@ -24,14 +24,9 @@ DEFAULT_VIDEO_FRAME_POSITION = 50.0
 VIDEO_INPUT_FRAMES = "frames"  # a video is tagged from frames sampled from it
 VIDEO_INPUT_PROXY = "proxy"  # a video is tagged from a low-resolution proxy of the whole of it
 VIDEO_INPUTS = (VIDEO_INPUT_FRAMES, VIDEO_INPUT_PROXY)
-ENGINE_AI = "ai"  # tags are chosen by a vision model, from the tags offered to it
-ENGINE_APPLE = "apple"  # tags are Apple Vision's own labels (macOS only)
-ENGINES = (ENGINE_AI, ENGINE_APPLE)
-APPLE_PROXY_REFUSAL = "The Apple engine classifies frames. Choose sampled frames for video"
 CONCURRENCY_RANGE = (1, 8)
 DEFAULT_CONCURRENCY = 2
 
-_ENGINE = "engine"
 _MAX_TAGS = "max_tags"
 _IMAGE_MAX_EDGE = "image_max_edge"
 _MODEL = "model"
@@ -50,8 +45,6 @@ class InvalidOption(ValueError):
 
 
 class TaggingOptions(CamelModel):
-    # What chooses the tags: "ai" (a vision model; the model and video input options apply) or "apple" (Apple Vision, macOS only; the model and proxy options do not).
-    engine: str = ENGINE_AI
     max_tags: int = DEFAULT_MAX_TAGS
     image_max_edge: int = DEFAULT_IMAGE_MAX_EDGE
     # A tag whose confidence is at least this (0 to 1) is applied; a lower one goes to the review queue.
@@ -97,19 +90,6 @@ def checked_auto_resume(value: object) -> bool:
     if not isinstance(value, bool):
         raise InvalidOption("Resume interrupted runs automatically must be on or off")
     return value
-
-
-def checked_engine(value: object) -> str:
-    """The engine: ai or apple. Raises InvalidOption for anything else, including a value that is not text."""
-    if not isinstance(value, str) or value not in ENGINES:
-        raise InvalidOption(f"Engine must be one of: {', '.join(ENGINES)}")
-    return value
-
-
-def check_engine_takes_video_input(engine: str, video_input: str) -> None:
-    """Raises InvalidOption when this engine and video input go together badly: Apple Vision classifies frames, never a proxy."""
-    if engine == ENGINE_APPLE and video_input == VIDEO_INPUT_PROXY:
-        raise InvalidOption(APPLE_PROXY_REFUSAL)
 
 
 def checked_video_frame_mode(value: object) -> str:
@@ -166,7 +146,6 @@ class TaggingOptionsRepository:
         stored = {row["key"]: row["value"] for row in self._db.query("SELECT key, value FROM tagging_options")}
         defaults = TaggingOptions()
         return TaggingOptions(
-            engine=stored.get(_ENGINE, defaults.engine),
             max_tags=int(stored.get(_MAX_TAGS, defaults.max_tags)),
             image_max_edge=int(stored.get(_IMAGE_MAX_EDGE, defaults.image_max_edge)),
             threshold=float(stored.get(_THRESHOLD, defaults.threshold)),
@@ -184,13 +163,11 @@ class TaggingOptionsRepository:
         self, *, max_tags: int | None = None, image_max_edge: int | None = None, threshold: object = None, model: str | None = None, clear_model: bool = False,
         video_frame_mode: object = None, video_frame_count: int | None = None, video_frame_position: object = None,
         video_input: object = None, proxy_quality: object = None,
-        concurrency: object = None, auto_resume: object = None, engine: object = None,
+        concurrency: object = None, auto_resume: object = None,
     ) -> TaggingOptions:
         """Change the given options and leave the others. An empty model id, or clear_model, removes the choice.
         Raises InvalidOption, changing nothing, when any value is not allowed."""
         changes: dict[str, str] = {}
-        if engine is not None:
-            changes[_ENGINE] = checked_engine(engine)
         if max_tags is not None:
             changes[_MAX_TAGS] = str(_checked("Tags per file", max_tags, MAX_TAGS_RANGE))
         if image_max_edge is not None:
