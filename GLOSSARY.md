@@ -40,6 +40,10 @@
 
 **Pending file**: a registered file that has not been tagged yet. Every file starts pending, and a file whose tagging failed or was refused stays pending. The Tagging tab shows each folder's pending count.
 
+**Status filter**: the file list's `status` option, which keeps one kind of file: `pending` and `tagged` (the stored status), `outOfDate` (the same files as `stale=true`) or `missing` (the same as `missing=true`). It combines with the other filters (kind, tag, folder, subtree, sort), and the older `stale` and `missing` options still work.
+
+**Cursor**: the opaque text a page of the file list ends with (`nextCursor`), given back as `cursor` to get the next page. It holds the sort, its direction, the last file's sort key and its file id, so the next page starts just after that file, and a file cleared between pages does not repeat or skip rows. A cursor for another sort or direction is refused with a 400. A change to a file that is one of its sort keys (its status or tag count when sorting by those, or its name after a rename) can move the file across the cursor. The first page, with no cursor, holds at most 200 files and carries no total.
+
 **Tag**: an entry on the Tagging tab's controlled tag list, with a primary name, optional aliases and an "offered to the AI model" flag. The list is flat: there are no parents or tree. A name is lowercase letters and digits (any script) joined by single hyphens, at most 40 characters; typing spaces or capitals is fine, as "Balance Beam" is stored as "balance-beam". A name is unique across all primary names and aliases.
 
 **Alias**: another wording of a tag, such as "balance" for "rail". It will rewrite to its tag when the model's answers are read, and is never put on a file itself. Searching the tag list also matches aliases.

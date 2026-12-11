@@ -4,12 +4,13 @@ import json
 import os
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 
+from .file_cursor import DEFAULT_SORT, Cursor, SortKey, encode_cursor
 from .media_files import MediaKind
 from .proposal_store import FileProposal, create_proposal_tables, replace_file_proposals
 from .stamps import CURRENT, CurrentStamps, Staleness, TaggingStamp, settings_text, staleness
@@ -17,13 +18,19 @@ from .stamps import CURRENT, CurrentStamps, Staleness, TaggingStamp, settings_te
 FileStatus = Literal["pending", "tagged"]  # whether a file is missing is a separate flag, so a missing file keeps its status
 PENDING: FileStatus = "pending"
 TAGGED: FileStatus = "tagged"
-FILE_STATUSES: tuple[FileStatus, ...] = (PENDING, TAGGED)
+
+# The status filter: the stored statuses, plus the two states that the stored status and the missing flag do not give on their own.
+StatusFilter = Literal["pending", "tagged", "outOfDate", "missing"]
+FILE_FILTERS: tuple[StatusFilter, ...] = ("pending", "tagged", "outOfDate", "missing")
 
 
 # A tag stored against a file is either applied, or queued for the user to approve or reject.
 TagState = Literal["applied", "review"]
 APPLIED: TagState = "applied"
 REVIEW: TagState = "review"
+# The tag filter's choice of state: any state, or one of the two.
+TagFilter = Literal["any", "applied", "review"]
+TAG_FILTERS: tuple[TagFilter, ...] = ("any", APPLIED, REVIEW)
 
 
 _NO_STAMPS: CurrentStamps = {}
@@ -75,6 +82,28 @@ class FileListing(CamelModel):
 class FilePage(CamelModel):
     files: list[FileListing]
     has_more: bool
+    next_cursor: str | None  # give it back as `cursor` for the next page; None when there is no next page
+
+
+@dataclass(frozen=True)
+class FileQuery:
+    """What the file list asks for. Every filter is optional and they combine. Sorted by `sort` (the file's id by default, newest first),
+    ties broken by the file id in the same direction. `after` continues from a cursor; `before` is the older list's file id ceiling and is
+    only for the default order."""
+
+    folder_id: int | None = None
+    subtree: bool = False  # with a folder: also the files in its subfolders, by path
+    status: StatusFilter | None = None
+    kind: MediaKind | None = None
+    tag_id: int | None = None
+    tag_state: TagFilter = "any"  # which state of the tag to match, when a tag is given
+    missing: bool | None = None  # only the missing files (True) or only the others (False)
+    stale: bool | None = None  # only the out of date files (True) or only the others (False)
+    sort: SortKey = DEFAULT_SORT
+    descending: bool = True
+    after: Cursor | None = None
+    before: int | None = None
+    limit: int = 200
 
 
 class FileRepository:
@@ -121,24 +150,74 @@ class FileRepository:
         rows = self._db.query(_LISTING_SQL + " WHERE f.id = ?", (file_id,))
         return self._listings(rows, current)[0] if rows else None
 
-    def page(
-        self, *, folder_id: int | None = None, status: FileStatus | None = None, missing: bool | None = None, stale: bool | None = None, before: int | None = None,
-        limit: int = 50, current: CurrentStamps = _NO_STAMPS,
-    ) -> FilePage:
-        """Files newest first, at most limit of them, all older than the file id `before` when given. `missing` keeps only the missing files (True) or only the others (False).
-        `stale` keeps only the files out of date against `current` (True) or only the others (False), pending and missing files being among the others."""
-        conditions, params = [], []
-        for condition, value in (("f.folder_id = ?", folder_id), ("f.status = ?", status), ("f.missing = ?", None if missing is None else int(missing)), ("f.id < ?", before)):
-            if value is not None:
-                conditions.append(condition)
-                params.append(value)
-        if stale is not None:
-            stale_sql, stale_params = stale_condition(current)
-            conditions.append(stale_sql if stale else f"NOT {stale_sql}")
-            params.extend(stale_params)
+    def page(self, query: FileQuery, *, current: CurrentStamps = _NO_STAMPS) -> FilePage:
+        """One page of the files that match the query, in its order, at most query.limit of them. The page is read with one query: the sort key is
+        worked out once for each matching file in SQL, the rows after the cursor are kept, and only limit + 1 rows come back, the extra one saying
+        whether there is a next page. `current` is the stamps files would get now: without it no file is called out of date."""
+        conditions, params = self._conditions(query, current)
+        key_sql, key_params = _sort_key(query.sort, current)
+        outer, outer_params = [], []
+        if query.after is not None:
+            beyond = "<" if query.descending else ">"  # the rows after the cursor in this order; ties go by file id in the same direction
+            outer.append(f"(t.sort_key {beyond} ? OR (t.sort_key = ? AND t.id {beyond} ?))")
+            outer_params += [query.after.key, query.after.key, query.after.file_id]
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-        rows = self._db.query(f"{_LISTING_SQL}{where} ORDER BY f.id DESC LIMIT ?", (*params, limit + 1))
-        return FilePage(files=self._listings(rows[:limit], current), has_more=len(rows) > limit)
+        direction = "DESC" if query.descending else "ASC"
+        outer_where = f" WHERE {' AND '.join(outer)}" if outer else ""
+        rows = self._db.query(
+            f"SELECT * FROM (SELECT {_LISTED_COLUMNS}, {key_sql} AS sort_key {_LISTING_FROM}{where}) AS t{outer_where} "
+            f"ORDER BY t.sort_key {direction}, t.id {direction} LIMIT ?",
+            (*key_params, *params, *outer_params, query.limit + 1),
+        )
+        shown = rows[: query.limit]
+        has_more = len(rows) > query.limit
+        next_cursor = None
+        if has_more:
+            last = shown[-1]
+            next_cursor = encode_cursor(Cursor(sort=query.sort, descending=query.descending, key=last["sort_key"], file_id=last["id"]))
+        return FilePage(files=self._listings(shown, current), has_more=has_more, next_cursor=next_cursor)
+
+    def _conditions(self, query: FileQuery, current: CurrentStamps) -> tuple[list[str], list[object]]:
+        """The WHERE conditions of a file query, on files `f` and their stamps `s`, with their parameters."""
+        conditions: list[str] = []
+        params: list[object] = []
+
+        def add(sql: str, *values: object) -> None:
+            conditions.append(sql)
+            params.extend(values)
+
+        if query.folder_id is not None:
+            folder = self._db.query("SELECT path FROM tagging_folders WHERE id = ?", (query.folder_id,)) if query.subtree else []
+            if folder:
+                # The folder's own path plus a separator, so /a/b takes /a/b/... and never /a/bc/...
+                prefix = folder[0]["path"].rstrip("/") + "/"
+                add("(f.folder_id = ? OR substr(f.path, 1, ?) = ?)", query.folder_id, len(prefix), prefix)
+            else:
+                add("f.folder_id = ?", query.folder_id)
+        if query.status in (PENDING, TAGGED):
+            add("f.status = ?", query.status)
+        elif query.status == "outOfDate":
+            stale_sql, stale_params = stale_condition(current)
+            conditions.append(stale_sql)
+            params.extend(stale_params)
+        elif query.status == "missing":
+            add("f.missing = 1")
+        if query.kind is not None:
+            add("f.kind = ?", query.kind)
+        if query.tag_id is not None:
+            if query.tag_state == "any":
+                add("EXISTS (SELECT 1 FROM tagging_file_tags ft WHERE ft.file_id = f.id AND ft.tag_id = ?)", query.tag_id)
+            else:
+                add("EXISTS (SELECT 1 FROM tagging_file_tags ft WHERE ft.file_id = f.id AND ft.tag_id = ? AND ft.state = ?)", query.tag_id, query.tag_state)
+        if query.missing is not None:
+            add("f.missing = ?", int(query.missing))
+        if query.stale is not None:
+            stale_sql, stale_params = stale_condition(current)
+            conditions.append(stale_sql if query.stale else f"NOT {stale_sql}")
+            params.extend(stale_params)
+        if query.before is not None:
+            add("f.id < ?", query.before)
+        return conditions, params
 
     def replace_tags(
         self, file_id: int, *, applied: list[tuple[int, float]], queued: list[tuple[int, float]], stamp: TaggingStamp,
@@ -291,10 +370,25 @@ def stale_condition(current: CurrentStamps) -> tuple[str, list[object]]:
     return f"(f.status = ? AND f.missing = 0 AND ({' OR '.join(parts)}))", params
 
 
-_LISTING_SQL = (
-    "SELECT f.id AS id, f.path AS path, f.folder_id AS folder_id, d.path AS folder_path, f.kind AS kind, f.status AS status, f.missing AS missing "
-    "FROM tagging_files f LEFT JOIN tagging_folders d ON d.id = f.folder_id LEFT JOIN tagging_stamps s ON s.file_id = f.id"
-)
+_LISTED_COLUMNS = "f.id AS id, f.path AS path, f.folder_id AS folder_id, d.path AS folder_path, f.kind AS kind, f.status AS status, f.missing AS missing"
+_LISTING_FROM = "FROM tagging_files f LEFT JOIN tagging_folders d ON d.id = f.folder_id LEFT JOIN tagging_stamps s ON s.file_id = f.id"
+_LISTING_SQL = f"SELECT {_LISTED_COLUMNS} {_LISTING_FROM}"
+
+
+def _sort_key(sort: SortKey, current: CurrentStamps) -> tuple[str, list[object]]:
+    """The SQL for a file's sort key on files `f` (and stamps `s`), with its parameters. Name is the file name, lower case (the part of the path after
+    the last slash, found without a function that splits strings). Status ranks a missing file 3, an out of date file 2, a tagged file 1 and a
+    pending file 0, the same states the status filter gives. Tag count is the applied tags."""
+    if sort == "name":
+        return "lower(replace(f.path, rtrim(f.path, replace(f.path, '/', '')), ''))", []
+    if sort == "size":
+        return "f.size", []
+    if sort == "tagCount":
+        return "(SELECT COUNT(*) FROM tagging_file_tags ft WHERE ft.file_id = f.id AND ft.state = ?)", [APPLIED]
+    if sort == "status":
+        stale_sql, stale_params = stale_condition(current)
+        return f"(CASE WHEN f.missing = 1 THEN 3 WHEN {stale_sql} THEN 2 WHEN f.status = ? THEN 1 ELSE 0 END)", [*stale_params, TAGGED]
+    return "f.id", []  # dateAdded: the id is handed out in the order files are added
 
 
 def _file(row) -> TaggedFile:

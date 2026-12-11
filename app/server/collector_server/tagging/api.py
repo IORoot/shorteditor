@@ -11,7 +11,9 @@ from fastapi.concurrency import run_in_threadpool
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.clock import Clock
 
-from .file_repository import FILE_STATUSES, FileListing, FilePage, FileRepository, FileStatus
+from .file_cursor import DEFAULT_SORT, DIRECTIONS, SORT_KEYS, BadFileCursor, SortKey, decode_cursor
+from .file_repository import FILE_FILTERS, TAG_FILTERS, FileListing, FilePage, FileQuery, FileRepository, StatusFilter, TagFilter
+from .media_files import MEDIA_KINDS, MediaKind
 from .folder_repository import FolderAlreadyListed, TaggingFolder, TaggingFolderRepository
 from .model_catalog import ModelCatalog, ModelSuggestions
 from .options_repository import InvalidOption, TaggingOptions, TaggingOptionsRepository, checked_concurrency
@@ -28,6 +30,7 @@ from .unused_tags import UnusedTagList, UnusedTags, UnusedTagsRemoved
 
 MAX_PAGE_SIZE = 200
 DEFAULT_PAGE_SIZE = 50
+FILE_PAGE_SIZE = MAX_PAGE_SIZE  # the file list is paged at the largest size
 
 
 class FolderListing(TaggingFolder):
@@ -229,14 +232,45 @@ def build_tagging_router(
 
     @router.get("/files", response_model=FilePage)
     def list_files(
-        folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, missing: bool | None = None, stale: bool | None = None,
-        before: int | None = None, limit: int = DEFAULT_PAGE_SIZE,
+        folder_id: int | None = Query(None, alias="folderId"), status: str | None = None, kind: str | None = None,
+        tag: int | None = None, tag_state: str = Query("any", alias="tagState"), subtree: bool = False,
+        missing: bool | None = None, stale: bool | None = None,
+        sort: str | None = None, direction: str | None = None, cursor: str | None = None,
+        before: int | None = None, limit: int = FILE_PAGE_SIZE,
     ) -> FilePage:
-        if status is not None and status not in FILE_STATUSES:
-            raise HTTPException(status_code=400, detail=f"Status must be one of: {', '.join(FILE_STATUSES)}")
+        """The files, a page at a time. `cursor` is the nextCursor of the page before. Sorted by `sort` (dateAdded, name, size, status or tagCount);
+        `direction` is asc or desc, and without a sort the list is newest first. `before` is the older list's file id ceiling, only for the default order."""
+        if status is not None and status not in FILE_FILTERS:
+            raise HTTPException(status_code=400, detail=f"Status must be one of: {', '.join(FILE_FILTERS)}")
+        if kind is not None and kind not in MEDIA_KINDS:
+            raise HTTPException(status_code=400, detail=f"Kind must be one of: {', '.join(MEDIA_KINDS)}")
+        if tag_state not in TAG_FILTERS:
+            raise HTTPException(status_code=400, detail=f"Tag state must be one of: {', '.join(TAG_FILTERS)}")
         if not 1 <= limit <= MAX_PAGE_SIZE:
             raise HTTPException(status_code=400, detail=f"Limit must be between 1 and {MAX_PAGE_SIZE}")
-        return files.page(folder_id=folder_id, status=cast(FileStatus | None, status), missing=missing, stale=stale, before=before, limit=limit, current=tagger.current_stamps())
+        if sort is not None and sort not in SORT_KEYS:
+            raise HTTPException(status_code=400, detail=f"Sort must be one of: {', '.join(SORT_KEYS)}")
+        if direction is not None and direction not in DIRECTIONS:
+            raise HTTPException(status_code=400, detail="Direction must be asc or desc")
+        if subtree and folder_id is None:
+            raise HTTPException(status_code=400, detail="Subtree needs a folder")
+        if before is not None and (cursor is not None or sort is not None or direction is not None):
+            raise HTTPException(status_code=400, detail="Before is only for the default order; use cursor instead")
+        chosen = cast(SortKey, sort or DEFAULT_SORT)
+        descending = direction == "desc" if direction is not None else sort is None  # newest first by default, ascending once a sort is asked for
+        after = None
+        if cursor is not None:
+            try:
+                after = decode_cursor(cursor)
+            except BadFileCursor as error:
+                raise HTTPException(status_code=400, detail="That cursor is not one this list gave out") from error
+            if after.sort != chosen or after.descending != descending:
+                raise HTTPException(status_code=400, detail="That cursor belongs to a different sort or direction")
+        query = FileQuery(
+            folder_id=folder_id, subtree=subtree, status=cast(StatusFilter | None, status), kind=cast(MediaKind | None, kind), tag_id=tag,
+            tag_state=cast(TagFilter, tag_state), missing=missing, stale=stale, sort=chosen, descending=descending, after=after, before=before, limit=limit,
+        )
+        return files.page(query, current=tagger.current_stamps())
 
     @router.post("/files/{file_id}/tag", response_model=FileListing)
     def tag_file(file_id: int) -> FileListing:

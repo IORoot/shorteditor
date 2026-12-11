@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from typing import Literal
 
 MediaKind = Literal["video", "image"]
+MEDIA_KINDS: tuple[MediaKind, ...] = ("video", "image")
 
 _VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".mkv", ".avi", ".mts", ".mxf", ".webm"})
 _IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif", ".tif", ".tiff", ".bmp"})
