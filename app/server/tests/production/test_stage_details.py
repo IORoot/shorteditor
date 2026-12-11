@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from collector_server.production.ffmpeg import FfmpegRunner
+from collector_server.shared.ffmpeg import FfmpegRunner
 from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.stage_details import describe
 from collector_server.production.stages.limit_length import LimitSettings

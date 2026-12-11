@@ -4,7 +4,7 @@ import shutil
 from collections.abc import Callable
 from datetime import datetime
 
-from .worker import Worker
+from collector_server.shared.worker import Worker
 
 _FALLBACK = "/opt/homebrew/bin"
 _LINE_LIMIT = 500
@@ -39,6 +39,9 @@ class FfmpegRunner:
 
     def has_audio(self, path: str) -> bool:
         return bool(self._probe(["-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", f"file:{path}"]))
+
+    def has_video(self, path: str) -> bool:
+        return bool(self._probe(["-select_streams", "v", "-show_entries", "stream=codec_type", "-of", "csv=p=0", f"file:{path}"]))
 
     def capture_time(self, path: str) -> float | None:
         text = self._probe(["-show_entries", "format_tags=creation_time", "-of", "csv=p=0", f"file:{path}"])

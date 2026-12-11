@@ -5,18 +5,22 @@ import { ProductionPage } from './production/features/board/ProductionPage';
 import { productionApi } from './production/lib/api';
 import { PipelinePage } from './pipeline/PipelinePage';
 import { pipelineApi } from './pipeline/lib/api';
+import { TaggingPage } from './tagging/TaggingPage';
+import { taggingApi } from './tagging/lib/api';
+import { fsApi } from './shared/lib/fsApi';
 import { SettingsPage } from './settings/SettingsPage';
 import { ReviewRoute } from './production/features/review/ReviewRoute';
 import { batchHash, batchIdFromHash, cardIdFromHash, goTo, useHash } from './shared/lib/route';
 import { settingsApi } from './settings/lib/api';
 
 const TABS = [
+  { id: 'tagging', label: 'Tagging', enabled: true },
   { id: 'collection', label: 'Collection', enabled: true },
   { id: 'pipeline', label: 'Pipeline', enabled: true },
   { id: 'production', label: 'Production', enabled: true },
 ];
 
-type Section = 'collection' | 'pipeline' | 'production' | 'settings';
+type Section = 'tagging' | 'collection' | 'pipeline' | 'production' | 'settings';
 
 export default function App() {
   const [section, setSection] = useState<Section>('collection');
@@ -48,6 +52,7 @@ export default function App() {
       <div className={section === 'collection' ? 'flex flex-1 flex-col' : 'hidden'}>
         <CollectionPage active={section === 'collection'} />
       </div>
+      {section === 'tagging' ? <TaggingPage api={taggingApi} browse={(path) => fsApi.browse(path)} /> : null}
       {section === 'pipeline' ? <PipelinePage api={pipelineApi} openId={openPipelineId} /> : null}
       {section === 'settings' ? <SettingsPage api={settingsApi} /> : null}
       {section === 'production' && cardId !== null ? (

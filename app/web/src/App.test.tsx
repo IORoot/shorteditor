@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { makeCollector } from './collection/test/fixtures';
@@ -46,6 +46,27 @@ describe('App sections', () => {
     expect(screen.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
     expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
+  });
+
+  it('lists Tagging first, before Collection, and still opens on Collection', async () => {
+    mockBoth();
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 });
+    const names = within(screen.getByRole('navigation', { name: 'Sections' })).getAllByRole('button').map((b) => b.textContent);
+    expect(names).toEqual(['Tagging', 'Collection', 'Pipeline', 'Production']);
+    expect(screen.getByRole('button', { name: 'Collection' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('opens the Tagging tab with its folder list', async () => {
+    mockBackend({
+      '/api/collectors': () => jsonResponse([collector]),
+      '/api/collectors/1/runs': () => jsonResponse([]),
+      '/api/tagging/folders': () => jsonResponse([{ id: 1, path: '/Volumes/Footage' }]),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tagging' }));
+    expect(await within(await screen.findByRole('list', { name: 'Tagging folders' })).findByText('/Volumes/Footage')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tagging' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps one header that does not remount on a tab click', { tags: ['full'] }, async () => {

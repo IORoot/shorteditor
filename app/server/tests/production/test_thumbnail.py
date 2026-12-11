@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from collector_server.production.ffmpeg import _binary
+from collector_server.shared.ffmpeg import _binary
 from collector_server.production.thumbnail import first_clip, make_thumbnail
 
 
