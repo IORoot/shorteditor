@@ -400,6 +400,121 @@ def test_re_tagging_a_video_uses_the_same_input_a_first_tag_would(db, tmp_path, 
     assert staleness(client, video) == (False, None)
 
 
+# ---- decisions made in the review queue or on proposals are kept by a re-tag ----------------------------------------------
+
+REVIEW = f"{API}/review"
+
+
+def tag_ids_by_name(client):
+    return {t["name"]: t["id"] for t in client.get(f"{API}/tags").json()["tags"]}
+
+
+def applied(client, file_id):
+    return sorted((t["name"], t["confidence"]) for t in listing(client, file_id)["tags"])
+
+
+def queued(client, file_id):
+    return [(t["name"], t["confidence"]) for t in listing(client, file_id)["reviewTags"]]
+
+
+def decided_flags(db, file_id):
+    return {row["tag_id"]: row["decided"] for row in db.query("SELECT tag_id, decided FROM tagging_file_tags WHERE file_id = ?", (file_id,))}
+
+
+def test_an_approved_review_tag_survives_a_re_tag_of_its_file(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    send.answer = answer(("balance", 0.9), ("rail", 0.3))
+    tag(client, file_id)
+    rail = tag_ids_by_name(client)["rail"]
+    assert client.post(f"{REVIEW}/{file_id}/{rail}/approve").status_code == 200
+    assert decided_flags(db, file_id)[rail] == 1
+    options(client, model=OTHER_MODEL)
+    send.answer = answer(("balance", 0.8))
+    tag(client, file_id)
+    assert applied(client, file_id) == [("balance", 0.8), ("rail", 0.3)]
+    assert queued(client, file_id) == []
+
+
+def test_an_approved_proposal_tag_survives_a_re_tag_of_its_file(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    send.answer = answer(("balance", 0.9), proposals=["kerb"])
+    tag(client, file_id)
+    rail = tag_ids_by_name(client)["rail"]
+    assert client.post(f"{PROPOSALS}/kerb/approve", json={"primaryTagId": rail}).status_code == 200
+    assert decided_flags(db, file_id)[rail] == 1
+    options(client, model=OTHER_MODEL)
+    send.answer = answer(("balance", 0.9))
+    tag(client, file_id)
+    assert applied(client, file_id) == [("balance", 0.9), ("rail", 0.7)]
+
+
+def test_a_tag_rejected_from_the_queue_does_not_come_back_as_queued_after_a_re_tag_of_its_file(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    send.answer = answer(("balance", 0.9), ("rail", 0.3))
+    tag(client, file_id)
+    rail = tag_ids_by_name(client)["rail"]
+    assert client.post(f"{REVIEW}/{file_id}/{rail}/reject").status_code == 200
+    options(client, model=OTHER_MODEL)
+    tag(client, file_id)
+    assert applied(client, file_id) == [("balance", 0.9)]
+    assert queued(client, file_id) == []
+    assert client.get(REVIEW).json()["total"] == 0
+
+
+def test_tags_rejected_in_bulk_do_not_come_back_as_queued_after_a_re_tag_of_their_file(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    other = new_file(db, tmp_path, "b.png")
+    send.answer = answer(("balance", 0.9), ("rail", 0.3))
+    tag(client, file_id)
+    tag(client, other)
+    assert client.post(f"{REVIEW}/reject-all").json() == {"changed": 2, "total": 0}
+    options(client, model=OTHER_MODEL)
+    tag(client, file_id)
+    assert applied(client, file_id) == [("balance", 0.9)]
+    assert queued(client, file_id) == []
+
+
+def test_an_undecided_tag_is_replaced_by_the_new_output_as_before(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    send.answer = answer(("balance", 0.9), ("rail", 0.3))
+    tag(client, file_id)
+    options(client, model=OTHER_MODEL)
+    send.answer = answer(("balance", 0.7), ("rail", 0.2))
+    tag(client, file_id)
+    assert applied(client, file_id) == [("balance", 0.7)]
+    assert queued(client, file_id) == [("rail", 0.2)]
+    assert listing(client, file_id)["stamp"]["model"] == OTHER_MODEL
+
+
+def test_a_decided_tag_the_model_outputs_again_is_kept_once_and_as_decided(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    send.answer = answer(("balance", 0.9), ("rail", 0.3))
+    tag(client, file_id)
+    rail = tag_ids_by_name(client)["rail"]
+    assert client.post(f"{REVIEW}/{file_id}/{rail}/approve").status_code == 200
+    options(client, model=OTHER_MODEL)
+    send.answer = answer(("rail", 0.95), ("balance", 0.8))
+    tag(client, file_id)
+    assert applied(client, file_id) == [("balance", 0.8), ("rail", 0.3)]
+    assert queued(client, file_id) == []
+    assert db.query("SELECT COUNT(*) AS n FROM tagging_file_tags WHERE file_id = ?", (file_id,))[0]["n"] == 2
+
+
+def test_a_re_tag_run_keeps_an_approved_tag_and_leaves_the_file_current(db, tmp_path, client, send):
+    file_id = new_file(db, tmp_path, "a.png")
+    send.answer = answer(("balance", 0.9), ("rail", 0.3))
+    tag(client, file_id)
+    rail = tag_ids_by_name(client)["rail"]
+    client.post(f"{REVIEW}/{file_id}/{rail}/approve")
+    options(client, model=OTHER_MODEL)
+    send.answer = answer(("balance", 0.9))
+    assert client.post(RUNS, json={"mode": "retag"}).status_code == 201
+    run_all(client)
+    assert applied(client, file_id) == [("balance", 0.9), ("rail", 0.3)]
+    assert listing(client, file_id)["stamp"]["model"] == OTHER_MODEL
+    assert staleness(client, file_id) == (False, None)
+
+
 # ---- many files ----------------------------------------------------------------------------------------------------------
 
 

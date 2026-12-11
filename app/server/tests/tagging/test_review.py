@@ -150,6 +150,25 @@ def test_an_old_file_tags_table_without_a_state_column_is_migrated_and_its_rows_
         db.close()
 
 
+def test_a_database_made_before_decisions_and_rejections_is_migrated_and_its_tags_are_undecided(tmp_path):
+    path = str(tmp_path / "old.db")
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE tagging_files (id INTEGER PRIMARY KEY AUTOINCREMENT, fingerprint TEXT NOT NULL UNIQUE, path TEXT NOT NULL, folder_id INTEGER NOT NULL, size INTEGER NOT NULL, kind TEXT NOT NULL, first_seen_at TEXT NOT NULL, status TEXT NOT NULL)")
+    raw.execute("CREATE TABLE tagging_file_tags (file_id INTEGER NOT NULL REFERENCES tagging_files(id), tag_id INTEGER NOT NULL, confidence REAL NOT NULL, state TEXT NOT NULL DEFAULT 'applied', PRIMARY KEY (file_id, tag_id))")
+    raw.execute("INSERT INTO tagging_files VALUES (1, 'fp', '/x/a.png', 1, 1, 'image', 't', 'tagged')")
+    raw.execute("INSERT INTO tagging_file_tags (file_id, tag_id, confidence) VALUES (1, 7, 0.3)")
+    raw.commit()
+    raw.close()
+    db = Database(path)
+    try:
+        FileRepository(db)
+        FileRepository(db)  # starting again must not try to add the column or table twice
+        assert [(r["tag_id"], r["state"], r["decided"]) for r in db.query("SELECT * FROM tagging_file_tags")] == [(7, "applied", 0)]
+        assert db.query("SELECT COUNT(*) AS n FROM tagging_file_rejections")[0]["n"] == 0
+    finally:
+        db.close()
+
+
 # --- the queue ---
 
 

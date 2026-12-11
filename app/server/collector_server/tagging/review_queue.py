@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
@@ -77,32 +78,36 @@ class ReviewQueue:
 
     def approve(self, file_id: int, tag_id: int) -> int:
         """Apply the queued tag, even past the tags-per-file limit. Returns how many are still queued. Raises NotWaitingForReview, changing nothing."""
-        return self._act_on_one("UPDATE tagging_file_tags SET state = ?", (APPLIED,), file_id, tag_id)
+        return self._act_on_one("UPDATE tagging_file_tags SET state = ?, decided = 1", (APPLIED,), file_id, tag_id)
 
     def reject(self, file_id: int, tag_id: int) -> int:
-        """Remove the queued tag. Returns how many are still queued. Raises NotWaitingForReview, changing nothing."""
-        return self._act_on_one("DELETE FROM tagging_file_tags", (), file_id, tag_id)
+        """Remove the queued tag, and remember it was rejected for that file. Returns how many are still queued. Raises NotWaitingForReview, changing nothing."""
+        return self._act_on_one("DELETE FROM tagging_file_tags", (), file_id, tag_id, rejecting=True)
 
     def approve_all(self, file_id: int | None = None) -> int:
         """Apply every queued tag, or only those of one file, in one transaction. Returns how many were applied."""
-        return self._act_on_many("UPDATE tagging_file_tags SET state = ?", (APPLIED,), file_id)
+        return self._act_on_many("UPDATE tagging_file_tags SET state = ?, decided = 1", (APPLIED,), file_id)
 
     def reject_all(self, file_id: int | None = None) -> int:
-        """Remove every queued tag, or only those of one file, in one transaction. Returns how many were removed."""
-        return self._act_on_many("DELETE FROM tagging_file_tags", (), file_id)
+        """Remove every queued tag, or only those of one file, in one transaction, and remember each was rejected for its file. Returns how many were removed."""
+        return self._act_on_many("DELETE FROM tagging_file_tags", (), file_id, rejecting=True)
 
-    def _act_on_one(self, statement: str, params: tuple[object, ...], file_id: int, tag_id: int) -> int:
+    def _act_on_one(self, statement: str, params: tuple[object, ...], file_id: int, tag_id: int, *, rejecting: bool = False) -> int:
         with self._db.transaction() as conn:
+            if rejecting:
+                _remember_rejections(conn, "WHERE file_id = ? AND tag_id = ? AND state = ?", (file_id, tag_id, REVIEW))
             changed = conn.execute(f"{statement} WHERE file_id = ? AND tag_id = ? AND state = ?", (*params, file_id, tag_id, REVIEW)).rowcount
         if changed == 0:
             raise NotWaitingForReview()
         self._release([file_id])
         return self.total()
 
-    def _act_on_many(self, statement: str, params: tuple[object, ...], file_id: int | None) -> int:
+    def _act_on_many(self, statement: str, params: tuple[object, ...], file_id: int | None, *, rejecting: bool = False) -> int:
         where, extra = ("WHERE state = ?", (REVIEW,)) if file_id is None else ("WHERE state = ? AND file_id = ?", (REVIEW, file_id))
         with self._db.transaction() as conn:
             affected = [row["file_id"] for row in conn.execute(f"SELECT DISTINCT file_id FROM tagging_file_tags {where}", extra).fetchall()]
+            if rejecting:
+                _remember_rejections(conn, where, extra)
             changed = conn.execute(f"{statement} {where}", (*params, *extra)).rowcount
         self._release(affected)
         return changed
@@ -110,3 +115,8 @@ class ReviewQueue:
     def _release(self, file_ids: list[int]) -> None:
         if self._proxies is not None:
             self._proxies.release_if_settled(file_ids)
+
+
+def _remember_rejections(conn: sqlite3.Connection, where: str, params: tuple[object, ...]) -> None:
+    """Record the queued tags about to be removed as rejected for their files, in the transaction the caller holds open."""
+    conn.execute(f"INSERT OR IGNORE INTO tagging_file_rejections (file_id, tag_id) SELECT file_id, tag_id FROM tagging_file_tags {where}", params)

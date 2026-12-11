@@ -95,11 +95,16 @@ class FileRepository:
         db.execute(
             "CREATE TABLE IF NOT EXISTS tagging_file_tags ("
             "file_id INTEGER NOT NULL REFERENCES tagging_files(id), tag_id INTEGER NOT NULL, confidence REAL NOT NULL, "
-            "state TEXT NOT NULL DEFAULT 'applied', PRIMARY KEY (file_id, tag_id))"
+            "state TEXT NOT NULL DEFAULT 'applied', decided INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (file_id, tag_id))"
         )
         # A table made before tags could be queued has no state column; its rows were all applied.
         if "state" not in {row["name"] for row in db.query("PRAGMA table_info(tagging_file_tags)")}:
             db.execute(f"ALTER TABLE tagging_file_tags ADD COLUMN state TEXT NOT NULL DEFAULT '{APPLIED}'")
+        # A table made before decisions were recorded has no decided column; its rows were never decided.
+        if "decided" not in {row["name"] for row in db.query("PRAGMA table_info(tagging_file_tags)")}:
+            db.execute("ALTER TABLE tagging_file_tags ADD COLUMN decided INTEGER NOT NULL DEFAULT 0")
+        # A queued tag the user rejected for this file, so that a re-tag does not queue it again.
+        db.execute("CREATE TABLE IF NOT EXISTS tagging_file_rejections (file_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY (file_id, tag_id))")
         db.execute(
             "CREATE TABLE IF NOT EXISTS tagging_stamps ("
             "file_id INTEGER PRIMARY KEY REFERENCES tagging_files(id), engine TEXT NOT NULL, model TEXT NOT NULL, "
@@ -140,17 +145,25 @@ class FileRepository:
         proposals: Sequence[FileProposal] = (),
     ) -> None:
         """Make these the file's applied and queued tags (tag id and confidence), its proposed tags and its stamp, dropping any it had before,
-        and mark it tagged, all in one transaction.
+        and mark it tagged, all in one transaction. Tags the user decided on (approved, or applied by approving a proposal) are kept as they are,
+        and a queued tag the user rejected for this file is left out.
 
         A tag deleted since the caller read the tag list (see UnusedTags) is left out, and so is a proposal's suggestion of it. The check and the
         writes share one transaction, which holds the database lock, so a deletion cannot commit in between."""
         with self._db.transaction() as conn:
             wanted = {tag_id for tag_id, _ in (*applied, *queued)} | {p.suggested_tag_id for p in proposals if p.suggested_tag_id is not None}
             found = {row["id"] for row in conn.execute(f"SELECT id FROM tags WHERE id IN ({','.join('?' * len(wanted))})", tuple(wanted)).fetchall()} if wanted else set()
-            conn.execute("DELETE FROM tagging_file_tags WHERE file_id = ?", (file_id,))
+            kept = {row["tag_id"] for row in conn.execute("SELECT tag_id FROM tagging_file_tags WHERE file_id = ? AND decided = 1", (file_id,)).fetchall()}
+            rejected = {row["tag_id"] for row in conn.execute("SELECT tag_id FROM tagging_file_rejections WHERE file_id = ?", (file_id,)).fetchall()}
+            conn.execute("DELETE FROM tagging_file_tags WHERE file_id = ? AND decided = 0", (file_id,))
             conn.executemany(
                 "INSERT INTO tagging_file_tags (file_id, tag_id, confidence, state) VALUES (?, ?, ?, ?)",
-                [(file_id, tag_id, confidence, state) for state, tags in ((APPLIED, applied), (REVIEW, queued)) for tag_id, confidence in tags if tag_id in found],
+                [
+                    (file_id, tag_id, confidence, state)
+                    for state, tags in ((APPLIED, applied), (REVIEW, queued))
+                    for tag_id, confidence in tags
+                    if tag_id in found and tag_id not in rejected and tag_id not in kept
+                ],
             )
             proposals = [p if p.suggested_tag_id is None or p.suggested_tag_id in found else replace(p, suggested_tag_id=None) for p in proposals]
             conn.execute(

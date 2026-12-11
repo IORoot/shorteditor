@@ -136,8 +136,8 @@ class ProposalQueue:
             else:
                 self._tags.add_alias_within(conn, tag_id, name)  # the alias is never put on a file: only its tag is
             conn.executemany(
-                "INSERT INTO tagging_file_tags (file_id, tag_id, confidence, state) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT (file_id, tag_id) DO UPDATE SET confidence = max(confidence, excluded.confidence), state = excluded.state",
+                "INSERT INTO tagging_file_tags (file_id, tag_id, confidence, state, decided) VALUES (?, ?, ?, ?, 1) "
+                "ON CONFLICT (file_id, tag_id) DO UPDATE SET confidence = max(confidence, excluded.confidence), state = excluded.state, decided = 1",
                 [(link["file_id"], tag_id, link["confidence"], APPLIED) for link in links],
             )
             conn.execute("DELETE FROM tagging_proposals WHERE name = ?", (name,))
