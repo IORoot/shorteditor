@@ -137,17 +137,33 @@ export interface MissingFilesCount {
 export interface FilePage {
   files: FileEntry[];
   hasMore: boolean;
+  /** Give it back as `cursor` for the next page; null when there is no next page. */
+  nextCursor: string | null;
 }
+
+export type FileKind = 'image' | 'video';
+
+/** The field the file list is sorted by. Without one the list is newest first. */
+export type FileSort = 'dateAdded' | 'name' | 'size' | 'status' | 'tagCount';
+
+export type SortDirection = 'asc' | 'desc';
 
 export interface FileQuery {
   folderId?: number;
+  /** With a folder: also the files in its subfolders, by path. */
+  subtree?: boolean;
   status?: FileStatus;
+  kind?: FileKind;
+  /** The id of a tag: only the files it is on. */
+  tag?: number;
   /** True for only the missing files. */
   missing?: boolean;
   /** True for only the tagged files that are out of date. */
   stale?: boolean;
-  /** Only files older than the file with this id: the id of the last file of the page before. */
-  before?: number;
+  sort?: FileSort;
+  direction?: SortDirection;
+  /** The `nextCursor` of the page before. */
+  cursor?: string;
   limit?: number;
 }
 

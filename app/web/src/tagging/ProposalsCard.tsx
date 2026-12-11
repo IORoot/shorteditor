@@ -4,7 +4,7 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { SelectField } from '../shared/components/ui/SelectField';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
-import { confidenceText } from './FilesCard';
+import { confidenceText } from './lib/format';
 import { proposalCursor } from './lib/api';
 import type { ProposalPage, ProposedTag, Tag, TaggingApi } from './lib/api';
 

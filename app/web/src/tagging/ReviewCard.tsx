@@ -3,7 +3,7 @@ import { Button } from '../shared/components/ui/Button';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
-import { confidenceText } from './FilesCard';
+import { confidenceText } from './lib/format';
 import { reviewCursor } from './lib/api';
 import type { ReviewItem, ReviewPage, TaggingApi } from './lib/api';
 

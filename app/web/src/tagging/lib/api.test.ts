@@ -62,10 +62,19 @@ describe('TaggingApi', () => {
     const api = new TaggingApi(fetchMock);
     expect(await api.files()).toEqual(page);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files', undefined);
-    await api.files({ folderId: 2, status: 'tagged', before: 9, limit: 20 });
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?folderId=2&status=tagged&before=9&limit=20', undefined);
+    await api.files({ folderId: 2, status: 'tagged', cursor: 'c2', limit: 20 });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?folderId=2&status=tagged&cursor=c2&limit=20', undefined);
     await api.files({ folderId: undefined, status: 'pending' });
     expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?status=pending', undefined);
+  });
+
+  it('sends the kind, tag, subtree, sort, direction and cursor of a file list query', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ files: [], hasMore: false, nextCursor: null }), { status: 200 }));
+    const api = new TaggingApi(fetchMock);
+    await api.files({ folderId: 2, subtree: true, kind: 'video', tag: 7, sort: 'tagCount', direction: 'desc', cursor: 'abc' });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?folderId=2&subtree=true&kind=video&tag=7&sort=tagCount&direction=desc&cursor=abc', undefined);
+    await api.files({ subtree: false, kind: undefined });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/tagging/files?subtree=false', undefined);
   });
 
   it('lists only missing files, and clears the missing files of all folders or one', async () => {

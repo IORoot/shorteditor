@@ -81,7 +81,7 @@ const SPREAD_CHANGE = { videoInput: 'frames', videoFrameMode: 'spread', videoFra
 function fakeFileApi(initial: FileEntry[] = [], options: TaggingOptions = { maxTags: 5, imageMaxEdge: 1024, threshold: 0.6, model: null, ...VIDEO_DEFAULTS, defaultModel: 'nvidia/nemotron-3.5-super-vl' }) {
   let current = options;
   return {
-    files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false })),
+    files: vi.fn(async (_query: FileQuery = {}): Promise<FilePage> => ({ files: initial, hasMore: false, nextCursor: null })),
     clearMissingFiles: vi.fn(async (_folderId?: number) => ({ removed: 0 })),
     missingFilesCount: vi.fn(async () => ({ count: 0 })),
     tagFile: vi.fn(async (id: number): Promise<FileEntry> => file(id, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })),
@@ -259,8 +259,8 @@ describe('TaggingPage tag list', () => {
   it('lists each tag with its aliases, offered switch and the vocabulary version', async () => {
     renderTags([rail, { id: 2, name: 'vault', aliases: [], offered: false }]);
     const list = await screen.findByRole('list', { name: 'Tags' });
-    expect(within(list).getByText('rail')).toBeInTheDocument();
-    expect(within(screen.getByRole('list', { name: 'Aliases of rail' })).getByText('balance')).toBeInTheDocument();
+    expect(within(list).getByText('rail', { ignore: 'option' })).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Aliases of rail' })).getByText('balance', { ignore: 'option' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Offered to the AI model: rail' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Offered to the AI model: vault' })).not.toBeChecked();
     expect(screen.getByText('Vocabulary version 3')).toBeInTheDocument();
@@ -272,7 +272,7 @@ describe('TaggingPage tag list', () => {
     expect(screen.getByRole('button', { name: 'Add tag' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'Balance Beam' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
-    expect(await screen.findByText('balance-beam')).toBeInTheDocument();
+    expect(await screen.findByText('balance-beam', { ignore: 'option' })).toBeInTheDocument();
     expect(api.addTag).toHaveBeenCalledWith('Balance Beam');
     expect(screen.getByLabelText('New tag')).toHaveValue('');
     expect(await screen.findByText('Vocabulary version 4')).toBeInTheDocument();
@@ -294,7 +294,7 @@ describe('TaggingPage tag list', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Rename rail' }));
     fireEvent.change(screen.getByLabelText('New name for rail'), { target: { value: 'hand-rail' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save name for rail' }));
-    expect(await screen.findByText('hand-rail')).toBeInTheDocument();
+    expect(await screen.findByText('hand-rail', { ignore: 'option' })).toBeInTheDocument();
     expect(api.changeTag).toHaveBeenCalledWith(1, { name: 'hand-rail' });
     expect(screen.queryByLabelText('New name for rail')).not.toBeInTheDocument();
   });
@@ -309,7 +309,7 @@ describe('TaggingPage tag list', () => {
     expect(screen.getByLabelText('New name for rail')).toHaveValue('vault');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel renaming rail' }));
     expect(screen.queryByLabelText('New name for rail')).not.toBeInTheDocument();
-    expect(screen.getByText('rail')).toBeInTheDocument();
+    expect(screen.getByText('rail', { ignore: 'option' })).toBeInTheDocument();
   });
 
   it('adds and removes an alias', async () => {
@@ -317,10 +317,10 @@ describe('TaggingPage tag list', () => {
     fireEvent.change(await screen.findByLabelText('Alias for rail'), { target: { value: 'Pole' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add alias to rail' }));
     await waitFor(() => expect(api.addAlias).toHaveBeenCalledWith(1, 'Pole'));
-    expect(await screen.findByText('Pole')).toBeInTheDocument();
+    expect(await screen.findByText('Pole', { ignore: 'option' })).toBeInTheDocument();
     expect(screen.getByLabelText('Alias for rail')).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Remove alias balance from rail' }));
-    await waitFor(() => expect(screen.queryByText('balance')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('balance', { ignore: 'option' })).not.toBeInTheDocument());
     expect(api.removeAlias).toHaveBeenCalledWith(1, 'balance');
   });
 
@@ -342,11 +342,11 @@ describe('TaggingPage tag list', () => {
 
   it('searches by name or alias', async () => {
     const api = renderTags([rail, { id: 2, name: 'vault', aliases: [], offered: true }]);
-    await screen.findByText('vault');
+    await screen.findByText('vault', { ignore: 'option' });
     fireEvent.change(screen.getByLabelText('Search tags'), { target: { value: 'balan' } });
-    await waitFor(() => expect(screen.queryByText('vault')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('vault', { ignore: 'option' })).not.toBeInTheDocument());
     expect(api.tags).toHaveBeenLastCalledWith('balan');
-    expect(screen.getByText('rail')).toBeInTheDocument();
+    expect(screen.getByText('rail', { ignore: 'option' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search tags'), { target: { value: 'zzz' } });
     expect(await screen.findByText('No tags match that search.')).toBeInTheDocument();
   });
@@ -361,39 +361,39 @@ describe('TaggingPage tag list', () => {
     // while the search is in flight the old rows stay, with their edits
     expect(screen.getByLabelText('New name for rail')).toHaveValue('half-typed');
     expect(screen.getByLabelText('Alias for rail')).toHaveValue('pending-alias');
-    expect(screen.getByText('vault')).toBeInTheDocument();
+    expect(screen.getByText('vault', { ignore: 'option' })).toBeInTheDocument();
     gate.resolve({ tags: [rail], vocabularyVersion: 3 });
-    await waitFor(() => expect(screen.queryByText('vault')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('vault', { ignore: 'option' })).not.toBeInTheDocument());
     expect(screen.getByLabelText('New name for rail')).toHaveValue('half-typed');
     expect(screen.getByLabelText('Alias for rail')).toHaveValue('pending-alias');
   });
 
   it('does not flash Loading when searching after the first load', async () => {
     const api = renderTags([rail, { id: 2, name: 'vault', aliases: [], offered: true }]);
-    await screen.findByText('vault');
+    await screen.findByText('vault', { ignore: 'option' });
     const gate = deferred<TagList>();
     api.tags.mockImplementationOnce(() => gate.promise);
     fireEvent.change(screen.getByLabelText('Search tags'), { target: { value: 'ra' } });
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
-    expect(screen.getByText('vault')).toBeInTheDocument();
+    expect(screen.getByText('vault', { ignore: 'option' })).toBeInTheDocument();
     gate.resolve({ tags: [rail], vocabularyVersion: 3 });
-    await waitFor(() => expect(screen.queryByText('vault')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('vault', { ignore: 'option' })).not.toBeInTheDocument());
   });
 
   it('ignores a slow older search answer that arrives after a newer one', async () => {
     const api = renderTags([rail, { id: 2, name: 'vault', aliases: [], offered: true }]);
-    await screen.findByText('vault');
+    await screen.findByText('vault', { ignore: 'option' });
     const slow = deferred<TagList>();
     const fast = deferred<TagList>();
     api.tags.mockImplementationOnce(() => slow.promise).mockImplementationOnce(() => fast.promise);
     fireEvent.change(screen.getByLabelText('Search tags'), { target: { value: 'r' } });
     fireEvent.change(screen.getByLabelText('Search tags'), { target: { value: 'va' } });
     fast.resolve({ tags: [{ id: 2, name: 'vault', aliases: [], offered: true }], vocabularyVersion: 3 });
-    await waitFor(() => expect(screen.queryByText('rail')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('rail', { ignore: 'option' })).not.toBeInTheDocument());
     slow.resolve({ tags: [rail], vocabularyVersion: 3 });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText('rail')).not.toBeInTheDocument();
-    expect(screen.getByText('vault')).toBeInTheDocument();
+    expect(screen.queryByText('rail', { ignore: 'option' })).not.toBeInTheDocument();
+    expect(screen.getByText('vault', { ignore: 'option' })).toBeInTheDocument();
   });
 
   describe('Files card', () => {
@@ -501,12 +501,12 @@ describe('TaggingPage tag list', () => {
     it('loads more files after the last one shown, and hides the button when there are no more', async () => {
       const api = pageApi([]);
       api.files.mockImplementation(async (query: FileQuery = {}) =>
-        query.before === undefined ? { files: [file(3), file(2)], hasMore: true } : { files: [file(1)], hasMore: false },
+        query.cursor === undefined ? { files: [file(3), file(2)], hasMore: true, nextCursor: 'after-2' } : { files: [file(1)], hasMore: false, nextCursor: null },
       );
       render(<TaggingPage api={api} browse={browse} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
       expect(await screen.findByText('clip-1.jpg')).toBeInTheDocument();
-      expect(api.files).toHaveBeenLastCalledWith({ folderId: undefined, status: undefined, before: 2 });
+      expect(api.files).toHaveBeenLastCalledWith({ folderId: undefined, status: undefined, cursor: 'after-2' });
       expect(screen.getByText('clip-3.jpg')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
     });
@@ -962,6 +962,7 @@ describe('TaggingPage tag list', () => {
       api.files.mockImplementation(async () => ({
         files: [file(1, { status: 'tagged', tags: approved ? [{ name: 'rail', confidence: 0.3 }] : [], reviewTags: approved ? [] : [{ name: 'rail', confidence: 0.3 }], waitingForReview: !approved })],
         hasMore: false,
+        nextCursor: null,
       }));
       api.approveReview.mockImplementation(async () => { approved = true; return { total: 0 }; });
       render(<TaggingPage api={api} browse={browse} />);
@@ -1348,7 +1349,7 @@ describe('TaggingPage tag list', () => {
 
     it('shows a proxy file as tagged from a proxy', async () => {
       const api = cachePageApi({ count: 0, bytes: 0 });
-      api.files.mockResolvedValue({ files: [file(2, { kind: 'video', name: 'p.mp4', status: 'tagged', stamp: { engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings: { kind: 'video', mode: 'proxy', quality: 'low', maxHeight: 240, fps: 4 }, taggedAt: '2026-12-10T10:00:00+00:00' } })], hasMore: false });
+      api.files.mockResolvedValue({ files: [file(2, { kind: 'video', name: 'p.mp4', status: 'tagged', stamp: { engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings: { kind: 'video', mode: 'proxy', quality: 'low', maxHeight: 240, fps: 4 }, taggedAt: '2026-12-10T10:00:00+00:00' } })], hasMore: false, nextCursor: null });
       render(<TaggingPage api={api} browse={browse} />);
       expect(await screen.findByText('Input: low quality proxy')).toBeInTheDocument();
     });
@@ -1356,10 +1357,11 @@ describe('TaggingPage tag list', () => {
 });
 
 describe('Run card on the page', () => {
-  it('is the first card, above the folders', async () => {
+  it('is the first card under the file details, at the top of the tagging panel', async () => {
     render(<TaggingPage api={fakeApi()} browse={browse} />);
     await screen.findByRole('button', { name: 'Tag now' });
-    expect(screen.getAllByRole('region')[0]).toHaveAccessibleName('Run');
+    const panel = within(screen.getByRole('region', { name: 'Tagging panel' }));
+    expect(panel.getAllByRole('region').slice(0, 2).map((region) => region.getAttribute('aria-label'))).toEqual(['File details', 'Run']);
   });
 
   describe('while a run is going', () => {
@@ -1427,7 +1429,7 @@ describe('Missing files', () => {
     const list = await screen.findByRole('list', { name: 'Files' });
     const rows = within(list).getAllByRole('listitem').filter((li) => li.closest('ul') === list);
     expect(within(rows[0]).getByText('Missing')).toBeInTheDocument();
-    expect(within(rows[0]).getByRole('button', { name: /gone\.mp4/ })).toBeDisabled();
+    expect(within(rows[0]).getByRole('button', { name: 'Tag gone.mp4' })).toBeDisabled();
     expect(within(rows[1]).queryByText('Missing')).not.toBeInTheDocument();
     expect(within(rows[1]).getByRole('button', { name: 'Tag clip-1.jpg' })).toBeEnabled();
   });
@@ -1562,6 +1564,322 @@ describe('Missing files', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('The database is locked');
       expect(screen.queryByRole('dialog', { name: 'Clear missing files' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Clear missing files' })).toBeEnabled();
+    });
+  });
+
+  describe('Clear from a selected missing file', () => {
+    const detailsRegion = () => within(screen.getByRole('region', { name: 'File details' }));
+
+    /** Renders the page with the missing file selected, and waits until its Clear button can be used. */
+    async function selectMissing(api: ReturnType<typeof missingApi>) {
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'gone.mp4' }));
+      await waitFor(() => expect(detailsRegion().getByRole('button', { name: 'Clear missing files' })).toBeEnabled());
+    }
+
+    it('offers Clear missing files in the details of a selected missing file', async () => {
+      await selectMissing(missingApi(2));
+      expect(detailsRegion().getByRole('heading', { name: 'gone.mp4' })).toBeInTheDocument();
+    });
+
+    it('says it removes every missing file, not only this one, and asks first', async () => {
+      const api = missingApi(2);
+      await selectMissing(api);
+      fireEvent.click(detailsRegion().getByRole('button', { name: 'Clear missing files' }));
+      const dialog = screen.getByRole('dialog', { name: 'Clear missing files' });
+      expect(dialog).toHaveTextContent('Remove 2 missing files from the list?');
+      expect(dialog).toHaveTextContent('This removes every missing file in the library, not only this one.');
+      expect(api.clearMissingFiles).not.toHaveBeenCalled();
+    });
+
+    it('calls nothing when cancelled', async () => {
+      const api = missingApi(2);
+      await selectMissing(api);
+      fireEvent.click(detailsRegion().getByRole('button', { name: 'Clear missing files' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Clear missing files' })).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog', { name: 'Clear missing files' })).not.toBeInTheDocument();
+      expect(api.clearMissingFiles).not.toHaveBeenCalled();
+    });
+
+    it('clears through the same call once confirmed, and the file leaves the details', async () => {
+      const api = missingApi(2);
+      await selectMissing(api);
+      api.files.mockResolvedValue({ files: [file(1)], hasMore: false, nextCursor: null });
+      fireEvent.click(detailsRegion().getByRole('button', { name: 'Clear missing files' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Clear missing files' })).getByRole('button', { name: 'Remove missing files' }));
+      await waitFor(() => expect(api.clearMissingFiles).toHaveBeenCalledTimes(1));
+      expect(await detailsRegion().findByText('Choose a file in the list to see its details.')).toBeInTheDocument();
+    });
+
+    it('shows no Clear missing files in the details of a file that is present', async () => {
+      render(<TaggingPage api={missingApi(2)} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'clip-1.jpg' }));
+      expect(detailsRegion().getByRole('heading', { name: 'clip-1.jpg' })).toBeInTheDocument();
+      expect(detailsRegion().queryByRole('button', { name: 'Clear missing files' })).not.toBeInTheDocument();
+    });
+  });
+});
+
+describe('Three-column page', () => {
+  const folders: TaggingFolder[] = [{ id: 1, path: '/Volumes/a', pendingCount: 1, staleCount: 0, missingCount: 0 }];
+  const balance: Tag = { id: 7, name: 'balance', aliases: [], offered: true };
+
+  function pageApi(files: FileEntry[], tags: Tag[] = [balance]) {
+    return { ...fakeApi(folders), ...fakeFileApi(files), ...fakeTagApi(tags) };
+  }
+
+  /** The three columns, found by their names. */
+  const explorer = () => within(screen.getByRole('region', { name: 'Explorer' }));
+  const filesColumn = () => within(screen.getByRole('region', { name: 'Files' }));
+  const panel = () => within(screen.getByRole('region', { name: 'Tagging panel' }));
+  const details = () => within(screen.getByRole('region', { name: 'File details' }));
+
+  describe('layout', () => {
+    it('has the explorer on the left, the files in the middle and the tagging panel on the right, in that order', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      await screen.findByText('clip-1.jpg');
+      const left = screen.getByRole('region', { name: 'Explorer' });
+      const centre = screen.getByRole('region', { name: 'Files' });
+      const right = screen.getByRole('region', { name: 'Tagging panel' });
+      expect(left.compareDocumentPosition(centre) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(centre.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('keeps the folders in the explorer, the file list in the files column and the cards in the panel', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      expect(await explorer().findByRole('list', { name: 'Tagging folders' })).toBeInTheDocument();
+      expect(filesColumn().getByRole('list', { name: 'Files' })).toHaveTextContent('clip-1.jpg');
+      expect(panel().getByRole('button', { name: 'Tag now' })).toBeInTheDocument();
+      expect(panel().getByRole('region', { name: 'Review' })).toBeInTheDocument();
+      expect(panel().getByRole('button', { name: 'Clear missing files' })).toBeInTheDocument();
+      expect(explorer().queryByRole('list', { name: 'Files' })).toBeNull();
+    });
+  });
+
+  describe('file details', () => {
+    it('shows the details of the file clicked in the list', async () => {
+      render(<TaggingPage api={pageApi([file(1), file(2, { kind: 'video', name: 'run.mp4', folderPath: '/Volumes/a', status: 'tagged', tags: [{ name: 'balance', confidence: 0.8 }], stamp: { engine: 'openrouter', model: 'vendor/vision', vocabularyVersion: 1, inputSettings: {}, taggedAt: '2026-12-10T10:00:00+00:00' } })])} browse={browse} />);
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'run.mp4' }));
+      const region = screen.getByRole('region', { name: 'File details' });
+      expect(details().getByRole('heading', { name: 'run.mp4' })).toBeInTheDocument();
+      expect(region).toHaveTextContent('/Volumes/a');
+      expect(region).toHaveTextContent('video');
+      expect(region).toHaveTextContent('tagged');
+      expect(within(details().getByRole('list', { name: 'Tags of run.mp4' })).getByText('balance 80%')).toBeInTheDocument();
+      expect(region).toHaveTextContent('Model: vendor/vision');
+    });
+
+    it('shows a placeholder where the preview will go', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'clip-1.jpg' }));
+      expect(details().getByText('Preview not available yet')).toBeInTheDocument();
+    });
+
+    it('says to choose a file while none is selected', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      expect(details().getByText('Choose a file in the list to see its details.')).toBeInTheDocument();
+    });
+
+    it('goes back to no file when the selected file is clicked again', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      const name = await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      fireEvent.click(name);
+      expect(details().getByRole('heading', { name: 'clip-1.jpg' })).toBeInTheDocument();
+      fireEvent.click(name);
+      expect(details().getByText('Choose a file in the list to see its details.')).toBeInTheDocument();
+    });
+
+    it('re-tags the selected file from the details and shows its new tags there and in the list', async () => {
+      const api = pageApi([file(1)]);
+      api.tagFile.mockResolvedValueOnce(file(1, { status: 'tagged', tags: [{ name: 'rail', confidence: 0.8 }] }));
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'clip-1.jpg' }));
+      fireEvent.click(details().getByRole('button', { name: 'Tag' }));
+      expect(await details().findByText('rail 80%')).toBeInTheDocument();
+      expect(api.tagFile).toHaveBeenCalledWith(1);
+      expect(filesColumn().getByRole('button', { name: 'Re-tag clip-1.jpg' })).toBeEnabled();
+    });
+
+    it('keeps a missing file selected with Re-tag unavailable', async () => {
+      render(<TaggingPage api={pageApi([file(2, { name: 'gone.mp4', kind: 'video', missing: true, status: 'tagged' })])} browse={browse} />);
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'gone.mp4' }));
+      expect(details().getByText('Missing')).toBeInTheDocument();
+      expect(details().getByRole('button', { name: 'Re-tag' })).toBeDisabled();
+    });
+
+    it('keeps the selected file on show when the list is read again', async () => {
+      const api = { ...pageApi([file(1), file(2)]), ...fakeReviewApi([reviewItem(2, 9, { tagName: 'rail' })]) };
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'clip-1.jpg' }));
+      api.files.mockResolvedValue({ files: [file(1, { status: 'tagged', tags: [{ name: 'rail', confidence: 0.8 }] }), file(2)], hasMore: false, nextCursor: null });
+      fireEvent.click(within(panel().getByRole('region', { name: 'Review' })).getByRole('button', { name: 'Approve all' }));
+      expect(await details().findByText('rail 80%')).toBeInTheDocument();
+      expect(details().getByRole('heading', { name: 'clip-1.jpg' })).toBeInTheDocument();
+    });
+
+    it('keeps a file selected on a later page when the list is read again', async () => {
+      const api = { ...pageApi([]), ...fakeReviewApi([reviewItem(1, 9, { tagName: 'rail' })]) };
+      api.files.mockImplementation(async (query: FileQuery = {}) =>
+        query.cursor === undefined ? { files: [file(1), file(2)], hasMore: true, nextCursor: 'after-2' } : { files: [file(3)], hasMore: false, nextCursor: null },
+      );
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'clip-3.jpg' }));
+      expect(details().getByRole('heading', { name: 'clip-3.jpg' })).toBeInTheDocument();
+      fireEvent.click(within(panel().getByRole('region', { name: 'Review' })).getByRole('button', { name: 'Approve all' }));
+      await waitFor(() => expect(api.approveAllReview).toHaveBeenCalled());
+      await waitFor(() => expect(api.files.mock.calls.filter(([query]) => query?.cursor === undefined)).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(filesColumn().getByRole('button', { name: 'clip-3.jpg' })).toBeInTheDocument();
+      expect(details().getByRole('heading', { name: 'clip-3.jpg' })).toBeInTheDocument();
+    });
+
+    it('drops a file selected on a later page when a filter no longer shows it', async () => {
+      const api = pageApi([]);
+      api.files.mockImplementation(async (query: FileQuery = {}) => {
+        if (query.kind === 'video') return { files: [file(1, { kind: 'video', name: 'a.mp4' })], hasMore: false, nextCursor: null };
+        return query.cursor === undefined ? { files: [file(1), file(2)], hasMore: true, nextCursor: 'after-2' } : { files: [file(3)], hasMore: false, nextCursor: null };
+      });
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'clip-3.jpg' }));
+      expect(details().getByRole('heading', { name: 'clip-3.jpg' })).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'video' } });
+      expect(await details().findByText('Choose a file in the list to see its details.')).toBeInTheDocument();
+      expect(details().queryByRole('heading', { name: 'clip-3.jpg' })).not.toBeInTheDocument();
+    });
+
+    it('drops the selected file when a list read no longer shows it', async () => {
+      const api = { ...pageApi([file(1), file(2)]), ...fakeReviewApi([reviewItem(2, 9, { tagName: 'rail' })]) };
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.click(await filesColumn().findByRole('button', { name: 'clip-1.jpg' }));
+      expect(details().getByRole('heading', { name: 'clip-1.jpg' })).toBeInTheDocument();
+      api.files.mockResolvedValue({ files: [file(2)], hasMore: false, nextCursor: null });
+      fireEvent.click(within(panel().getByRole('region', { name: 'Review' })).getByRole('button', { name: 'Approve all' }));
+      await waitFor(() => expect(filesColumn().queryByRole('button', { name: 'clip-1.jpg' })).not.toBeInTheDocument());
+      expect(await details().findByText('Choose a file in the list to see its details.')).toBeInTheDocument();
+      expect(details().queryByRole('heading', { name: 'clip-1.jpg' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('collapsing the tagging panel', () => {
+    it('hides the panel when collapsed and shows it again when expanded, with what was typed kept', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      await screen.findByText('clip-1.jpg');
+      const tagsPerFile = await screen.findByLabelText('Tags per file');
+      fireEvent.change(tagsPerFile, { target: { value: '3' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse tagging panel' }));
+      expect(screen.getByRole('button', { name: 'Expand tagging panel' })).toHaveAttribute('aria-expanded', 'false');
+      expect(panel().getByRole('region', { name: 'Run', hidden: true })).not.toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Expand tagging panel' }));
+      expect(screen.getByRole('button', { name: 'Collapse tagging panel' })).toHaveAttribute('aria-expanded', 'true');
+      expect(panel().getByRole('region', { name: 'Run' })).toBeVisible();
+      expect(screen.getByLabelText('Tags per file')).toHaveValue(3);
+    });
+
+    it('leaves the files column and the explorer in place while the panel is collapsed', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      await screen.findByText('clip-1.jpg');
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse tagging panel' }));
+      expect(filesColumn().getByRole('button', { name: 'clip-1.jpg' })).toBeVisible();
+      expect(explorer().getByRole('list', { name: 'Tagging folders' })).toBeVisible();
+    });
+  });
+
+  describe('existing tagging cards in the panel', () => {
+    it('runs tagging from the panel and the progress reads the same cards', async () => {
+      render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+      expect(await panel().findByRole('button', { name: 'Tag now' })).toBeEnabled();
+    });
+
+    it('approves queued tags from the review card in the panel', async () => {
+      const api = { ...pageApi([file(1)]), ...fakeReviewApi([reviewItem(1, 9, { tagName: 'rail' })]) };
+      render(<TaggingPage api={api} browse={browse} />);
+      const review = await panel().findByRole('region', { name: 'Review' });
+      await within(review).findByText(/rail/);
+      fireEvent.click(within(review).getByRole('button', { name: 'Approve all' }));
+      await waitFor(() => expect(api.approveAllReview).toHaveBeenCalled());
+    });
+
+    it('deletes unused tags from the tag list card in the panel', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await panel().findByRole('region', { name: 'Tags' });
+      expect(panel().getByRole('button', { name: /Delete unused tags/ })).toBeInTheDocument();
+    });
+  });
+
+  describe('filters and sort after the move', () => {
+    it('filters the list by kind and sends the kind with the query', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'video' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'video' })));
+    });
+
+    it('filters by a tag chosen from the tags that exist', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      const tag = screen.getByLabelText('Filter by tag');
+      expect(within(tag).getByRole('option', { name: 'balance' })).toBeInTheDocument();
+      fireEvent.change(tag, { target: { value: '7' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ tag: 7 })));
+    });
+
+    it('includes subfolders only when a folder is chosen, and sends the subtree choice', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      expect(screen.queryByLabelText('Include subfolders')).toBeNull();
+      fireEvent.change(screen.getByLabelText('Filter by folder'), { target: { value: '1' } });
+      fireEvent.click(await screen.findByLabelText('Include subfolders'));
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1, subtree: true })));
+    });
+
+    it('sorts by a field, then in the chosen direction', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'size' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'size' })));
+      fireEvent.change(screen.getByLabelText('Sort direction'), { target: { value: 'desc' } });
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'size', direction: 'desc' })));
+    });
+
+    it('clears every filter and sort in one action', async () => {
+      const api = pageApi([file(1)]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+      fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'image' } });
+      fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'name' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith({}));
+      expect(screen.getByLabelText('Filter by kind')).toHaveValue('all');
+      expect(screen.getByLabelText('Sort by')).toHaveValue('');
+    });
+
+    it('says no file matches when the filters leave none', async () => {
+      const api = pageApi([]);
+      render(<TaggingPage api={api} browse={browse} />);
+      await screen.findByText(/No files here yet/);
+      fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'video' } });
+      expect(await screen.findByText('No files match these filters.')).toBeInTheDocument();
+    });
+
+    it('keeps the filter on the next page when more files load', async () => {
+      const api = pageApi([]);
+      api.files.mockImplementation(async (query: FileQuery = {}) => {
+        if (query.kind !== 'video') return { files: [file(3, { kind: 'image' })], hasMore: false, nextCursor: null };
+        return query.cursor === undefined ? { files: [file(2, { kind: 'video', name: 'b.mp4' })], hasMore: true, nextCursor: 'c' } : { files: [file(1, { kind: 'video', name: 'a.mp4' })], hasMore: false, nextCursor: null };
+      });
+      render(<TaggingPage api={api} browse={browse} />);
+      fireEvent.change(await screen.findByLabelText('Filter by kind'), { target: { value: 'video' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      expect(await screen.findByRole('button', { name: 'a.mp4' })).toBeInTheDocument();
+      expect(api.files).toHaveBeenLastCalledWith({ kind: 'video', cursor: 'c' });
     });
   });
 });
