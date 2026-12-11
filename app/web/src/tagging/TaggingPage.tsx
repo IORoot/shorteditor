@@ -6,9 +6,10 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
+import { AddedFolders } from './AddedFolders';
 import { FileDetails } from './FileDetails';
 import { FileList } from './FileList';
-import { FolderTree } from './FolderTree';
+import { FolderTree, useFolderTrail } from './FolderTree';
 import { MissingFilesCard, useMissingTotal } from './MissingFilesCard';
 import { ProposalsCard } from './ProposalsCard';
 import { ProxyCacheCard } from './ProxyCacheCard';
@@ -59,6 +60,8 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
   // The folder the centre shows, chosen in the explorer or the list's filter, and whether its subfolders are included.
   const [folderId, setFolderId] = useState<number | null>(null);
   const [subtree, setSubtree] = useState(false);
+  // The explorer's trail and the added folders list share one drill-down, so both read the top level once and move the centre the same way.
+  const drill = useFolderTrail({ folders: list.state.status === 'ready' ? list.state.data : [], browse, onSelect: setFolderId });
 
   // While a run tags files, the folder counts, the Review and Proposals cards and the file list read again.
   const onRunProgress = () => { list.reload(); setTaggedRevision((n) => n + 1); setReviewRevision((n) => n + 1); };
@@ -130,43 +133,48 @@ export function TaggingPage({ api, browse }: TaggingPageProps) {
     <div className="flex w-full flex-col gap-4">
       <h1 className="text-[30px] font-bold tracking-[-0.6px]">Tagging</h1>
       <div className={`grid grid-cols-1 items-start gap-4 ${panelOpen ? 'min-[1200px]:grid-cols-[360px_minmax(0,1fr)_380px]' : 'min-[1200px]:grid-cols-[360px_minmax(0,1fr)_56px]'}`}>
-        <section aria-label="Explorer" className="flex min-w-0 flex-col gap-4 min-[1200px]:max-h-[calc(100vh-8rem)] min-[1200px]:overflow-y-auto">
-          <SectionCard title="Folders" description="The folders of videos and images to tag. Scanning a folder registers the videos and images in it and in its subfolders. Folders are only read, never changed.">
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-3">
-                <FormField
-                  label="Folder path"
-                  value={draft}
-                  placeholder="/Volumes/Footage/Classes"
-                  icon={<FolderOpen size={14} aria-hidden="true" />}
-                  onChange={(event) => { setDraft(event.target.value); change.clear(); }}
-                  onKeyDown={(event) => { if (event.key === 'Enter' && draft.trim() !== '' && !change.busy) void add(); }}
-                  className="w-full font-mono"
-                />
-                <Button variant="primary" className="w-full" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add folder</Button>
+        <div className="flex min-w-0 flex-col gap-4 min-[1200px]:max-h-[calc(100vh-8rem)] min-[1200px]:overflow-y-auto">
+          <section aria-label="Explorer" className="flex min-w-0 flex-col gap-4">
+            <SectionCard title="Folders" description="The folders of videos and images to tag. Scanning a folder registers the videos and images in it and in its subfolders. Folders are only read, never changed.">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3">
+                  <FormField
+                    label="Folder path"
+                    value={draft}
+                    placeholder="/Volumes/Footage/Classes"
+                    icon={<FolderOpen size={14} aria-hidden="true" />}
+                    onChange={(event) => { setDraft(event.target.value); change.clear(); }}
+                    onKeyDown={(event) => { if (event.key === 'Enter' && draft.trim() !== '' && !change.busy) void add(); }}
+                    className="w-full font-mono"
+                  />
+                  <Button variant="primary" className="w-full" icon={<Plus size={15} aria-hidden="true" />} disabled={change.busy || draft.trim() === ''} onClick={() => void add()}>Add folder</Button>
+                </div>
+                {scanning.error ? <p role="alert" className="text-small text-bad">{scanning.error}</p> : null}
+                {change.error ? <p role="alert" className="text-small text-bad">{change.error}</p> : null}
+                {list.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
+                {list.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the folder list</p> : null}
+                {list.state.status === 'ready' && list.state.data.length === 0 ? <p className="text-small text-text-3">No folders yet. Add one to get started.</p> : null}
+                {list.state.status === 'ready' ? (
+                  <FolderTree
+                    folders={list.state.data}
+                    browse={browse}
+                    drill={drill}
+                    selectedId={folderId}
+                    onAdd={(path) => void addPath(path)}
+                    scanningId={scanningId}
+                    actionsDisabled={change.busy || scanning.busy}
+                    onScan={(id) => void scan(id)}
+                    onRemove={(id) => void remove(id)}
+                    scanned={scanned}
+                  />
+                ) : null}
               </div>
-              {scanning.error ? <p role="alert" className="text-small text-bad">{scanning.error}</p> : null}
-              {change.error ? <p role="alert" className="text-small text-bad">{change.error}</p> : null}
-              {list.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
-              {list.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the folder list</p> : null}
-              {list.state.status === 'ready' && list.state.data.length === 0 ? <p className="text-small text-text-3">No folders yet. Add one to get started.</p> : null}
-              {list.state.status === 'ready' ? (
-                <FolderTree
-                  folders={list.state.data}
-                  browse={browse}
-                  selectedId={folderId}
-                  onSelect={setFolderId}
-                  onAdd={(path) => void addPath(path)}
-                  scanningId={scanningId}
-                  actionsDisabled={change.busy || scanning.busy}
-                  onScan={(id) => void scan(id)}
-                  onRemove={(id) => void remove(id)}
-                  scanned={scanned}
-                />
-              ) : null}
-            </div>
-          </SectionCard>
-        </section>
+            </SectionCard>
+          </section>
+          {list.state.status === 'ready' ? (
+            <AddedFolders folders={list.state.data} selectedId={folderId} onEnter={drill.enter} />
+          ) : null}
+        </div>
         <FileList
           api={api}
           folders={list.state.status === 'ready' ? list.state.data : []}

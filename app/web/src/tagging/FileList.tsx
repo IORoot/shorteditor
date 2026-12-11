@@ -8,6 +8,7 @@ import { useLoad } from '../shared/hooks/useLoad';
 import type { FileEntry, FileKind, FileQuery, FileSort, FileStatus, SortDirection, TaggingApi, TaggingFolder } from './lib/api';
 import { confidenceText, inputSummary } from './lib/format';
 import { FileThumbnail } from './FileThumbnail';
+import { FILE_VIEW_OPTIONS, FileTiles, readFileView, writeFileView, type FileView } from './FileViews';
 
 export interface FileListProps {
   api: Pick<TaggingApi, 'files' | 'tags'>;
@@ -92,6 +93,9 @@ interface LaterPages {
 
 export function FileList({ api, folders, tagged, selectedId, folderId, subtree, onFolderChange, onSubtreeChange, onSelect, onListed, taggingId, tagBusy, tagError, onTag, reviewRevision, settingsRevision, vocabularyRevision }: FileListProps) {
   const [filters, setFilters] = useState<FileFilters>(NO_FILTERS);
+  // The view is the list, a grid of tiles or cards, and is remembered in the browser.
+  const [view, setView] = useState<FileView>(readFileView);
+  const chooseView = (next: FileView) => { setView(next); writeFileView(next); };
   const update = (change: Partial<FileFilters>) => setFilters((current) => ({ ...current, ...change }));
   const query = fileQuery(filters, { folderId, subtree });
   const queryKey = JSON.stringify(query);
@@ -177,6 +181,7 @@ export function FileList({ api, folders, tagged, selectedId, folderId, subtree, 
             onChange={(tag) => update({ tag })}
           />
           <SelectField label="Sort by" value={filters.sort} options={SORTS} onChange={(sort) => update({ sort })} />
+          <SelectField label="View" value={view} options={FILE_VIEW_OPTIONS} onChange={chooseView} />
           {filters.sort !== '' ? (
             <SelectField
               label="Sort direction"
@@ -197,7 +202,18 @@ export function FileList({ api, folders, tagged, selectedId, folderId, subtree, 
         {first.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}
         {first.state.status === 'error' ? <p role="alert" className="text-small text-bad">Could not read the files</p> : null}
         {firstPage && files.length === 0 ? <p className="text-small text-text-3">{isFiltered(filters, folderId) ? 'No files match these filters.' : 'No files here yet. Scan a folder to register its files.'}</p> : null}
-        {files.length > 0 ? (
+        {files.length > 0 && view !== 'list' ? (
+          <FileTiles
+            view={view}
+            files={files}
+            selectedId={selectedId}
+            taggingId={taggingId}
+            tagBusy={tagBusy}
+            onSelect={onSelect}
+            onTag={onTag}
+          />
+        ) : null}
+        {files.length > 0 && view === 'list' ? (
           <ul aria-label="Files" className="flex flex-col gap-1">
             {files.map((file) => (
               <li key={file.id} className={`flex min-w-0 gap-3 rounded-lg px-3 py-2 ${file.id === selectedId ? 'bg-primary/10' : 'bg-fill-2'}`}>

@@ -1,7 +1,7 @@
 import { ChevronRight, Folder, Plus, ScanSearch, Trash2 } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
-import { useLoad } from '../shared/hooks/useLoad';
+import { type LoadState, useLoad } from '../shared/hooks/useLoad';
 import type { BrowseResult } from '../shared/lib/types';
 import type { TaggingFolder } from './lib/api';
 
@@ -9,10 +9,10 @@ export interface FolderTreeProps {
   folders: TaggingFolder[];
   /** Lists the folders on disk under a path, as the folder browser does. With no path it gives the top level the tree starts at. */
   browse: (path?: string) => Promise<BrowseResult>;
+  /** The drill-down's trail and navigation, from useFolderTrail. The page owns it, so the added folders list shares it. */
+  drill: FolderDrill;
   /** The added folder whose files the centre shows, or null for every folder. Its row is tinted strongly. */
   selectedId: number | null;
-  /** Called when the centre's folder changes: an added folder's id, or null for every folder. Not called when the centre keeps what it shows. */
-  onSelect: (id: number | null) => void;
   onAdd: (path: string) => void;
   scanningId: number | null;
   /** True while another change to the folder list or a scan is running: Add, Scan and Remove wait. */
@@ -24,9 +24,21 @@ export interface FolderTreeProps {
 }
 
 /** One folder the drill-down has opened: the name the breadcrumb shows and the path on disk. */
-interface Crumb {
+export interface Crumb {
   name: string;
   path: string;
+}
+
+/** The drill-down's trail and its navigation. Owned by the page, which passes it to the tree and to the added folders list. */
+export interface FolderDrill {
+  /** The folders opened from the root, the last one being the level shown. Empty at the root. */
+  trail: Crumb[];
+  /** The top level the folder browser starts at. It is read once, for the root list and for the trails the added folders list builds. */
+  top: { state: LoadState<BrowseResult> };
+  /** Goes to a level of the drill-down, and sets the centre's folder by the level's rule. */
+  goTo: (trail: Crumb[]) => void;
+  /** Enters an added folder: goes to the trail the tree builds by clicking through to it, and the centre follows. */
+  enter: (folder: TaggingFolder) => void;
 }
 
 /** What every row and level needs: the props, plus the drill-down's navigation. */
@@ -55,6 +67,25 @@ function unreachedRoots(folders: TaggingFolder[], topPaths: string[]): TaggingFo
     && !folders.some((other) => other.path !== folder.path && isWithin(folder.path, other.path)));
 }
 
+/** The trail the drill-down builds when an added folder is clicked in the list: the same crumbs as clicking through the tree from its root row. The root row is the longest top-level folder or unreached added folder that contains it, and each segment below that is one more crumb. */
+function trailTo(folder: TaggingFolder, topEntries: { name: string; path: string }[], folders: TaggingFolder[]): Crumb[] {
+  const candidates: Crumb[] = [
+    ...topEntries.filter((entry) => isWithin(folder.path, entry.path)).map((entry) => ({ name: entry.name, path: entry.path })),
+    ...unreachedRoots(folders, topEntries.map((entry) => entry.path))
+      .filter((root) => isWithin(folder.path, root.path))
+      .map((root) => ({ name: root.path, path: root.path })),
+  ];
+  const anchor = candidates.sort((a, b) => b.path.length - a.path.length)[0];
+  if (anchor === undefined) return [{ name: folder.path, path: folder.path }];
+  const trail = [anchor];
+  let path = anchor.path;
+  for (const segment of folder.path.slice(anchor.path.length).split('/').filter((part) => part !== '')) {
+    path = path.endsWith('/') ? `${path}${segment}` : `${path}/${segment}`;
+    trail.push({ name: segment, path });
+  }
+  return trail;
+}
+
 /** The folder the centre shows when a level is opened. The root shows every folder; an added folder shows its own files; a folder inside an added folder shows the files of the nearest added folder above it; any other folder keeps what the centre shows (null). */
 function centreFor(path: string | null, folders: TaggingFolder[]): { folderId: number | null } | null {
   if (path === null) return { folderId: null };
@@ -66,16 +97,27 @@ function centreFor(path: string | null, folders: TaggingFolder[]): { folderId: n
   return nearest ? { folderId: nearest.id } : null;
 }
 
-/** The explorer: a breadcrumb drill-down through the folders on disk. The root lists the top level the browser starts at, with added folders outside it; clicking a folder's name enters it, which replaces the list with its subfolders. The current folder's actions are in a header above the list. */
-export function FolderTree(props: FolderTreeProps) {
+/** The drill-down's trail, owned by the page. It reads the top level once, and going to a level sets the centre's folder by the level's rule (see centreFor); a level that keeps what the centre shows changes nothing. */
+export function useFolderTrail({ folders, browse, onSelect }: {
+  folders: TaggingFolder[];
+  browse: (path?: string) => Promise<BrowseResult>;
+  onSelect: (id: number | null) => void;
+}): FolderDrill {
   const [trail, setTrail] = useState<Crumb[]>([]);
+  const top = useLoad(() => browse(), []);
+  const topEntries = top.state.status === 'ready' ? top.state.data.entries : [];
 
-  // Going to a level also sets the centre's folder by the level's rule; a level that keeps what the centre shows changes nothing.
   const goTo = (next: Crumb[]) => {
     setTrail(next);
-    const centre = centreFor(next.length === 0 ? null : next[next.length - 1].path, props.folders);
-    if (centre !== null) props.onSelect(centre.folderId);
+    const centre = centreFor(next.length === 0 ? null : next[next.length - 1].path, folders);
+    if (centre !== null) onSelect(centre.folderId);
   };
+  return { trail, top, goTo, enter: (folder) => goTo(trailTo(folder, topEntries, folders)) };
+}
+
+/** The explorer: a breadcrumb drill-down through the folders on disk. The root lists the top level the browser starts at, with added folders outside it; clicking a folder's name enters it, which replaces the list with its subfolders. The current folder's actions are in a header above the list. */
+export function FolderTree(props: FolderTreeProps) {
+  const { trail, top, goTo } = props.drill;
 
   const shared: TreeShared = {
     ...props,
@@ -90,7 +132,7 @@ export function FolderTree(props: FolderTreeProps) {
       </nav>
       {here === null ? null : <CurrentFolder path={here.path} tree={shared} />}
       {hereStatus === 'none' ? <p className="text-small text-text-3">Add this folder to see its files</p> : null}
-      {here === null ? <RootLevel tree={shared} /> : <Level key={here.path} path={here.path} tree={shared} />}
+      {here === null ? <RootLevel tree={shared} top={top} /> : <Level key={here.path} path={here.path} tree={shared} />}
     </div>
   );
 }
@@ -145,8 +187,7 @@ function CurrentFolder({ path, tree }: { path: string; tree: TreeShared }) {
 }
 
 /** The top level the folder browser starts at, with the added folders that top level does not lead to. */
-function RootLevel({ tree }: { tree: TreeShared }) {
-  const top = useLoad(() => tree.browse(), []);
+function RootLevel({ tree, top }: { tree: TreeShared; top: { state: LoadState<BrowseResult> } }) {
   // Nothing is drawn until the top level is read, so no row is drawn twice; if it cannot be read, the added folders still show.
   const entries = top.state.status === 'ready' ? top.state.data.entries : [];
   const roots = unreachedRoots(tree.folders, entries.map((entry) => entry.path));

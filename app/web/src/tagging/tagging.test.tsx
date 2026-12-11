@@ -211,8 +211,9 @@ describe('TaggingPage', () => {
 
   it('shows the pending count for each folder', async () => {
     render(<TaggingPage api={fakeApi([{ id: 1, path: '/Volumes/a', pendingCount: 0, staleCount: 0, missingCount: 0 }, { id: 2, path: '/Volumes/b', pendingCount: 12, staleCount: 0, missingCount: 0 }])} browse={browse} />);
-    expect(await screen.findByText('12 pending')).toBeInTheDocument();
-    expect(screen.getByText('0 pending')).toBeInTheDocument();
+    const treeEl = within(await screen.findByLabelText('Folder tree'));
+    expect(await treeEl.findByText('12 pending')).toBeInTheDocument();
+    expect(treeEl.getByText('0 pending')).toBeInTheDocument();
   });
 
   it('scans a folder, shows Scanning while it runs, then the result and the new pending count', async () => {
@@ -228,7 +229,7 @@ describe('TaggingPage', () => {
     api.folders.mockImplementationOnce(async () => [{ id: 1, path: '/Volumes/a', pendingCount: 5, staleCount: 0, missingCount: 0 }]);
     finish({ new: 5, moved: 0, alreadyKnown: 2, duplicateCopies: 0, unreadable: 0, missing: 0, foundAgain: 0, folderFound: true, incomplete: false, emptyFolder: false });
     expect(await screen.findByText('Scan finished: 5 new, 2 already known.')).toBeInTheDocument();
-    expect(await screen.findByText('5 pending')).toBeInTheDocument();
+    expect(await within(screen.getByLabelText('Folder tree')).findByText('5 pending')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Scan /Volumes/a' })).toHaveTextContent('Scan');
   });
 
@@ -575,8 +576,9 @@ describe('TaggingPage tag list', () => {
 
     it('says how many files of a folder are out of date, only when there are some', async () => {
       render(<TaggingPage api={pageApi([])} browse={browse} />);
-      expect(await screen.findByText('3 out of date')).toBeInTheDocument();
-      expect(screen.getAllByText(/out of date$/)).toHaveLength(1);
+      const treeEl = within(await screen.findByLabelText('Folder tree'));
+      expect(await treeEl.findByText('3 out of date')).toBeInTheDocument();
+      expect(treeEl.getAllByText(/out of date$/)).toHaveLength(1);
     });
 
     it('reads the folders and the files again after the options are saved', async () => {
@@ -1518,7 +1520,7 @@ describe('Missing files', () => {
       expect(await screen.findByText(/5 files are missing/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Clear missing files' }));
       expect(screen.getByRole('dialog', { name: 'Clear missing files' })).toHaveTextContent('Remove 5 missing files from the list?');
-      expect(screen.getByText('2 missing')).toBeInTheDocument();  // the folder row keeps its own count
+      expect(within(screen.getByLabelText('Folder tree')).getByText('2 missing')).toBeInTheDocument();  // the folder row keeps its own count
     });
 
     it('can clear when only a removed folder had missing files', async () => {
@@ -1532,7 +1534,7 @@ describe('Missing files', () => {
     it('keeps the last count on screen while it is read again', async () => {
       const api = missingApi(2);
       render(<TaggingPage api={api} browse={browse} />);
-      expect(await screen.findByText('2 missing')).toBeInTheDocument();
+      expect(await within(await screen.findByLabelText('Folder tree')).findByText('2 missing')).toBeInTheDocument();  // the added folders list repeats the count, so this reads the tree
       expect(await screen.findByText(/2 files are missing/)).toBeInTheDocument();
       await waitFor(() => expect(api.missingFilesCount).toHaveBeenCalledTimes(2));  // when the page opened, and when the folders came in
       let release: (value: { count: number }) => void = () => {};
@@ -2167,6 +2169,109 @@ describe('Folder explorer', () => {
     });
   });
 
+  describe('added folders list', () => {
+    const unreached: TaggingFolder = { id: 3, path: '/Users/me/Footage', pendingCount: 0, staleCount: 0, missingCount: 0 };
+    const nested: TaggingFolder = { id: 4, path: '/Volumes/a/Sub1', pendingCount: 1, staleCount: 0, missingCount: 0 };
+    const addedRegion = () => screen.getByRole('region', { name: 'Added folders' });
+    const addedList = () => within(addedRegion());
+    /** The list item of an added folder, found by its full path, which is the title of its button. */
+    const addedItem = (path: string) => addedList().getByTitle(path).closest('li') as HTMLElement;
+    const addedItems = () => addedList().queryAllByRole('listitem');
+
+    it('sits in the left column beneath the explorer, as a card of its own with its own heading, not inside the explorer', async () => {
+      await renderTree(treeApi());
+      const explorer = screen.getByRole('region', { name: 'Explorer' });
+      const region = addedRegion();
+      expect(explorer).toContainElement(screen.getByLabelText('Folder tree'));
+      expect(explorer).not.toContainElement(region);
+      expect(explorer.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(region.parentElement).toBe(explorer.parentElement);
+      expect(region.parentElement).not.toContainElement(screen.getByRole('region', { name: 'Tagging panel' }));
+      expect(within(region).getByRole('heading', { name: 'Added folders' })).toBeInTheDocument();
+    });
+
+    it('reads the top level once, and clicking an added folder does not read it again', async () => {
+      await renderTree(treeApi());
+      fireEvent.click(await addedList().findByTitle('/Volumes/a'));
+      await tree().findByRole('button', { name: 'Sub1' });
+      expect(diskBrowse.mock.calls.filter((call) => call.length === 0)).toHaveLength(1);
+    });
+
+    it('lists every added folder, with its name first, its full path as the title and its counts', async () => {
+      await renderTree(treeApi([file(1)], [...roots, unreached, nested]));
+      await addedList().findByTitle('/Volumes/a');
+      expect(addedItems()).toHaveLength(4);
+      expect(addedList().getByTitle('/Users/me/Footage')).toHaveTextContent('Footage');
+      expect(addedList().getByTitle('/Users/me/Footage')).toHaveTextContent('/Users/me/Footage');
+      expect(addedItem('/Volumes/a')).toHaveTextContent('2 pending');
+      expect(addedItem('/Volumes/a/Sub1')).toHaveTextContent('1 pending');
+      expect(addedItem('/Volumes/a').textContent?.startsWith('a')).toBe(true);
+    });
+
+    it('has no Scan, Remove or Add button in the list', async () => {
+      await renderTree(treeApi());
+      await addedList().findByTitle('/Volumes/a');
+      expect(addedList().queryByRole('button', { name: /^(Scan|Remove|Add) /i })).toBeNull();
+    });
+
+    it('clicking an added folder enters it in the tree: the breadcrumb shows its path and its subfolders show', async () => {
+      await renderTree(treeApi());
+      fireEvent.click(await addedList().findByTitle('/Volumes/a'));
+      expect(await tree().findByRole('button', { name: 'Sub1' })).toBeInTheDocument();
+      expect(tree().queryByRole('button', { name: 'b' })).toBeNull();
+      expect(breadcrumb()).toHaveTextContent('Root › a');
+      expect(diskBrowse).toHaveBeenCalledWith('/Volumes/a');
+    });
+
+    it('clicking an added folder selects it: the file list is asked for its files and the filter follows', async () => {
+      const api = treeApi();
+      await renderTree(api);
+      fireEvent.click(await addedList().findByTitle('/Volumes/a'));
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 1 })));
+      expect(screen.getByLabelText('Filter by folder')).toHaveValue('1');
+    });
+
+    it('clicking an added folder outside the top level enters it at the root by its full path', async () => {
+      const api = treeApi([file(1)], [...roots, unreached]);
+      await renderTree(api);
+      fireEvent.click(await addedList().findByTitle('/Users/me/Footage'));
+      expect(await tree().findByText('No subfolders.')).toBeInTheDocument();
+      expect(breadcrumb()).toHaveTextContent('Root › /Users/me/Footage');
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 3 })));
+    });
+
+    it('clicking a nested added folder enters it through its parent, so the breadcrumb shows its whole path', async () => {
+      const api = treeApi([file(1)], [...roots, nested]);
+      await renderTree(api);
+      fireEvent.click(await addedList().findByTitle('/Volumes/a/Sub1'));
+      expect(await tree().findByText('Deep')).toBeInTheDocument();
+      expect(breadcrumb()).toHaveTextContent('Root › a › Sub1');
+      await waitFor(() => expect(api.files).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 4 })));
+      expect(screen.getByLabelText('Filter by folder')).toHaveValue('4');
+    });
+
+    it('marks the item of the selected folder, and only that one', async () => {
+      await renderTree(treeApi());
+      fireEvent.click(await addedList().findByTitle('/Volumes/a'));
+      await waitFor(() => expect(addedItem('/Volumes/a')).toHaveAttribute('data-selected', 'true'));
+      expect(addedItem('/Volumes/b')).not.toHaveAttribute('data-selected');
+    });
+
+    it('marks the item when the folder is selected by the filter instead', async () => {
+      await renderTree(treeApi());
+      await addedList().findByTitle('/Volumes/b');
+      fireEvent.change(screen.getByLabelText('Filter by folder'), { target: { value: '2' } });
+      expect(addedItem('/Volumes/b')).toHaveAttribute('data-selected', 'true');
+      expect(addedItem('/Volumes/a')).not.toHaveAttribute('data-selected');
+    });
+
+    it('says so when no folder has been added', async () => {
+      await renderTree(treeApi([file(1)], []));
+      expect(addedRegion()).toHaveTextContent('No folders added yet');
+      expect(addedItems()).toHaveLength(0);
+    });
+  });
+
   describe('thumbnails', () => {
     it('shows a thumbnail from the thumbnail route, loaded lazily, in each file row', async () => {
       await renderTree(treeApi([file(1), file(2, { kind: 'video', name: 'run.mp4' })]));
@@ -2200,8 +2305,10 @@ describe('Folder explorer', () => {
       await screen.findByLabelText('Folder tree');
       await tree().findByRole('button', { name: 'Open /Volumes/a' });
       const region = screen.getByRole('region', { name: 'Explorer' });
-      expect(region.className).toContain('min-[1200px]:max-h-[calc(100vh-8rem)]');
-      expect(region.className).toContain('min-[1200px]:overflow-y-auto');
+      // The left column scrolls as one, so the explorer and the added folders list beneath it share the height limit.
+      const column = region.parentElement as HTMLElement;
+      expect(column.className).toContain('min-[1200px]:max-h-[calc(100vh-8rem)]');
+      expect(column.className).toContain('min-[1200px]:overflow-y-auto');
       expect(region.className).toContain('min-w-0');
       expect(explorer().getByLabelText('Folder tree').className).toContain('min-w-0');
     });
@@ -2209,7 +2316,7 @@ describe('Folder explorer', () => {
     it('gives the explorer 360px at wide widths, and the three columns still fit beside it', async () => {
       await renderTree(treeApi());
       await tree().findByRole('button', { name: 'Open /Volumes/a' });
-      const grid = screen.getByRole('region', { name: 'Explorer' }).parentElement as HTMLElement;
+      const grid = (screen.getByRole('region', { name: 'Explorer' }).parentElement as HTMLElement).parentElement as HTMLElement;
       expect(grid.className).toContain('min-[1200px]:grid-cols-[360px_minmax(0,1fr)_380px]');
     });
 
@@ -2238,5 +2345,124 @@ describe('Folder explorer', () => {
       expect(scan.closest('li')).toBeNull();
       expect((scan.parentElement as HTMLElement).className).toContain('flex-wrap');
     });
+  });
+});
+
+describe('File views', () => {
+  const folders: TaggingFolder[] = [{ id: 1, path: '/Volumes/a', pendingCount: 1, staleCount: 0, missingCount: 0 }];
+  const balance: Tag = { id: 7, name: 'balance', aliases: [], offered: true };
+  const VIEWS = ['list', 'grid', 'card'] as const;
+
+  beforeEach(() => { window.localStorage.clear(); });
+  afterEach(() => { window.localStorage.clear(); });
+
+  function pageApi(files: FileEntry[]) {
+    return { ...fakeApi(folders), ...fakeFileApi(files), ...fakeTagApi([balance]) };
+  }
+
+  const filesColumn = () => within(screen.getByRole('region', { name: 'Files' }));
+  const details = () => within(screen.getByRole('region', { name: 'File details' }));
+  const chooseView = (view: string) => fireEvent.change(screen.getByLabelText('View'), { target: { value: view } });
+  /** The list item that holds a file's select button, in any view. */
+  const itemOf = (name: string) => filesColumn().getByRole('button', { name }).closest('li') as HTMLElement;
+
+  it('offers list, grid and card in a View control, starting on list', async () => {
+    render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    const view = screen.getByLabelText('View');
+    expect(within(view).getAllByRole('option').map((option) => option.textContent)).toEqual(['List', 'Grid', 'Card']);
+    expect(view).toHaveValue('list');
+  });
+
+  it('keeps the list view as it was: a row per file with its tags, select button and Re-tag action', async () => {
+    render(<TaggingPage api={pageApi([file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] })])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    const list = filesColumn().getByRole('list', { name: 'Files' });
+    expect(list.className).toBe('flex flex-col gap-1');
+    const row = within(list).getAllByRole('listitem')[0];
+    expect(row).toHaveTextContent('clip-1.jpg');
+    expect(within(row).getByRole('list', { name: 'Tags of clip-1.jpg' })).toHaveTextContent('balance 90%');
+    expect(within(row).getByRole('button', { name: 'Re-tag clip-1.jpg' })).toBeEnabled();
+  });
+
+  it('shows a tile per file in the grid, with its thumbnail, name and status marker', async () => {
+    render(<TaggingPage api={pageApi([file(1), file(2, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }], stale: true, staleReason: 'Settings changed' })])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    chooseView('grid');
+    const tiles = within(filesColumn().getByRole('list', { name: 'Files' })).getAllByRole('listitem');
+    expect(tiles).toHaveLength(2);
+    expect(within(tiles[0]).getByRole('img', { name: 'Thumbnail of clip-1.jpg' })).toHaveAttribute('src', '/api/tagging/files/1/thumbnail');
+    expect(within(tiles[0]).getByRole('button', { name: 'clip-1.jpg' })).toHaveAttribute('title', 'clip-1.jpg');
+    expect(within(tiles[0]).getByText('pending')).toBeInTheDocument();
+    expect(within(tiles[1]).getByText('Out of date')).toBeInTheDocument();
+  });
+
+  it('shows the card with its thumbnail, kind, status, tag summary and Tag or Re-tag action', async () => {
+    render(<TaggingPage api={pageApi([file(1, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] }), file(2, { kind: 'video', name: 'run.mp4' })])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    chooseView('card');
+    const card = itemOf('clip-1.jpg');
+    expect(within(card).getByRole('img', { name: 'Thumbnail of clip-1.jpg' })).toBeInTheDocument();
+    expect(within(card).getByText('image')).toBeInTheDocument();
+    expect(within(card).getByText('tagged')).toBeInTheDocument();
+    expect(within(card).getByText('balance 90%')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Re-tag clip-1.jpg' })).toBeEnabled();
+    const video = itemOf('run.mp4');
+    expect(within(video).getByText('video')).toBeInTheDocument();
+    expect(within(video).getByRole('button', { name: 'Tag run.mp4' })).toBeEnabled();
+  });
+
+  it.each(['grid', 'card'] as const)('selects a file when its %s item is clicked, and shows its details', async (view) => {
+    render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    chooseView(view);
+    fireEvent.click(filesColumn().getByRole('button', { name: 'clip-1.jpg' }));
+    expect(details().getByRole('heading', { name: 'clip-1.jpg' })).toBeInTheDocument();
+    expect(filesColumn().getByRole('button', { name: 'clip-1.jpg' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each(['grid', 'card'] as const)('tags a pending file from its %s item', async (view) => {
+    const api = pageApi([file(2)]);
+    api.tagFile.mockResolvedValueOnce(file(2, { status: 'tagged', tags: [{ name: 'balance', confidence: 0.9 }] }));
+    render(<TaggingPage api={api} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-2.jpg' });
+    chooseView(view);
+    fireEvent.click(filesColumn().getByRole('button', { name: 'Tag clip-2.jpg' }));
+    expect(api.tagFile).toHaveBeenCalledWith(2);
+    expect(await filesColumn().findByRole('button', { name: 'Re-tag clip-2.jpg' })).toBeInTheDocument();
+  });
+
+  it('remembers the chosen view in the browser, so the page opens in it after a re-mount', async () => {
+    const first = render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    chooseView('card');
+    expect(window.localStorage.getItem('tagging.fileView')).toBe('card');
+    first.unmount();
+    render(<TaggingPage api={pageApi([file(1)])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'clip-1.jpg' });
+    expect(screen.getByLabelText('View')).toHaveValue('card');
+    expect(within(itemOf('clip-1.jpg')).getByRole('button', { name: 'Tag clip-1.jpg' })).toBeInTheDocument();
+  });
+
+  it.each(VIEWS)('loads more and applies the filters in the %s view', async (view) => {
+    const api = pageApi([]);
+    api.files.mockImplementation(async (query: FileQuery = {}) => {
+      if (query.kind === 'video') return { files: [file(5, { kind: 'video', name: 'run.mp4' })], hasMore: false, nextCursor: null };
+      return query.cursor === undefined ? { files: [file(1)], hasMore: true, nextCursor: 'after-1' } : { files: [file(2)], hasMore: false, nextCursor: null };
+    });
+    render(<TaggingPage api={api} browse={browse} />);
+    chooseView(view);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect(await filesColumn().findByRole('button', { name: 'clip-2.jpg' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'video' } });
+    expect(await filesColumn().findByRole('button', { name: 'run.mp4' })).toBeInTheDocument();
+    expect(filesColumn().queryByRole('button', { name: 'clip-1.jpg' })).toBeNull();
+  });
+
+  it.each(VIEWS)('keeps Re-tag disabled for a missing file in the %s view', async (view) => {
+    render(<TaggingPage api={pageApi([file(3, { name: 'gone.mp4', kind: 'video', missing: true, status: 'tagged' })])} browse={browse} />);
+    await filesColumn().findByRole('button', { name: 'gone.mp4' });
+    chooseView(view);
+    expect(filesColumn().getByRole('button', { name: 'Re-tag gone.mp4' })).toBeDisabled();
   });
 });
