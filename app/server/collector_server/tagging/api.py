@@ -26,6 +26,9 @@ from .run_store import MODE_PENDING, RUN_MODES, RunMode
 from .missing_files import MissingFiles, MissingFilesCleared
 from .scanner import FolderScanner, FolderUnreadable, ScanResult
 from .tagger import Tagger, TaggingError
+from .original_media import serve_original
+from .picture_cache import Picture
+from .previews import PreviewCache
 from .thumbnails import ThumbnailCache
 from .unused_tags import UnusedTagList, UnusedTags, UnusedTagsRemoved
 
@@ -142,7 +145,7 @@ class OptionsView(TaggingOptions):
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
     review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache, runs: RunManager,
-    missing_files: MissingFiles, unused_tags: UnusedTags, thumbnails: ThumbnailCache,
+    missing_files: MissingFiles, unused_tags: UnusedTags, thumbnails: ThumbnailCache, previews: PreviewCache,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -273,20 +276,44 @@ def build_tagging_router(
         )
         return files.page(query, current=tagger.current_stamps())
 
+    def _cached_picture(request: Request, picture: Picture) -> Response:
+        """A JPEG picture, revalidated on each request (no-cache with an ETag), so a changed file is never shown from the browser's own copy; a request
+        that sends the ETag back gets 304 when it still matches."""
+        etag = f'"{picture.tag}"'
+        headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(content=picture.data, media_type="image/jpeg", headers=headers)
+
     @router.get("/files/{file_id}/thumbnail", response_class=Response, responses={404: {"description": "No thumbnail: the file is missing or no picture can be taken from it"}})
     def file_thumbnail(file_id: int, request: Request) -> Response:
         """A JPEG of the file, 320 pixels wide, made the first time it is asked for and kept until the file changes. The file is found by its id only;
-        its path comes from the database, and any other query parameter is ignored. Revalidated on each request (no-cache with an ETag), so a changed file
-        is never shown from the browser's own copy; a request that sends the ETag back gets 304 when it still matches."""
+        its path comes from the database, and any other query parameter is ignored."""
         file = files.get(file_id)
         thumbnail = None if file is None or file.missing else thumbnails.read_or_make(file)
         if thumbnail is None:
             raise HTTPException(status_code=404, detail="There is no thumbnail for that file")
-        etag = f'"{thumbnail.tag}"'
-        headers = {"Cache-Control": "private, no-cache", "ETag": etag}
-        if request.headers.get("if-none-match") == etag:
-            return Response(status_code=304, headers=headers)
-        return Response(content=thumbnail.data, media_type="image/jpeg", headers=headers)
+        return _cached_picture(request, thumbnail)
+
+    @router.get("/files/{file_id}/preview", response_class=Response, responses={404: {"description": "No preview: the file is missing or no picture can be taken from it"}})
+    def file_preview(file_id: int, request: Request) -> Response:
+        """A JPEG of the file, no larger than 1600 pixels on its longest side: an image as it is, or a video's frame from 3 seconds in (its middle when it is
+        3 seconds or shorter). Made the first time it is asked for and kept until the file changes. Found by id only, as the thumbnail is."""
+        file = files.get(file_id)
+        preview = None if file is None or file.missing else previews.read_or_make(file)
+        if preview is None:
+            raise HTTPException(status_code=404, detail="There is no preview for that file")
+        return _cached_picture(request, preview)
+
+    @router.get("/files/{file_id}/media", response_class=Response, responses={404: {"description": "The file is missing or not on disk"}, 416: {"description": "The byte range lies past the end of the file"}})
+    def file_media(file_id: int, request: Request) -> Response:
+        """The original file's bytes, read only, for playback: the whole file, or the byte range a Range header asks for (206). Found by id only, and
+        only for a registered file on disk that is not a link."""
+        file = files.get(file_id)
+        served = None if file is None or file.missing else serve_original(file, request.headers.get("range"))
+        if served is None:
+            raise HTTPException(status_code=404, detail="There is no file to play for that id")
+        return served
 
     @router.post("/files/{file_id}/tag", response_model=FileListing)
     def tag_file(file_id: int) -> FileListing:

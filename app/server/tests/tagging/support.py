@@ -24,6 +24,7 @@ from collector_server.tagging.folder_repository import TaggingFolderRepository
 from collector_server.shared.openrouter import VisionModel
 from collector_server.tagging.missing_files import MissingFiles
 from collector_server.tagging.model_catalog import ModelCatalog
+from collector_server.tagging.previews import PreviewCache
 from collector_server.tagging.options_repository import TaggingOptionsRepository
 from collector_server.tagging.proposal_queue import ProposalQueue
 from collector_server.tagging.proxy_cache import ProxyCache
@@ -63,7 +64,7 @@ class FakeSend:
 def make_client(
     db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None, models: ModelCatalog | None = None,
     proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None, tag: Callable[[int], object] | None = None,
-    thumbnails: ThumbnailCache | None = None,
+    thumbnails: ThumbnailCache | None = None, previews: PreviewCache | None = None,
 ) -> TestClient:
     """The Tagging API over a database. proxy_folder is where proxies are kept (a new folder name in the temporary folder when not given, made only if a proxy is).
     The run manager is on client.app.state.runs, with no threads started: tests step it by hand or start its threads themselves.
@@ -79,7 +80,8 @@ def make_client(
     app.state.runs = runs
     catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
     thumbnails = thumbnails or ThumbnailCache(os.path.join(tempfile.gettempdir(), f"thumbnails-{uuid.uuid4().hex}"))
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies, thumbnails), UnusedTags(db), thumbnails))
+    previews = previews or PreviewCache(os.path.join(tempfile.gettempdir(), f"previews-{uuid.uuid4().hex}"))
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies, thumbnails, previews), UnusedTags(db), thumbnails, previews))
     return TestClient(app)
 
 
