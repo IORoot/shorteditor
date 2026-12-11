@@ -45,6 +45,7 @@ from .tagging.model_catalog import ModelCatalog
 from .tagging.options_repository import TaggingOptionsRepository
 from .tagging.tag_repository import TagRepository
 from .tagging.tagger import Tagger
+from .tagging.thumbnails import ThumbnailCache
 from .tagging.unused_tags import UnusedTags
 
 TICK_SECONDS = 30
@@ -80,6 +81,7 @@ def create_default_app() -> FastAPI:
 
     tagging_files, tagging_tags, tagging_options = FileRepository(db), TagRepository(db), TaggingOptionsRepository(db)
     tagging_proxies = ProxyCache(os.path.join(os.path.dirname(os.path.abspath(db_path)), "tagging-proxies"), db)  # in the app's data folder, never beside the originals
+    tagging_thumbnails = ThumbnailCache(os.path.join(os.path.dirname(os.path.abspath(db_path)), "tagging-thumbnails"))  # beside the database, never beside the originals
     tagging_proposals = ProposalQueue(db, tagging_tags, proxies=tagging_proxies)
     tagger = Tagger(
         tagging_files, tagging_tags, tagging_proposals, tagging_options, clock, FfmpegRunner(LocalWorker(), lambda line: None), tagging_proxies,
@@ -117,7 +119,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs, MissingFiles(db, tagging_proxies), UnusedTags(db)))
+    app.include_router(build_tagging_router(TaggingFolderRepository(db), tagging_files, tagging_tags, tagging_options, tagger, clock, ModelCatalog(openrouter.vision_models, clock), ReviewQueue(db, proxies=tagging_proxies), tagging_proposals, tagging_proxies, tagging_runs, MissingFiles(db, tagging_proxies, tagging_thumbnails), UnusedTags(db), tagging_thumbnails))
     return app
 
 

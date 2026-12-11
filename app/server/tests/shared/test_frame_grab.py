@@ -23,6 +23,15 @@ def test_a_frame_is_written_as_a_jpeg_scaled_to_the_width(tmp_path):
 
 
 @requires_ffmpeg
+def test_a_still_image_is_written_with_no_seek(tmp_path):
+    still = tmp_path / "still.jpg"
+    subprocess.run([_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=1", "-frames:v", "1", str(still)], check=True)
+    target = tmp_path / "frame.jpg"
+    assert grab_frame(str(still), None, str(target), width=320) is True  # None: no -ss, so ffmpeg reads the picture itself
+    assert _picture_size(target) == "320x240"
+
+
+@requires_ffmpeg
 def test_a_source_that_cannot_be_read_gives_no_frame(tmp_path):
     broken = tmp_path / "broken.mp4"
     broken.write_bytes(b"not a video")

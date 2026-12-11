@@ -31,6 +31,7 @@ from collector_server.tagging.review_queue import ReviewQueue
 from collector_server.tagging.run_manager import RunManager
 from collector_server.tagging.tag_repository import TagRepository
 from collector_server.tagging.tagger import Tagger
+from collector_server.tagging.thumbnails import ThumbnailCache
 from collector_server.tagging.unused_tags import UnusedTags
 
 
@@ -62,6 +63,7 @@ class FakeSend:
 def make_client(
     db, send: FakeSend | None = None, *, key: str | None = "test-key", model: str = "some/model", tags: TagRepository | None = None, models: ModelCatalog | None = None,
     proxy_folder: Path | str | None = None, ffmpeg: FfmpegRunner | None = None, tag: Callable[[int], object] | None = None,
+    thumbnails: ThumbnailCache | None = None,
 ) -> TestClient:
     """The Tagging API over a database. proxy_folder is where proxies are kept (a new folder name in the temporary folder when not given, made only if a proxy is).
     The run manager is on client.app.state.runs, with no threads started: tests step it by hand or start its threads themselves.
@@ -76,7 +78,8 @@ def make_client(
     app = FastAPI()
     app.state.runs = runs
     catalog = models or ModelCatalog(lambda: [VisionModel(id="offline/model", name="Offline")], clock)
-    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies), UnusedTags(db)))
+    thumbnails = thumbnails or ThumbnailCache(os.path.join(tempfile.gettempdir(), f"thumbnails-{uuid.uuid4().hex}"))
+    app.include_router(build_tagging_router(folders, files, tags, options, tagger, clock, catalog, ReviewQueue(db, proxies=proxies), proposals, proxies, runs, MissingFiles(db, proxies, thumbnails), UnusedTags(db), thumbnails))
     return TestClient(app)
 
 

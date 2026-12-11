@@ -26,6 +26,7 @@ from .run_store import MODE_PENDING, RUN_MODES, RunMode
 from .missing_files import MissingFiles, MissingFilesCleared
 from .scanner import FolderScanner, FolderUnreadable, ScanResult
 from .tagger import Tagger, TaggingError
+from .thumbnails import ThumbnailCache
 from .unused_tags import UnusedTagList, UnusedTags, UnusedTagsRemoved
 
 MAX_PAGE_SIZE = 200
@@ -141,7 +142,7 @@ class OptionsView(TaggingOptions):
 def build_tagging_router(
     folders: TaggingFolderRepository, files: FileRepository, tags: TagRepository, options: TaggingOptionsRepository, tagger: Tagger, clock: Clock, models: ModelCatalog,
     review: ReviewQueue, proposals: ProposalQueue, proxies: ProxyCache, runs: RunManager,
-    missing_files: MissingFiles, unused_tags: UnusedTags,
+    missing_files: MissingFiles, unused_tags: UnusedTags, thumbnails: ThumbnailCache,
 ) -> APIRouter:
     scanner = FolderScanner(files, clock)
     router = APIRouter(prefix="/api/tagging", tags=["tagging"])
@@ -271,6 +272,21 @@ def build_tagging_router(
             tag_state=cast(TagFilter, tag_state), missing=missing, stale=stale, sort=chosen, descending=descending, after=after, before=before, limit=limit,
         )
         return files.page(query, current=tagger.current_stamps())
+
+    @router.get("/files/{file_id}/thumbnail", response_class=Response, responses={404: {"description": "No thumbnail: the file is missing or no picture can be taken from it"}})
+    def file_thumbnail(file_id: int, request: Request) -> Response:
+        """A JPEG of the file, 320 pixels wide, made the first time it is asked for and kept until the file changes. The file is found by its id only;
+        its path comes from the database, and any other query parameter is ignored. Revalidated on each request (no-cache with an ETag), so a changed file
+        is never shown from the browser's own copy; a request that sends the ETag back gets 304 when it still matches."""
+        file = files.get(file_id)
+        thumbnail = None if file is None or file.missing else thumbnails.read_or_make(file)
+        if thumbnail is None:
+            raise HTTPException(status_code=404, detail="There is no thumbnail for that file")
+        etag = f'"{thumbnail.tag}"'
+        headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(content=thumbnail.data, media_type="image/jpeg", headers=headers)
 
     @router.post("/files/{file_id}/tag", response_model=FileListing)
     def tag_file(file_id: int) -> FileListing:
