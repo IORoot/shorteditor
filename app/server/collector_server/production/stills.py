@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
 
-from collector_server.shared.ffmpeg import _binary
+from collector_server.shared.frame_grab import grab_frame
 from .thumbnail import VIDEO_ENDINGS
 
 STILL_WIDTH = 320
@@ -27,9 +26,4 @@ def find_clip(folder: str, name: str) -> str | None:
 
 def make_still(clip_path: str, at: float, target: str) -> bool:
     """Writes the frame at this many seconds as a small JPEG. Seeking happens before the input, so it is quick."""
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    subprocess.run(
-        [_binary("ffmpeg"), "-v", "error", "-y", "-ss", f"{at:.3f}", "-i", f"file:{clip_path}", "-frames:v", "1", "-vf", f"scale={STILL_WIDTH}:-2", target],
-        capture_output=True, timeout=120, check=False,
-    )
-    return os.path.isfile(target)
+    return grab_frame(f"file:{clip_path}", f"{at:.3f}", target, width=STILL_WIDTH)
