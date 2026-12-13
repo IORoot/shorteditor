@@ -6,7 +6,7 @@ from typing import Protocol
 
 from .output_paths import output_paths, remove_inside
 from .repositories import BatchRepository, PassRepository
-from .worker import Worker
+from collector_server.shared.worker import Worker
 
 
 class _Runner(Protocol):

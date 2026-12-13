@@ -10,7 +10,7 @@ from collector_server.production.runner import PassRunner
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import POST_AS_NEW, SKIP, StageError, StageStep
 from collector_server.shared.camel_model import CamelModel
-from collector_server.production.worker import LocalWorker
+from collector_server.shared.worker import LocalWorker
 from tests.production.helpers import FakePipelines, FakeStage, make_clip, requires_ffmpeg
 
 NOW = "2026-11-17T10:00:00+00:00"
@@ -284,7 +284,7 @@ def test_pipeline_lines_are_stored_as_they_happen(db, tmp_path):
 @pytest.mark.full
 @pytest.mark.full
 def test_a_ffmpeg_failure_shows_a_short_message_and_logs_the_details(db, tmp_path):
-    from collector_server.production.ffmpeg import FfmpegError
+    from collector_server.shared.ffmpeg import FfmpegError
 
     env = env_with(db, tmp_path, Explodes(FfmpegError(1, ["/secret/path: No such file"])))
     failed = env.run(env.queue(keys=["boom"]))

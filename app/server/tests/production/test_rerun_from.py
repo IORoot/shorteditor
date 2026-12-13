@@ -7,7 +7,7 @@ import pytest
 from collector_server.production.builtin import build_registry
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.export_repository import ExportRepository
-from collector_server.production.ffmpeg import FfmpegRunner
+from collector_server.shared.ffmpeg import FfmpegRunner
 from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
@@ -21,7 +21,7 @@ from collector_server.production.stage_api import StageError, StageStep
 from collector_server.production.stages import cut_versions
 from collector_server.production.stages.apply_trims import ApplyTrims
 from collector_server.production.stages.postiz_export import STAGE as POSTIZ
-from collector_server.production.worker import LocalWorker
+from collector_server.shared.worker import LocalWorker
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.errors import InvalidInputError
 from tests.production.helpers import FakePipelines, FakeStage

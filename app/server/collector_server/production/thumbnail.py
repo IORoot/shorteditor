@@ -4,7 +4,8 @@ import os
 import subprocess
 from collections.abc import Callable
 
-from .ffmpeg import _binary
+from collector_server.shared.ffmpeg import _binary
+from collector_server.shared.frame_grab import grab_frame
 
 VIDEO_ENDINGS = (".mp4", ".mov")
 THUMB_WIDTH = 640
@@ -37,12 +38,7 @@ def clip_length(path: str) -> float:
 
 def make_thumbnail(clip: str, target: str) -> bool:
     """Writes one frame as a small JPEG: a second in, or the first frame when the clip is shorter than that. Returns False when no frame could be taken."""
-    os.makedirs(os.path.dirname(target), exist_ok=True)
     for at in ("1", "0"):
-        subprocess.run(
-            [_binary("ffmpeg"), "-v", "error", "-y", "-ss", at, "-i", clip, "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2,format=yuvj420p", "-strict", "unofficial", target],
-            capture_output=True, timeout=120, check=False,
-        )
-        if os.path.isfile(target):
+        if grab_frame(clip, at, target, width=THUMB_WIDTH, pixel_format="yuvj420p", output_options=("-strict", "unofficial")):
             return True
     return False

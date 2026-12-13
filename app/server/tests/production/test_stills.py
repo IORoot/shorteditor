@@ -5,7 +5,7 @@ import pytest
 
 from collector_server.production.builtin import build_registry
 from collector_server.production.catalog import StageLibrary
-from collector_server.production.ffmpeg import _binary
+from collector_server.shared.ffmpeg import _binary
 from collector_server.production.models import StageRun
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.schema import ensure_schema

@@ -10,7 +10,7 @@ from collector_server.shared.pipeline import StageStep
 from .pieces import Kind, StageData
 
 if TYPE_CHECKING:
-    from .ffmpeg import FfmpegRunner
+    from collector_server.shared.ffmpeg import FfmpegRunner
     from .postiz_client import PostizClient
 
 

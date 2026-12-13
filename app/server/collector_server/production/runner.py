@@ -8,7 +8,7 @@ import shutil
 import traceback
 from collections.abc import Callable
 
-from .ffmpeg import FfmpegError, FfmpegRunner
+from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from .log_sink import LogSink
 from .models import Batch, Pass
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
@@ -24,7 +24,7 @@ from .start_points import fingerprint, output_problem, recorded_choices
 from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .validation import build_settings, validate_pipeline
-from .worker import Worker
+from collector_server.shared.worker import Worker
 
 _FFMPEG_BATCH = 50
 _FFMPEG_LINES_KEPT = 3000

@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from collector_server.production.ffmpeg import _binary
+from collector_server.shared.ffmpeg import _binary
 from collector_server.shared.camel_model import CamelModel
 
 
@@ -58,9 +58,9 @@ def make_clip(path, seconds=2.0, width=320, height=180, audio=True, creation_tim
 
 def make_ctx(tmp_path, input_folder=None, log=None, worker=None):
     """A StageContext wired to a real local FFmpeg runner."""
-    from collector_server.production.ffmpeg import FfmpegRunner
+    from collector_server.shared.ffmpeg import FfmpegRunner
     from collector_server.production.stage_api import StageContext
-    from collector_server.production.worker import LocalWorker
+    from collector_server.shared.worker import LocalWorker
 
     lines = log if log is not None else []
     work = tmp_path / "work"

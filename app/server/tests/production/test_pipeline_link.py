@@ -11,7 +11,7 @@ from collector_server.production.runner import PassRunner
 from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService
 from collector_server.production.stage_api import StageStep
-from collector_server.production.worker import LocalWorker
+from collector_server.shared.worker import LocalWorker
 from collector_server.shared.pipeline import PipelineRef
 from tests.production.helpers import FakePipelines, fake_registry
 

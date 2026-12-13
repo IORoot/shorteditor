@@ -3,6 +3,7 @@ import pytest
 from collector_server.production.pieces import Piece, PiecesData
 from collector_server.production.stage_api import StageContext, StageError
 from collector_server.production.stages import detect_action as stage
+from collector_server.shared import openrouter
 
 
 @pytest.fixture(autouse=True)
@@ -270,13 +271,13 @@ def test_http_errors_name_their_cause(monkeypatch):
             raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
         return opener
 
-    monkeypatch.setattr(stage.urllib.request, "urlopen", failing(401))
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", failing(401))
     with pytest.raises(StageError, match="did not accept the key"):
         stage.send("m", [], "k")
-    monkeypatch.setattr(stage.urllib.request, "urlopen", failing(404))
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", failing(404))
     with pytest.raises(StageError, match="does not know the model m"):
         stage.send("m", [], "k")
-    monkeypatch.setattr(stage.urllib.request, "urlopen", failing(422))
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", failing(422))
     with pytest.raises(stage.ClipRefused):
         stage.send("m", [], "k")
 

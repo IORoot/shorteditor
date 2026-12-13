@@ -26,7 +26,7 @@ from .service import ProductionService
 from .watch_repository import WatchRepository
 from .batch_watch import BatchWatcher
 from .watch_conversion import convert_watches
-from .worker import LocalWorker
+from collector_server.shared.worker import LocalWorker
 
 
 @dataclass

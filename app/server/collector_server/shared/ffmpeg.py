@@ -4,7 +4,7 @@ import shutil
 from collections.abc import Callable
 from datetime import datetime
 
-from .worker import Worker
+from collector_server.shared.worker import Worker
 
 _FALLBACK = "/opt/homebrew/bin"
 _LINE_LIMIT = 500
