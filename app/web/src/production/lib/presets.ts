@@ -1,5 +1,5 @@
 import { DEFAULT_FOLDER_TEMPLATE } from './folderTemplate';
-import type { BulkCreate, FolderPreview } from './types';
+import type { Batch, BulkCreate, FolderPreview, PipelineChoice } from './types';
 
 /** The settings every batch shares: the pipeline, where it runs and where the result goes. */
 export interface SettingsForm {
@@ -113,4 +113,26 @@ export function toBulkRequest(form: ManyForm): BulkCreate {
 /** A one-off run makes one batch for the parent folder, unless every folder with videos is already in a batch. */
 export function createCount(preview: FolderPreview): number {
   return preview.matches.some((m) => m.status === 'will_create') ? 1 : 0;
+}
+
+/** The new-batch form filled in from a saved batch, to duplicate it. A pipeline that is no longer switched on is left to be chosen again. */
+export function manyFormFrom(batch: Batch, pipelines: PipelineChoice[]): ManyForm {
+  const pattern = batch.folderPattern ?? '^.+$';  // a batch with no pattern takes every subfolder
+  return {
+    ...defaultManyForm(),
+    parentFolder: batch.inputFolder,
+    batchName: `${batch.name} copy`,
+    pattern,
+    presetId: PATTERN_PRESETS.find((preset) => preset.pattern === pattern)?.id ?? 'custom',
+    ignoreSubfolders: batch.ignoreSubfolders ?? false,
+    pipelineId: pipelines.some((pipeline) => pipeline.id === batch.pipelineId) ? batch.pipelineId : null,
+    runOn: batch.runOn,
+    outputRoot: batch.outputRoot,
+    folderTemplate: batch.folderTemplate,
+    autoRun: batch.autoRun,
+    watching: batch.watching ?? false,
+    intervalMinutes: String(batch.watchIntervalMinutes ?? 5),
+    settleMinutes: String(batch.watchSettleMinutes ?? 10),
+    maxPerCheck: String(batch.watchMaxPerCheck ?? 20),
+  };
 }

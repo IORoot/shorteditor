@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import json
 import os
+from collections.abc import Iterator
 from typing import NamedTuple
 
 from .catalog import StageLibrary
@@ -31,15 +33,24 @@ def fingerprint(settings: dict, choices: dict) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def known_fingerprints(settings: dict, defaults: dict, choices: dict) -> set[str]:
+def known_fingerprints(settings: dict, defaults: dict, choices: dict) -> Iterator[str]:
     """Every fingerprint this run could have been saved with. A setting added after a run, left at its default, was not in that run's
     fingerprint, so each subset of the default-valued settings is left out in turn. A run that changed a setting still does not match."""
     at_default = [name for name in settings if name in defaults and defaults[name] == settings[name]]
-    found = set()
-    for count in range(len(at_default) + 1):
+    for count in range(len(at_default) + 1):  # nothing left out first: the usual match
         for left_out in itertools.combinations(at_default, count):
-            found.add(fingerprint({name: value for name, value in settings.items() if name not in left_out}, choices))
-    return found
+            yield fingerprint({name: value for name, value in settings.items() if name not in left_out}, choices)
+
+
+def ran_with(saved: str, settings: dict, defaults: dict, choices: dict) -> bool:
+    """Was a run saved with this fingerprint one with these settings and choices? The answer is remembered: the board asks for every
+    card every couple of seconds, and there are two combinations to try for each setting left at its default."""
+    return _ran_with(saved, *(json.dumps(part, default=str) for part in (settings, defaults, choices)))
+
+
+@functools.lru_cache(maxsize=8192)
+def _ran_with(saved: str, settings: str, defaults: str, choices: str) -> bool:
+    return saved in known_fingerprints(json.loads(settings), json.loads(defaults), json.loads(choices))
 
 
 def defaults_of(stage) -> dict:  # noqa: ANN001
@@ -101,9 +112,8 @@ def start_points(status: str, card_id: int, overrides: dict, stages: list[StageR
         if values is None:
             continue
         choices = current_choices(cut_root, card_id, recorded_choices(row.details))
-        known = known_fingerprints(values, defaults_of(library.registry.get(step.key)), choices)
         # a row from before fingerprints were kept has nothing to match; a run from before a setting existed matches without it
-        changed[index] = row.fingerprint is None or row.fingerprint not in known
+        changed[index] = row.fingerprint is None or not ran_with(row.fingerprint, values, defaults_of(library.registry.get(step.key)), choices)
     reasons: list[str | None] = []
     for index in range(len(active)):
         reasons.append(_refusal(status, index, stages, active, titles, changed))

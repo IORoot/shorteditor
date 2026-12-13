@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS moves (
     destination TEXT NOT NULL,
     transfer TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS deleted_collectors (
+    collector_id INTEGER PRIMARY KEY,
+    deleted_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
 """
 
 

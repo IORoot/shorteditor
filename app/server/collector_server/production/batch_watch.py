@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .errors import InvalidInputError
 from .folder_scan import scan_parent
 from .pattern import compile_pattern
-from .repositories import BatchRepository, PassRepository
+from .repositories import BatchRepository, PassRepository, folder_id
 from .service import ProductionService
 
 _log = logging.getLogger(__name__)
@@ -40,7 +40,9 @@ class BatchWatcher:
                 _log.exception("checking the watch of batch %s failed", batch.id)
         return checked
 
-    def check(self, batch_id: int) -> WatchCheck:
+    def check(self, batch_id: int, add_now: frozenset[str] = frozenset()) -> WatchCheck:
+        """Looks at the batch's folder. The folders in add_now become cards at once, without waiting for them to go quiet.
+        A folder the scan could not read fully still waits. Waiting folders are recorded by path."""
         batch = self._batches.get(batch_id)
         if batch is None or not batch.watching or batch.folder_pattern is None:
             return WatchCheck()
@@ -53,20 +55,21 @@ class BatchWatcher:
             scan = scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern))
             with self._service.lock:  # the decision and the cards are one step
                 seen = self._batches.seen(batch_id)
+                replaced = self._tidy_seen(batch_id, seen)
                 taken = self._service.taken_folders()
                 fresh: list[str] = []
                 for c in scan.matches:
-                    if c.path in seen:
+                    if c.path in seen and c.path not in replaced:
                         continue
-                    if os.path.realpath(c.path) in taken:
+                    if c.path not in replaced and os.path.realpath(c.path) in taken:
                         self._batches.mark_seen(batch_id, [c.path], self._stamp())  # already a card here or in another batch
                         continue
                     if c.incomplete:
-                        result.waiting.append(c.name)
+                        result.waiting.append(c.path)
                     elif c.clip_count == 0:
                         continue
-                    elif not (c.newest_change is None or self._clock() - c.newest_change >= batch.watch_settle_minutes * 60):
-                        result.waiting.append(c.name)
+                    elif not (c.path in add_now or c.newest_change is None or self._clock() - c.newest_change >= batch.watch_settle_minutes * 60):
+                        result.waiting.append(c.path)
                     elif len(fresh) < batch.watch_max_per_check:
                         fresh.append(c.path)
                 if fresh:
@@ -80,6 +83,24 @@ class BatchWatcher:
             result.error = "; ".join(problems[:2])
         self._batches.record_watch_check(batch_id, self._stamp(), result.error, result.waiting)
         return result
+
+    def _tidy_seen(self, batch_id: int, seen: dict[str, str | None]) -> set[str]:
+        """Brings the batch's memory of folders up to date with the disk, after the input folder has been read.
+        A folder that has gone and has no card is forgotten. One with a card is remembered, so bringing it back does not
+        make a second card. Returns the folders that are now a different folder under the same name: they count as new."""
+        carded = {card.folder for card in self._passes.for_batch(batch_id)}
+        replaced: set[str] = set()
+        for folder, known in list(seen.items()):
+            current = folder_id(folder)
+            if current is None:
+                if folder not in carded:
+                    self._batches.unmark_seen(batch_id, folder)
+                    del seen[folder]
+            elif known is None:  # recorded before ids were kept: take what is there now as the folder that was seen
+                self._batches.mark_seen(batch_id, [folder], self._stamp())
+            elif known != current:
+                replaced.add(folder)
+        return replaced
 
     def _due(self, last: str | None, interval_minutes: int) -> bool:
         if last is None:

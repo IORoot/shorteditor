@@ -8,8 +8,8 @@ import type { BrowseResult } from '../../../shared/lib/types';
 import { useBatchList } from '../../hooks/useBatchList';
 import type { ProductionApi } from '../../lib/api';
 import { nextSelection } from '../../lib/batchList';
-import { toBulkRequest } from '../../lib/presets';
-import type { ActionName, ActionResult, BatchListItem, Defaults, PipelineChoice } from '../../lib/types';
+import { manyFormFrom, toBulkRequest } from '../../lib/presets';
+import type { ActionName, ActionResult, Batch, BatchListItem, Defaults, PipelineChoice } from '../../lib/types';
 import { ChosenBar, Outcome } from '../actions/ActionBar';
 import { BatchBoardPage } from '../batches/BatchBoardPage';
 import { BatchSidebar } from '../batches/BatchSidebar';
@@ -19,7 +19,7 @@ import { DeleteBatchesDialog } from './DeleteBatchesDialog';
 export interface ProductionPageProps {
   api: Pick<
     ProductionApi,
-    'batchList' | 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'createBatches' | 'previewFolders' | 'deleteBatches' | 'batchActions' | 'cardActions'
+    'batchList' | 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'createBatches' | 'previewFolders' | 'deleteBatches' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'
   >;
   /** The batch the address names, or null when it names none: the first batch is shown. */
   batchId: number | null;
@@ -41,6 +41,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
   const defaults = useLoad(() => api.defaults(), []);
   const pipelines = useLoad(() => api.pipelines(), []);  // reloaded each time Production opens, so a new pipeline shows up
   const [newOpen, setNewOpen] = useState(false);
+  const [copying, setCopying] = useState<Batch | null>(null);  // the batch the New batch form was filled from
   const newButton = useRef<HTMLButtonElement>(null);
   const items: BatchListItem[] = useMemo(() => (list.state.status === 'ready' ? list.state.data : []), [list.state]);
   const remove = useAction();
@@ -104,7 +105,8 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
     dialogWasOpen.current = newOpen;
   }, [newOpen]);
 
-  const openNew = () => {
+  const openNew = (source: Batch | null = null) => {
+    setCopying(source);
     create.clear();
     if (defaults.state.status === 'error') defaults.reload(); // the server may have been restarting the first time
     setNewOpen(true);
@@ -138,12 +140,12 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
 
   let main;
   if (selectedId !== null) {
-    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} browse={browse} />;
+    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} />;
   } else if (list.state.status === 'ready') {
     main = (
       <div className="flex flex-col items-start gap-3 px-2">
         <p className="text-body text-text-3">No batches yet. Create one to start.</p>
-        <Button variant="primary" onClick={openNew}>New batch</Button>
+        <Button variant="primary" onClick={() => openNew()}>New batch</Button>
       </div>
     );
   } else {
@@ -159,7 +161,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
             items={items}
             selectedId={selectedId}
             onSelect={pick}
-            onNew={openNew}
+            onNew={() => openNew()}
             newRef={newButton}
             chosen={choosing ? chosenSet : undefined}
             onToggleChoosing={toggleChoosing}
@@ -183,6 +185,8 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
       ) : null}
       {newOpen ? (
         <NewBatchDialog
+          initial={copying ? manyFormFrom(copying, pipelines.state.status === 'ready' ? pipelines.state.data : NO_PIPELINES) : undefined}
+          copyOf={copying?.name}
           defaults={defaults.state.status === 'ready' ? defaults.state.data : NO_DEFAULTS}
           pipelines={pipelines.state.status === 'ready' ? pipelines.state.data : NO_PIPELINES}
           onManagePipelines={onManagePipelines}
@@ -192,9 +196,11 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
           previewFolders={(parent, pattern, root) => api.previewFolders(parent, pattern, root)}
           onClose={closeNew}
           onCreateMany={async (form) => {
-            if (await create.run(() => api.createBatches(toBulkRequest(form)))) {
+            let madeId: number | undefined;
+            if (await create.run(async () => { madeId = (await api.createBatches(toBulkRequest(form))).created[0]?.id; })) {
               closeNew();
               list.reload();
+              if (copying && madeId !== undefined) onSelect(madeId);  // a duplicate is shown, not the batch it came from
             }
           }}
         />

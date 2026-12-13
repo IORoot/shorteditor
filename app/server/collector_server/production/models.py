@@ -35,7 +35,7 @@ class Batch(CamelModel):
     watch_max_per_check: int = 20
     watch_last_checked_at: str | None = None
     watch_last_error: str | None = None
-    watch_waiting: list[str] = []  # new folders still changing, by name
+    watch_waiting: list[str] = []  # new folders still changing, by path
 
 
 class Run(CamelModel):
@@ -85,6 +85,7 @@ class Pass(CamelModel):
 
 class BatchUpdate(CamelModel):
     name: str | None = None  # None leaves the name alone
+    input_folder: str | None = None  # None leaves the input folder alone; a change starts the batch again on the new folder, and not while a card is waiting or running
     output_root: str | None = None  # None leaves the output folder alone; allowed only while no card has a finished video
     folder_template: str | None = None  # None leaves the folder name alone; allowed only under the same rule as the output folder
     auto_run: bool | None = None  # None leaves it alone; turning it on starts the cards that are held
@@ -102,6 +103,13 @@ class BatchesDelete(CamelModel):
 
 class BatchesDeleted(CamelModel):
     deleted: int
+
+
+class WatchCheckResult(CamelModel):
+    """What one check of a watching batch's folder did: the cards it added, the folders still settling, and any problem."""
+    created: int
+    waiting: list[str]
+    error: str | None = None
 
 
 class CutEntry(CamelModel):

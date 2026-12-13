@@ -48,6 +48,11 @@ export class ApiClient extends HttpClient {
     await this.remove(`/api/collectors/${collectorId}`);
   }
 
+  /** Brings back a collector deleted with deleteCollector, with its runs and their moves. */
+  async restoreCollector(collectorId: number): Promise<Collector> {
+    return normalizeCollector(await this.send<Collector>(`/api/collectors/${collectorId}/restore`, 'POST', {}));
+  }
+
   async undoRun(runId: number): Promise<Run> {
     return this.send<Run>(`/api/runs/${runId}/undo`, 'POST', {});
   }

@@ -53,12 +53,17 @@ class CollectorService:
         return self._present(saved) if saved else None
 
     def delete_collector(self, collector_id: int) -> bool | None:
-        """True when deleted, None when the collector doesn't exist. Refuses while a run is in progress."""
+        """True when deleted (kept in the trash until restored), None when the collector doesn't exist. Refuses while a run is in progress."""
         if self._collectors.get(collector_id) is None:
             return None
         if any(run.status == "running" for run in self._runs.recent(collector_id)):
             raise ValueError("A run is in progress. Wait for it to finish before deleting this collector.")
-        return self._collectors.delete(collector_id)
+        return self._collectors.delete(collector_id, self._clock.now())
+
+    def restore_collector(self, collector_id: int) -> Collector | None:
+        """Brings a deleted collector back with its runs and moves. None when it is not in the trash. Raises ValueError when its id is taken."""
+        record = self._collectors.restore(collector_id)
+        return self._present(record) if record else None
 
     def list_runs(self, collector_id: int) -> list[Run] | None:
         if self._collectors.get(collector_id) is None:

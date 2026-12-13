@@ -55,14 +55,49 @@ class CollectorRepository:
         assert record is not None
         return record
 
-    def delete(self, collector_id: int) -> bool:
-        """Removes the collector with its runs and their moves. Callers check that no run is in progress."""
-        if self.get(collector_id) is None:
+    def delete(self, collector_id: int, now: datetime) -> bool:
+        """Moves the collector with its runs and their moves to the trash, so restore can bring them back. Callers check that no run is in progress."""
+        record = self.get(collector_id)
+        if record is None:
             return False
+        collector = self._db.query("SELECT * FROM collectors WHERE id = ?", (collector_id,))[0]
+        runs = self._db.query("SELECT * FROM runs WHERE collector_id = ? ORDER BY id", (collector_id,))
+        moves = self._db.query("SELECT moves.* FROM moves JOIN runs ON runs.id = moves.run_id WHERE runs.collector_id = ? ORDER BY moves.id", (collector_id,))
+        payload = {
+            "collector": dict(collector),
+            "runs": [dict(row) for row in runs],
+            "moves": [dict(row) for row in moves],
+        }
+        self._db.execute(
+            "INSERT OR REPLACE INTO deleted_collectors (collector_id, deleted_at, payload) VALUES (?, ?, ?)",
+            (collector_id, now.isoformat(), json.dumps(payload)),
+        )
         self._db.execute("DELETE FROM moves WHERE run_id IN (SELECT id FROM runs WHERE collector_id = ?)", (collector_id,))
         self._db.execute("DELETE FROM runs WHERE collector_id = ?", (collector_id,))
         self._db.execute("DELETE FROM collectors WHERE id = ?", (collector_id,))
         return True
+
+    def restore(self, collector_id: int) -> CollectorRecord | None:
+        """Puts a trashed collector back under its own id, with its runs and moves. None when it is not in the trash.
+        Raises ValueError when another collector already has the id."""
+        rows = self._db.query("SELECT payload FROM deleted_collectors WHERE collector_id = ?", (collector_id,))
+        if not rows:
+            return None
+        if self.get(collector_id) is not None:  # checked before any row is written, since each write commits on its own
+            raise ValueError("Another collector already has this id")
+        payload = json.loads(rows[0]["payload"])
+        self._insert_row("collectors", payload["collector"])
+        for run in payload["runs"]:
+            self._insert_row("runs", run)
+        for move in payload["moves"]:
+            self._insert_row("moves", move)
+        self._db.execute("DELETE FROM deleted_collectors WHERE collector_id = ?", (collector_id,))
+        return self.get(collector_id)
+
+    def _insert_row(self, table: str, row: dict) -> None:
+        columns = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        self._db.execute(f"INSERT INTO {table} ({columns}) VALUES ({marks})", tuple(row.values()))
 
     def add_with_config(self, config: CollectorConfig) -> CollectorRecord:
         record = self.add(config.name, config.input_folder, config.transfer)

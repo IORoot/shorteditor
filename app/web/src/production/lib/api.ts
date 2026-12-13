@@ -1,6 +1,6 @@
 import { HttpClient } from '../../shared/lib/http';
 import type { StageHandoff } from '../../shared/contracts/handoff';
-import type { ActionName, ActionResults, Batch, BatchCard, CutEntry, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView } from './types';
+import type { ActionName, ActionResults, Batch, BatchCard, CutEntry, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView, WatchCheckResult } from './types';
 
 const BASE = '/api/production';
 
@@ -117,6 +117,16 @@ export class ProductionApi extends HttpClient {
   }
 
   /** The batch with the cards of its newest run. */
+  /** Looks at a watching batch's folder now, instead of at its next interval. */
+  checkWatch(batchId: number): Promise<WatchCheckResult> {
+    return this.send<WatchCheckResult>(`${BASE}/batches/${batchId}/check`, 'POST', {});
+  }
+
+  /** Adds one folder the watch is still settling, now, as a card. */
+  processWatchFolder(batchId: number, folder: string): Promise<WatchCheckResult> {
+    return this.send<WatchCheckResult>(`${BASE}/batches/${batchId}/process?folder=${encodeURIComponent(folder)}`, 'POST', {});
+  }
+
   batchDetail(batchId: number): Promise<{ batch: Batch; passes: Pass[] }> {
     return this.request<{ batch: Batch; passes: Pass[] }>(`${BASE}/batches/${batchId}`);
   }

@@ -75,7 +75,7 @@ describe('ReviewPage', () => {
     const { rerender, props } = drawer({}, makeCard({ status: 'running', stageTitle: 'Join in order', stagePosition: 4 }));
     expect(screen.getByText('Join in order · stage 4 of 5')).toBeInTheDocument();
     rerender(<ReviewPage {...props} card={makeCard({ status: 'queued', queuePosition: 2 })} />);
-    expect(screen.getByText('Starts after 2 batches')).toBeInTheDocument();
+    expect(screen.getByText('Starts after 2 cards')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
   });

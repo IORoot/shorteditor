@@ -44,12 +44,12 @@ describe('subtitle', () => {
       makeCard({ status: 'review' }), makeCard({ status: 'review' }), makeCard({ status: 'failed' }), makeCard({ status: 'blocked' }),
       makeCard({ status: 'running' }), makeCard({ status: 'queued' }), makeCard({ status: 'queued' }), makeCard({ status: 'approved' }),
     ];
-    expect(subtitle(cards)).toBe('8 batches · 2 queued · 1 running · 4 to review · 1 failed');
+    expect(subtitle(cards)).toBe('8 cards · 2 queued · 1 running · 4 to review · 1 failed');
   });
 
   it('leaves out zero parts, says batch for one, and handles an empty board', { tags: ['full'] }, () => {
-    expect(subtitle([makeCard({ status: 'running' })])).toBe('1 batch · 1 running');
-    expect(subtitle([])).toBe('No batches yet');
+    expect(subtitle([makeCard({ status: 'running' })])).toBe('1 card · 1 running');
+    expect(subtitle([])).toBe('No cards yet');
   });
 });
 
@@ -93,8 +93,8 @@ describe('stageSegments', () => {
 describe('queueCaption', () => {
   it('says Next, then how many batches come first', { tags: ['full'] }, () => {
     expect(queueCaption(makeCard({ queuePosition: 0 }))).toBe('Next');
-    expect(queueCaption(makeCard({ queuePosition: 1 }))).toBe('Starts after 1 batch');
-    expect(queueCaption(makeCard({ queuePosition: 3 }))).toBe('Starts after 3 batches');
+    expect(queueCaption(makeCard({ queuePosition: 1 }))).toBe('Starts after 1 card');
+    expect(queueCaption(makeCard({ queuePosition: 3 }))).toBe('Starts after 3 cards');
     expect(queueCaption(makeCard({ queuePosition: null }))).toBe('');
   });
 });
@@ -115,7 +115,7 @@ describe('a status this version does not know', () => {
   it('lands in Review instead of breaking the board', { tags: ['full'] }, () => {
     expect(columnOf(odd())).toBe('review');
     expect(groupCards([makeCard({ status: 'queued' }), odd()]).review).toHaveLength(1);
-    expect(subtitle([makeCard({ status: 'queued' }), odd()])).toBe('2 batches · 1 queued · 1 to review');
+    expect(subtitle([makeCard({ status: 'queued' }), odd()])).toBe('2 cards · 1 queued · 1 to review');
   });
 
   it('shows the raw status as its label with a warning tone', { tags: ['full'] }, () => {

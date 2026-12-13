@@ -28,7 +28,7 @@ describe('EditBatchDialog', () => {
     expect(screen.getByLabelText('Output folder')).toHaveValue('/Volumes/Edit/output');
     expect(screen.getByLabelText('Folder name')).toHaveValue('{{name}}-{{id}}');
     expect(screen.getByRole('switch', { name: 'Auto run' })).not.toBeChecked();
-    expect(screen.getByText('/Volumes/Edit/Sat')).toBeInTheDocument();  // the input folder is shown, not editable
+    expect(screen.getByLabelText('Input folder')).toHaveValue('/Volumes/Edit/Sat');
   });
 
   it('saves only what changed', () => {
@@ -47,6 +47,13 @@ describe('EditBatchDialog', () => {
     fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'b-{{id}}' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(props.onSave).toHaveBeenCalledWith({ outputRoot: '/Volumes/Edit/results', folderTemplate: 'b-{{id}}' });
+  });
+
+  it('sends the input folder when it changes', () => {
+    const props = show();
+    fireEvent.change(screen.getByLabelText('Input folder'), { target: { value: '/Volumes/Edit/Sun' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(props.onSave).toHaveBeenCalledWith({ inputFolder: '/Volumes/Edit/Sun' });
   });
 
   it('keeps Save off for an empty name, shows the server message, and closes on Cancel', () => {

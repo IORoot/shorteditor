@@ -820,8 +820,8 @@ class ProductionService:
     def update_batch(self, batch_id: int, name: str | None, output_root: str | None, auto_run: bool | None = None,
                      folder_template: str | None = None, pipeline_id: int | None = None, run_on: str | None = None,
                      watching: bool | None = None, watch_interval_minutes: int | None = None, watch_settle_minutes: int | None = None,
-                     watch_max_per_check: int | None = None) -> Batch:
-        """Everything a batch is set up with changes at once, except its input folder. The pipeline and worker change only while no card
+                     watch_max_per_check: int | None = None, input_folder: str | None = None) -> Batch:
+        """Everything a batch is set up with changes at once. A new input folder starts the batch again on that folder, as Run again does, and needs no card to be waiting or running. The pipeline and worker change only while no card
         is waiting or running, and take effect on the next run. The output folder and folder name can change only while no card
         has a finished video, so every video that is kept can still be served from the folder it was made in."""
         with self._lock:
@@ -844,6 +844,19 @@ class ProductionService:
             if root_changes or template_changes:
                 if any(c.output is not None for c in self._passes.for_batch(batch_id)):
                     raise StateError("The output folder or folder name cannot change after a card has a finished video. Start a new batch for a new output folder")
+            input_changes = input_folder is not None and input_folder != batch.input_folder
+            folders: list[str] | None = None
+            if input_changes:
+                if not os.path.isabs(input_folder):
+                    raise InvalidInputError("The input folder must be an absolute path")
+                if not os.path.isdir(input_folder):
+                    raise InvalidInputError(f"The folder {input_folder} does not exist")
+                self._check_apart(input_folder, output_root if output_root is not None else batch.output_root)
+                if any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
+                    raise StateError("This batch is waiting or running. Pause or stop it before changing its input folder")
+                # worked out before anything is written, so a folder with nothing to run leaves the batch unchanged
+                folders = self._batch_folders(batch.model_copy(update={"input_folder": input_folder}))
+                fields["input_folder"] = input_folder
             changes_how_it_runs = (pipeline_id is not None and pipeline_id != batch.pipeline_id) or (run_on is not None and run_on != batch.run_on)
             if changes_how_it_runs and any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
                 raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline or worker")
@@ -872,6 +885,8 @@ class ProductionService:
                         self._passes.update(card.id, only_if_status="held", status="queued")
             if fields:
                 self._batches.update(batch_id, **fields)
+            if folders is not None:
+                self._start_run(self._need_batch(batch_id), folders)
             if watching and not batch.watching and batch.folder_pattern is not None:  # from now on: what is there already is not the watch's to add
                 self._skip_settled(self._need_batch(batch_id), scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern)))
             if pipeline_id is not None and pipeline_id != batch.pipeline_id:
@@ -946,6 +961,8 @@ class ProductionService:
                 raise StateError("A running card cannot be deleted. Stop it first")
             self._clear_output(card)
             self._passes.delete(card.id)
+            if card.folder:  # the watch forgets the folder, so one made there again is picked up
+                self._batches.unmark_seen(card.batch_id, card.folder)
             return "Deleted"
         elif action == "clear_output":
             self._clear_output(card)
@@ -1059,7 +1076,7 @@ def _watch_line(batch: Batch) -> str:
     if batch.watch_last_error:
         return f"Watching · problem: {batch.watch_last_error}"
     if batch.watch_waiting:
-        names = ", ".join(batch.watch_waiting[:2]) + (f" and {len(batch.watch_waiting) - 2} more" if len(batch.watch_waiting) > 2 else "")
+        names = ", ".join(os.path.basename(path.rstrip(os.sep)) for path in batch.watch_waiting[:2]) + (f" and {len(batch.watch_waiting) - 2} more" if len(batch.watch_waiting) > 2 else "")
         return f"Watching · waiting for {names} to settle"
     if batch.watch_last_checked_at is None:
         return "Watching · not checked yet"

@@ -20,9 +20,11 @@ function apiWith() {
     pipelines: vi.fn().mockResolvedValue([{ id: 1, name: 'Join clips', stageCount: 5 }, { id: 2, name: 'Highlights', stageCount: 4 }]),
     batchActions: vi.fn().mockResolvedValue({ results: [] }),
     cardActions: vi.fn().mockResolvedValue({ results: [] }),
+    checkWatch: vi.fn().mockResolvedValue({ created: 0, waiting: [], error: null }),
+    processWatchFolder: vi.fn().mockResolvedValue({ created: 0, waiting: [], error: null }),
   };
 }
-type Api = Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>;
+type Api = Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
 
 describe('editing a batch from its board', () => {
   it('Edit opens the whole batch in a dialog, not a panel above the cards, and saves what changed', async () => {

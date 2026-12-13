@@ -16,10 +16,14 @@ export interface NewBatchDialogProps {
   onClose: () => void;
   browse: (path?: string) => Promise<BrowseResult>;
   previewFolders: (parentFolder: string, pattern: string, outputRoot?: string) => Promise<FolderPreview>;
+  /** What the form starts with: a copy of a batch being duplicated. Left out for a new batch. */
+  initial?: ManyForm;
+  /** The name of the batch being duplicated. */
+  copyOf?: string;
 }
 
-export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, error, onCreateMany, onClose, browse, previewFolders }: NewBatchDialogProps) {
-  const [many, setMany] = useState<ManyForm>(defaultManyForm);
+export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, error, onCreateMany, onClose, browse, previewFolders, initial, copyOf }: NewBatchDialogProps) {
+  const [many, setMany] = useState<ManyForm>(() => initial ?? defaultManyForm());
   const watchingNow = many.watching;
   const ignoring = ignoresSubfolders(many);
   const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring);
@@ -53,12 +57,17 @@ export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, e
   const submit = () => {
     onCreateMany(many);
   };
-  const title = 'New batch';
+  const title = copyOf === undefined ? 'New batch' : 'Duplicate batch';
 
   return (
     <dialog open aria-label={title} className="modal modal-open" onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex max-h-[90vh] w-[760px] max-w-full flex-col gap-5 overflow-y-auto rounded-3xl bg-surface p-7">
         <h2 className="text-h3 font-semibold">{title}</h2>
+        {copyOf === undefined ? null : (
+          <p className="text-small text-text-2">
+            Settings copied from <span className="font-semibold text-text">{copyOf}</span>. Nothing is created until you press Create. The copy needs a different parent folder or folder pattern.
+          </p>
+        )}
         <ManyFoldersForm
           form={many}
           onChange={setManyForm}

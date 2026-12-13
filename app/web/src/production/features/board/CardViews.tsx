@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { chipLabel, lastSegment, newestFirstCards, stageSegments, toneOf } from '../../lib/board';
 import type { BatchCard as Card } from '../../lib/types';
@@ -10,12 +11,15 @@ export interface CardViewProps {
   onOpen: (card: Card) => void;
   /** The cards chosen (by pass id). Undefined while the board is not choosing. */
   chosen?: ReadonlySet<number>;
+  /** Ghost cards for folders not processed yet. They come first, as the newest. */
+  ghosts?: ReactNode;
 }
 
 /** Every card in one grid, newest first. A card stays put; its status pill changes as it moves on. */
-export function CardGrid({ cards, onOpen, chosen }: CardViewProps) {
+export function CardGrid({ cards, onOpen, chosen, ghosts }: CardViewProps) {
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
+      {ghosts}
       {newestFirstCards(cards).map((card) => (
         <BatchCard key={card.passId} card={card} selected={false} onOpen={onOpen} picking={pickingOf(card, chosen)} />
       ))}
@@ -24,9 +28,10 @@ export function CardGrid({ cards, onOpen, chosen }: CardViewProps) {
 }
 
 /** The same cards as a log: one full-width row each, newest at the top. */
-export function CardList({ cards, onOpen, chosen }: CardViewProps) {
+export function CardList({ cards, onOpen, chosen, ghosts }: CardViewProps) {
   return (
     <div className="flex flex-col gap-2">
+      {ghosts}
       {newestFirstCards(cards).map((card) => (
         <BatchRow key={card.passId} card={card} onOpen={onOpen} picking={pickingOf(card, chosen)} />
       ))}

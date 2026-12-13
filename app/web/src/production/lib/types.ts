@@ -105,6 +105,8 @@ export interface Batch {
   autoRun: boolean;
   /** Set for a batch made from subfolders: the pattern the subfolders match. Only such a batch can watch. */
   folderPattern?: string | null;
+  /** On: the batch's one card is the input folder itself, not its subfolders. */
+  ignoreSubfolders?: boolean;
   /** On: the batch keeps checking its input folder, and a new matching folder becomes a new card. */
   watching?: boolean;
   watchIntervalMinutes?: number;
@@ -132,8 +134,17 @@ export interface BatchListItem {
   watchLine?: string | null;
 }
 
+/** What one check of a watching batch's folder did. */
+export interface WatchCheckResult {
+  created: number;
+  waiting: string[];
+  error: string | null;
+}
+
 export interface BatchUpdate {
   name?: string;
+  /** A new input folder starts the batch again on it. Not while a card is waiting or running. */
+  inputFolder?: string;
   outputRoot?: string;
   folderTemplate?: string;
   autoRun?: boolean;

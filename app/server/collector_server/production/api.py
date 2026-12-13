@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
@@ -7,9 +8,10 @@ from fastapi.responses import FileResponse
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
+from .models import WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
 
+from .batch_watch import WatchCheck
 from .service import ProductionService
 
 
@@ -17,7 +19,7 @@ Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
 StageKey = Annotated[str, Path(min_length=1, max_length=80)]
 
 
-def build_router(service: ProductionService) -> APIRouter:
+def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/production")
 
     @router.get("/defaults", response_model=Defaults)
@@ -103,7 +105,8 @@ def build_router(service: ProductionService) -> APIRouter:
     @router.patch("/batches/{batch_id}", response_model=Batch)
     def update_batch(batch_id: Id, request: BatchUpdate) -> Batch:
         return guarded(lambda: service.update_batch(batch_id, request.name, request.output_root, request.auto_run, request.folder_template, request.pipeline_id, request.run_on,
-                                                                  request.watching, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check))
+                                                                  request.watching, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check,
+                                                                  input_folder=request.input_folder))
 
     @router.post("/batches/delete", response_model=BatchesDeleted)
     def delete_batches(request: BatchesDelete) -> BatchesDeleted:
@@ -125,6 +128,25 @@ def build_router(service: ProductionService) -> APIRouter:
     def detail(batch_id: Id) -> BatchDetail:
         batch, passes = guarded(lambda: service.detail(batch_id))
         return BatchDetail(batch=batch, passes=passes)
+
+    @router.post("/batches/{batch_id}/check", response_model=WatchCheckResult)
+    def check_watch_now(batch_id: Id) -> WatchCheckResult:
+        """Looks at the batch's folder now, instead of waiting for its next interval, and adds any folder that is ready."""
+        return _watch(batch_id)
+
+    @router.post("/batches/{batch_id}/process", response_model=WatchCheckResult)
+    def process_waiting_folder(batch_id: Id, folder: str) -> WatchCheckResult:
+        """Adds one folder the watch is holding back while it settles, now. The folder becomes a card without waiting for it to go quiet."""
+        return _watch(batch_id, add_now=frozenset({folder}))
+
+    def _watch(batch_id: int, add_now: frozenset[str] = frozenset()) -> WatchCheckResult:
+        if check_watch is None:
+            raise HTTPException(status_code=503, detail="Watching is not running on this server")
+        batch, _ = guarded(lambda: service.detail(batch_id))
+        if not batch.watching:
+            raise HTTPException(status_code=409, detail="This batch is not watching its folder")
+        result = check_watch(batch_id, add_now=add_now) if add_now else check_watch(batch_id)
+        return WatchCheckResult(created=result.created, waiting=result.waiting, error=result.error)
 
     @router.post("/batches/{batch_id}/runs", response_model=BatchDetail, status_code=201)
     def run_again(batch_id: Id, request: RunAgain) -> BatchDetail:

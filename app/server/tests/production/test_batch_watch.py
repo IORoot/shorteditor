@@ -96,7 +96,7 @@ def test_a_folder_still_changing_waits_until_it_has_been_quiet_for_the_settle_ti
     batch = world.make(watch_settle_minutes=10)
     fresh = world.folder("2026-11-14_b", age_minutes=2)
     result = world.watcher.check(batch.id)
-    assert result.created == 0 and result.waiting == ["2026-11-14_b"]
+    assert result.created == 0 and result.waiting == [str(world.parent / "2026-11-14_b")]
     assert fresh not in world.cards(batch)
     world.clock.advance(20)
     assert world.watcher.check(batch.id).created == 1
@@ -127,14 +127,14 @@ def test_without_the_existing_folders_they_are_skipped_for_good_and_only_new_one
     assert world.cards(batch) == [new] and old not in world.cards(batch)
 
 
-def test_a_folder_whose_card_was_deleted_is_not_added_again(world):
+def test_a_folder_whose_card_was_deleted_is_picked_up_again_by_the_watch(world):
     a = world.folder("2026-11-07_a")
     batch = world.make(auto_run=False)
     [card] = world.passes.for_batch(batch.id)
     world.service.card_action(card.id, "delete")
     assert world.cards(batch) == []
-    world.watcher.check(batch.id)
-    assert a not in world.cards(batch)
+    world.watcher.check(batch.id)  # deleting the card forgot the folder, so the watch adds it again
+    assert world.cards(batch) == [a]
 
 
 def test_tick_checks_only_watching_batches_whose_interval_has_passed(world):
@@ -217,3 +217,110 @@ def test_a_watching_batch_can_start_in_a_folder_with_nothing_in_it_yet(world):
     new = world.folder("2026-11-14_b")
     world.watcher.check(batch.id)
     assert world.cards(batch) == [new]
+
+
+def test_check_now_looks_at_the_folder_straight_away_and_reports_what_it_did(world):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from collector_server.production.api import build_router
+
+    batch = world.make()
+    fresh = world.folder("2026-11-08_fresh")  # new, settled, and not yet looked at by the watch
+    client = TestClient(FastAPI())
+    client.app.include_router(build_router(world.service, world.watcher.check))
+    body = client.post(f"/api/production/batches/{batch.id}/check").json()
+    assert body == {"created": 1, "waiting": [], "error": None}
+    assert world.cards(batch) == [fresh]
+
+
+def test_check_now_is_refused_for_a_batch_that_is_not_watching_and_unavailable_without_a_watcher(world):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from collector_server.production.api import build_router
+
+    world.folder("2026-11-07_plain")
+    plain = world.make(watching=False)
+    client = TestClient(FastAPI())
+    client.app.include_router(build_router(world.service, world.watcher.check))
+    assert client.post(f"/api/production/batches/{plain.id}/check").status_code == 409
+    bare = TestClient(FastAPI())
+    bare.app.include_router(build_router(world.service))
+    assert bare.post(f"/api/production/batches/{plain.id}/check").status_code == 503
+
+
+def test_add_now_adds_a_folder_that_is_still_changing(world):
+    batch = world.make(auto_run=False)  # starts empty, so the folder below is new to the watch
+    fresh = world.folder("2026-11-08_fresh", age_minutes=1)  # changed a minute ago: still settling
+    result = world.watcher.check(batch.id)
+    assert result.waiting == [str(world.parent / "2026-11-08_fresh")] and world.cards(batch) == []
+    assert world.watcher.check(batch.id, add_now=frozenset({fresh})).created == 1
+    assert world.cards(batch) == [fresh]
+
+
+def test_process_now_adds_one_waiting_folder_and_leaves_the_others_waiting(world):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from collector_server.production.api import build_router
+
+    batch = world.make(auto_run=False)
+    one = world.folder("2026-11-08_one", age_minutes=1)
+    two = world.folder("2026-11-08_two", age_minutes=1)
+    client = TestClient(FastAPI())
+    client.app.include_router(build_router(world.service, world.watcher.check))
+    assert sorted(client.post(f"/api/production/batches/{batch.id}/check").json()["waiting"]) == sorted([one, two])
+    body = client.post(f"/api/production/batches/{batch.id}/process", params={"folder": one}).json()
+    assert body["created"] == 1 and body["waiting"] == [two]
+    assert world.cards(batch) == [one]
+
+
+def test_a_folder_with_no_card_that_leaves_the_input_folder_is_forgotten(world, tmp_path):
+    batch = world.make(auto_run=False, watch_existing=False) if False else world.make(auto_run=False)
+    folder = world.folder("2026-11-08_a")
+    world.watcher.check(batch.id)
+    [card] = world.passes.for_batch(batch.id)
+    world.passes.delete(card.id)  # no card, but the record is left behind
+    os.rename(folder, tmp_path / "away")
+    world.watcher.check(batch.id)
+    assert folder not in world.batches.seen(batch.id)
+    os.rename(tmp_path / "away", folder)
+    world.watcher.check(batch.id)
+    assert world.cards(batch) == [folder]
+
+
+def test_a_processed_folder_moved_away_and_back_does_not_get_a_second_card(world, tmp_path):
+    batch = world.make(auto_run=False)
+    folder = world.folder("2026-11-08_a")
+    world.watcher.check(batch.id)
+    os.rename(folder, tmp_path / "away")
+    world.watcher.check(batch.id)
+    os.rename(tmp_path / "away", folder)
+    world.watcher.check(batch.id)
+    assert world.cards(batch) == [folder]
+
+
+@pytest.mark.parametrize("checked_while_gone", [True, False])
+def test_a_different_folder_under_a_processed_name_gets_a_new_card(world, tmp_path, checked_while_gone):
+    batch = world.make(auto_run=False)
+    folder = world.folder("2026-11-08_a")
+    world.watcher.check(batch.id)
+    os.rename(folder, tmp_path / "old")
+    if checked_while_gone:
+        world.watcher.check(batch.id)
+    world.folder("2026-11-08_a")
+    assert world.watcher.check(batch.id).created == 1
+    assert world.cards(batch) == [folder, folder]
+    assert world.watcher.check(batch.id).created == 0
+
+
+def test_an_input_folder_that_cannot_be_read_forgets_nothing(world, tmp_path):
+    batch = world.make(auto_run=False)
+    folder = world.folder("2026-11-08_a")
+    world.watcher.check(batch.id)
+    [card] = world.passes.for_batch(batch.id)
+    world.passes.delete(card.id)
+    os.rename(world.parent, tmp_path / "unplugged")
+    assert world.watcher.check(batch.id).error
+    assert folder in world.batches.seen(batch.id)

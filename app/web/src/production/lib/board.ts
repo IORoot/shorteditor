@@ -38,10 +38,10 @@ function failedCount(cards: BatchCard[]): number {
 }
 
 export function subtitle(cards: BatchCard[]): string {
-  if (cards.length === 0) return 'No batches yet';
+  if (cards.length === 0) return 'No cards yet';
   const groups = groupCards(cards);
   const parts = [
-    `${cards.length} ${cards.length === 1 ? 'batch' : 'batches'}`,
+    `${cards.length} ${cards.length === 1 ? 'card' : 'cards'}`,
     groups.queued.length ? `${groups.queued.length} queued` : '',
     groups.running.length ? `${groups.running.length} running` : '',
     groups.review.length ? `${groups.review.length} to review` : '',
@@ -99,7 +99,7 @@ export function stageSegments(card: BatchCard): SegmentState[] {
 export function queueCaption(card: BatchCard): string {
   if (card.queuePosition === null) return '';
   if (card.queuePosition === 0) return 'Next';
-  return `Starts after ${card.queuePosition} ${card.queuePosition === 1 ? 'batch' : 'batches'}`;
+  return `Starts after ${card.queuePosition} ${card.queuePosition === 1 ? 'card' : 'cards'}`;
 }
 
 /** Seconds as mm:ss. */

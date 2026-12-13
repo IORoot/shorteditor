@@ -40,6 +40,29 @@ def test_deleting_removes_the_collector_its_runs_and_their_moves(client, collect
     assert collectors.get(record.id) is None and runs.recent(record.id) == [] and moves.count(run.id) == 0
 
 
+def test_restoring_a_deleted_collector_brings_back_its_runs_and_moves(client, collectors, runs, db):
+    moves = MoveRepository(db)
+    record = collectors.add("Coach Saturdays", "/src")
+    run = runs.add(record.id, datetime(2026, 11, 14, 9, 0, tzinfo=LONDON), "manual", "done", "ok")
+    moves.add(run.id, "/src/a.mp4", "/out/a.mp4", "move")
+    assert client.delete(f"/api/collectors/{record.id}").status_code == 204
+    response = client.post(f"/api/collectors/{record.id}/restore")
+    assert response.status_code == 200
+    assert response.json()["id"] == record.id and response.json()["name"] == "Coach Saturdays"
+    assert [r.id for r in runs.recent(record.id)] == [run.id]
+    assert moves.count(run.id) == 1
+    assert client.post(f"/api/collectors/{record.id}/restore").status_code == 404
+
+
+def test_restoring_is_refused_when_its_id_is_taken(client, collectors, runs, db):
+    record = collectors.add("Old", "/src")
+    client.delete(f"/api/collectors/{record.id}")
+    db.execute("INSERT INTO collectors (id, name, source, transfer) VALUES (?, ?, ?, ?)", (record.id, "Squatter", "/x", "move"))
+    response = client.post(f"/api/collectors/{record.id}/restore")
+    assert response.status_code == 409
+    assert collectors.get(record.id).name == "Squatter"
+
+
 @pytest.mark.full
 @pytest.mark.full
 def test_deleting_a_missing_collector_is_a_404(client):

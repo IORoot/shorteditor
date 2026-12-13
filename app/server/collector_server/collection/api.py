@@ -46,6 +46,16 @@ def build_router(service: CollectorService, browser: FolderBrowser, runs: RunSer
         if deleted is None:
             raise HTTPException(status_code=404, detail="Collector not found")
 
+    @router.post("/collectors/{collector_id}/restore", response_model=Collector)
+    def restore_collector(collector_id: int) -> Collector:
+        try:
+            collector = service.restore_collector(collector_id)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        if collector is None:
+            raise HTTPException(status_code=404, detail="Deleted collector not found")
+        return collector
+
     @router.get("/collectors/{collector_id}", response_model=Collector)
     def get_collector(collector_id: int) -> Collector:
         collector = service.get_collector(collector_id)

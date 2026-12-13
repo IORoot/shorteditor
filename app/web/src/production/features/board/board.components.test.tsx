@@ -38,7 +38,7 @@ describe('BatchCard', () => {
     const { rerender } = render(<BatchCard card={makeCard({ status: 'queued', queuePosition: 0 })} selected={false} onOpen={() => undefined} />);
     expect(screen.getByText('Next')).toBeInTheDocument();
     rerender(<BatchCard card={makeCard({ status: 'queued', queuePosition: 2 })} selected={false} onOpen={() => undefined} />);
-    expect(screen.getByText('Starts after 2 batches')).toBeInTheDocument();
+    expect(screen.getByText('Starts after 2 cards')).toBeInTheDocument();
   });
 
   it('shows why a blocked batch is waiting and what went wrong with a failed one', { tags: ['full'] }, () => {

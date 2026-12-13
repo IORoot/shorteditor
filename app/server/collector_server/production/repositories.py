@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import get_args
 
 from collector_server.shared.database import Database
@@ -14,6 +15,14 @@ _PASS_FIELDS = {
     "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages", "resume_at", "pipeline_id",
 }
 _JSON_FIELDS = {"blocked_choices", "blocked_items", "overrides", "output", "steps_used", "stages"}
+
+
+def folder_id(path: str) -> str | None:
+    """The filesystem's id for a folder, which stays with it when it is moved. None when there is nothing at the path."""
+    try:
+        return str(os.stat(path).st_ino)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
 
 
 class BatchRepository:
@@ -40,8 +49,8 @@ class BatchRepository:
         self._db.execute("DELETE FROM production_batches WHERE id = ?", (batch_id,))
 
     def update(self, batch_id: int, **fields: str) -> None:
-        """Only the name, the output folder, its folder name, the auto run flag and the worker can be changed in place."""
-        unknown = set(fields) - {"name", "output_root", "folder_template", "auto_run", "run_on", "watching", "watch_interval_minutes", "watch_settle_minutes", "watch_max_per_check"}
+        """Only the name, the input and output folders, the folder name, the auto run flag and the worker can be changed in place."""
+        unknown = set(fields) - {"name", "input_folder", "output_root", "folder_template", "auto_run", "run_on", "watching", "watch_interval_minutes", "watch_settle_minutes", "watch_max_per_check"}
         if unknown:
             raise ValueError(f"Cannot update {', '.join(sorted(unknown))}")
         assignments = ", ".join(f"{name} = ?" for name in fields)
@@ -50,12 +59,20 @@ class BatchRepository:
     def record_watch_check(self, batch_id: int, at: str, error: str | None, waiting: list[str]) -> None:
         self._db.execute("UPDATE production_batches SET watch_last_checked_at = ?, watch_last_error = ?, watch_waiting = ? WHERE id = ?", (at, error, json.dumps(waiting), batch_id))
 
-    def seen(self, batch_id: int) -> set[str]:
-        """Folders the batch's watch has dealt with: a card was made for them, or they were skipped on purpose."""
-        return {row["folder"] for row in self._db.query("SELECT folder FROM production_batch_seen WHERE batch_id = ?", (batch_id,))}
+    def seen(self, batch_id: int) -> dict[str, str | None]:
+        """Folders the batch's watch has dealt with (a card was made for them, or they were skipped on purpose), each with the
+        folder's id at the time, so a different folder made later under the same name can be told apart."""
+        return {row["folder"]: row["folder_id"] for row in self._db.query("SELECT folder, folder_id FROM production_batch_seen WHERE batch_id = ?", (batch_id,))}
 
     def mark_seen(self, batch_id: int, folders: list[str], at: str) -> None:
-        self._db.executemany("INSERT OR IGNORE INTO production_batch_seen (batch_id, folder, seen_at) VALUES (?, ?, ?)", [(batch_id, folder, at) for folder in folders])
+        self._db.executemany(
+            "INSERT INTO production_batch_seen (batch_id, folder, seen_at, folder_id) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (batch_id, folder) DO UPDATE SET seen_at = excluded.seen_at, folder_id = excluded.folder_id",
+            [(batch_id, folder, at, folder_id(folder)) for folder in folders])
+
+    def unmark_seen(self, batch_id: int, folder: str) -> None:
+        """Forgets that the watch dealt with a folder, so a folder made again there is picked up."""
+        self._db.execute("DELETE FROM production_batch_seen WHERE batch_id = ? AND folder = ?", (batch_id, folder))
 
     def set_pipeline(self, batch_id: int, pipeline_id: int) -> None:
         self._db.execute("UPDATE production_batches SET pipeline_id = ? WHERE id = ?", (pipeline_id, batch_id))

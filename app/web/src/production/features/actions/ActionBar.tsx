@@ -24,15 +24,27 @@ export interface ChosenBarProps {
   onClear: () => void;
   /** What the chosen items are called, for the bar's hint. */
   noun: string;
+  /** When given, the bar shows Select all and Select none instead of Clear. */
+  onSelectAll?: () => void;
+  /** How many there are to choose from; Select all is off once they are all chosen. */
+  total?: number;
 }
 
 /** The toolbar for chosen items: every action, applied to all of them. The server reports any that cannot. */
-export function ChosenBar({ label, count, busy, onAct, onClear, noun }: ChosenBarProps) {
+export function ChosenBar({ label, count, busy, onAct, onClear, noun, onSelectAll, total }: ChosenBarProps) {
+  const allChosen = total !== undefined && count >= total;
   return (
     <div role="toolbar" aria-label={label} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-accent-soft px-4 py-3">
       <p className="text-small font-semibold text-primary">{count === 0 ? `Click the ${noun} to choose them` : `${count} chosen`}</p>
       <div className="flex flex-wrap items-center gap-2.5">
-        <Button variant="ghost" disabled={count === 0} onClick={onClear}>Clear</Button>
+        {onSelectAll ? (
+          <>
+            <Button variant="ghost" disabled={busy || total === 0 || allChosen} onClick={onSelectAll}>Select all</Button>
+            <Button variant="ghost" disabled={count === 0} onClick={onClear}>Select none</Button>
+          </>
+        ) : (
+          <Button variant="ghost" disabled={count === 0} onClick={onClear}>Clear</Button>
+        )}
         {ACTIONS.map((action) => (
           <Button
             key={action}

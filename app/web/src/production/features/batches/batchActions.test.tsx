@@ -14,10 +14,12 @@ function apiWith(cards: ReturnType<typeof makeCard>[]) {
     pipelines: vi.fn().mockResolvedValue([]),
     batchActions: vi.fn().mockResolvedValue({ results: [{ id: 1, ok: true, message: 'Paused 2 cards' }] }),
     cardActions: vi.fn().mockResolvedValue({ results: [{ id: 11, ok: true, message: 'Paused' }, { id: 12, ok: false, message: 'A approved card cannot be paused' }] }),
+    checkWatch: vi.fn().mockResolvedValue({ created: 0, waiting: [], error: null }),
+    processWatchFolder: vi.fn().mockResolvedValue({ created: 0, waiting: [], error: null }),
   };
 }
 
-type Api = Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions'>;
+type Api = Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
 
 describe('BatchBoardPage actions', () => {
   it('chooses cards on the board and pauses them together', { tags: ['full'] }, async () => {
@@ -34,6 +36,59 @@ describe('BatchBoardPage actions', () => {
     await waitFor(() => expect(api.cardActions).toHaveBeenCalledWith([11, 12], 'pause'));
     expect(await screen.findByRole('status')).toHaveTextContent('1 done, 1 not done');
     expect(screen.getByText('A approved card cannot be paused')).toBeInTheDocument();
+  });
+
+  it('checks a watching batch now and says what it added and what is still settling', async () => {
+    const api = apiWith([makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11 })]);
+    api.batchDetail = vi.fn().mockResolvedValue({ batch: { id: 1, name: 'Coach', inputFolder: '/in', steps: [], runOn: 'any', outputRoot: '/out', createdAt: '', watching: true, watchWaiting: [] }, passes: [] });
+    api.checkWatch = vi.fn().mockResolvedValue({ created: 1, waiting: ['/in/2026-11-08_b'], error: null });
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check now' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Added 1 card. Still settling: 2026-11-08_b.');
+    expect(api.checkWatch).toHaveBeenCalledWith(1);
+  });
+
+  it('shows a ghost card for each folder still settling, and Process now adds that folder', async () => {
+    const api = apiWith([makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11 })]);
+    api.batchDetail = vi.fn().mockResolvedValue({ batch: { id: 1, name: 'Coach', inputFolder: '/in', steps: [], runOn: 'any', outputRoot: '/out', createdAt: '', watching: true, watchWaiting: ['/in/2026-11-08_b'] }, passes: [] });
+    api.processWatchFolder = vi.fn().mockResolvedValue({ created: 1, waiting: [], error: null });
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
+    const ghost = await screen.findByLabelText('2026-11-08_b, not processed yet');
+    // in the same grid as the real cards, not in a section of its own
+    expect(ghost.parentElement).toContainElement(await screen.findByRole('button', { name: /Coach, Queued/ }));
+    fireEvent.click(within(ghost).getByRole('button', { name: 'Process now' }));
+    await waitFor(() => expect(api.processWatchFolder).toHaveBeenCalledWith(1, '/in/2026-11-08_b'));
+  });
+
+  it('has no checkbox for settling: waiting folders are ghost cards only', async () => {
+    const api = apiWith([makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11 })]);
+    api.batchDetail = vi.fn().mockResolvedValue({ batch: { id: 1, name: 'Coach', inputFolder: '/in', steps: [], runOn: 'any', outputRoot: '/out', createdAt: '', watching: true, watchWaiting: [] }, passes: [] });
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
+    await screen.findByRole('button', { name: 'Check now' });
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('does not offer Check now for a batch that is not watching', async () => {
+    const api = apiWith([makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11 })]);
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
+    await screen.findByRole('button', { name: 'Edit' });
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+  });
+
+  it('selects every card with Select all, and none with Select none', async () => {
+    const api = apiWith([
+      makeCard({ name: 'Coach', status: 'queued', batchId: 1, passId: 11, folder: '/in/class-1' }),
+      makeCard({ name: 'Coach', status: 'approved', batchId: 1, passId: 12, folder: '/in/class-2' }),
+    ]);
+    render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select cards' }));
+    const bar = screen.getByRole('toolbar', { name: 'Chosen cards' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Select all' }));
+    expect(bar).toHaveTextContent('2 chosen');
+    expect(within(bar).getByRole('button', { name: 'Select all' })).toBeDisabled();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Select none' }));
+    expect(bar).toHaveTextContent('Click the cards to choose them');
+    expect(within(bar).getByRole('button', { name: 'Select none' })).toBeDisabled();
   });
 
   it('asks before deleting chosen cards', { tags: ['full'] }, async () => {

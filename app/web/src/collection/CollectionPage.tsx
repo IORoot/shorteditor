@@ -3,6 +3,7 @@ import { api } from './lib/api';
 import type { Collector, PlanResult, Run, ScheduleDraft } from './lib/types';
 import { useLoad } from '../shared/hooks/useLoad';
 import { AppShell } from '../shared/components/shell/AppShell';
+import { Button } from '../shared/components/ui/Button';
 import { CollectorList } from './features/collectors/CollectorList';
 import { RunHistory } from './features/runs/RunHistory';
 import { SchedulePanel } from './features/schedule/SchedulePanel';
@@ -39,6 +40,10 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // the collector just deleted, for the Undo notice until another collector is picked
+  const [deleted, setDeleted] = useState<{ id: number; name: string } | null>(null);
+  // a collector just created or copied: it is selected once the refreshed list has it
+  const [pending, setPending] = useState<{ id: number; edit: boolean } | null>(null);
 
   const list = collectors.state.status === 'ready' ? collectors.state.data : [];
   const selected = useMemo(() => list.find((c) => c.id === selectedId) ?? list[0] ?? null, [list, selectedId]);
@@ -46,6 +51,15 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
   useEffect(() => {
     if (selected && selectedId !== selected.id) setSelectedId(selected.id);
   }, [selected, selectedId]);
+
+  // Until the refreshed list has the new collector, selecting it would fall back to the first one in the list.
+  useEffect(() => {
+    if (pending && list.some((c) => c.id === pending.id)) {
+      setSelectedId(pending.id);
+      if (pending.edit) setEditing(true);
+      setPending(null);
+    }
+  }, [pending, list]);
 
   useEffect(() => {
     setLocalDraft(null);
@@ -112,9 +126,8 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     try {
       const created = await api.createCollector(name);
       setNewOpen(false);
-      setSelectedId(created.id);
+      setPending({ id: created.id, edit: true });
       collectors.reload();
-      setEditing(true);
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : 'Could not create the collector');
     } finally {
@@ -131,6 +144,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
       setDeleteOpen(false);
       setEditing(false);
       setSelectedId(null);
+      setDeleted({ id: selected.id, name: selected.name });
       collectors.reload();
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : 'Could not delete the collector');
@@ -138,6 +152,26 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
       setDeleting(false);
     }
   };
+
+  const undoDelete = async () => {
+    if (!deleted) return;
+    setActionError(null);
+    try {
+      const restored = await api.restoreCollector(deleted.id);
+      setDeleted(null);
+      setPending({ id: restored.id, edit: false });
+      collectors.reload();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not undo the delete');
+    }
+  };
+
+  const undoNotice = deleted ? (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent-soft px-4 py-3 text-small text-primary">
+      <span>Deleted {deleted.name}.</span>
+      <Button variant="ghost" onClick={undoDelete}>Undo</Button>
+    </div>
+  ) : null;
 
   const newDialog = newOpen ? (
     <NewCollectorDialog
@@ -173,7 +207,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     setActionError(null);
     try {
       const copy = await api.duplicateCollector(selected.id);
-      setSelectedId(copy.id);
+      setPending({ id: copy.id, edit: false });
       collectors.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not duplicate the collector');
@@ -225,7 +259,10 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
         <CollectorList
           state={collectors.state}
           selectedId={selected?.id ?? null}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            setDeleted(null);
+            setSelectedId(id);
+          }}
           onToggle={toggleCollector}
           onRetry={collectors.reload}
           onNew={() => {
@@ -258,6 +295,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
       main={
         selected ? (
           <div className="flex flex-1 flex-col gap-3">
+            {undoNotice}
             {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
             <RunHistory state={runs.state} onUndo={undoRun} />
             {newDialog}
@@ -273,7 +311,9 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
               />
             ) : null}
           </div>
-        ) : null
+        ) : (
+          undoNotice
+        )
       }
       panel={
         selected && draft ? (

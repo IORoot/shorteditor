@@ -86,4 +86,5 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
     if converted:
         logging.getLogger(__name__).info("converted %s watches into watching batches", converted)
-    return Production(build_router(service), queue, BatchWatcher(service, batches, passes, time.time))
+    watcher = BatchWatcher(service, batches, passes, time.time)
+    return Production(build_router(service, watcher.check), queue, watcher)
