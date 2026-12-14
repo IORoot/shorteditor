@@ -33,10 +33,20 @@ from .production.wiring import build_library, build_production, build_usage
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
+DB_ENV = "SHORT_EDITOR_DB"
+OUTPUT_ENV = "SHORT_EDITOR_OUTPUT"
+SEED_DEMO_ENV = "SHORT_EDITOR_SEED_DEMO"  # on unless set to an off value; the container sets it off
+CACHE_ENV = "SHORT_EDITOR_CACHE"
+BACKUPS_ENV = "SHORT_EDITOR_BACKUPS"
+_OFF_VALUES = {"0", "false", "no", "off"}
 
 
 def create_default_app() -> FastAPI:
-    db_path = os.environ.get("SHORT_EDITOR_DB", "short_editor.db")
+    db_path = os.environ.get(DB_ENV, "short_editor.db")
+    data_dir = os.path.dirname(os.path.abspath(db_path))
+    cache_dir = os.environ.get(CACHE_ENV) or os.path.join(data_dir, "cache")
+    backups_dir = os.environ.get(BACKUPS_ENV) or os.path.join(data_dir, "backups")
+    seed_demo_on = os.environ.get(SEED_DEMO_ENV, "1").strip().lower() not in _OFF_VALUES
     db = Database(db_path)
     clock = SystemClock()
     collectors = CollectorRepository(db)
@@ -50,8 +60,9 @@ def create_default_app() -> FastAPI:
     )
     service = CollectorService(collectors, runs, clock, scheduler.watch_info)
     run_service = RunService(collectors, planner, scheduler, UndoService(moves, runs, files))
-    seed_demo(collectors, service.save_schedule)
-    output_root = os.environ.get("SHORT_EDITOR_OUTPUT") or os.path.join(os.path.dirname(os.path.abspath(db_path)), "production_output")
+    if seed_demo_on:
+        seed_demo(collectors, service.save_schedule)
+    output_root = os.environ.get(OUTPUT_ENV) or os.path.join(data_dir, "production_output")
     library = build_library()
     pipeline = build_pipeline(db, library, build_usage(db))  # Pipeline reads production's usage and stage library
     app_settings = AppSettings(db)
@@ -85,6 +96,8 @@ def create_default_app() -> FastAPI:
             task.cancel()
 
     app = FastAPI(title="Short Editor", lifespan=lifespan)
+    app.state.cache_dir = cache_dir
+    app.state.backups_dir = backups_dir
     app.include_router(build_router(service, FolderBrowser(), run_service))
     app.include_router(pipeline.router)
     app.include_router(production.router)
