@@ -1,6 +1,7 @@
 name: docker
 
 on:
+  pull_request:
   push:
     branches: [master]
     tags: ['v*']
@@ -40,6 +41,10 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             suites="$INPUT_SUITES"
             filter="$INPUT_FILTER"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            # checks.yml already runs on pull requests; here we only prove the image builds and starts.
+            suites=none
+            filter=""
           elif [[ "$HEAD_MESSAGE" == *"[skip tests]"* ]]; then
             suites=none
             filter=""
@@ -123,6 +128,7 @@ jobs:
         run: docker rm -f smoke || true
 
       - name: Tag and push
+        if: github.event_name != 'pull_request'
         run: |
           tags=("$IMAGE:latest" "$IMAGE:${{ github.sha }}")
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then

@@ -11,3 +11,7 @@ The five default labels: needs-triage, needs-info, ready-for-agent, ready-for-hu
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Deploying to the NAS
+
+To change the running NAS container, use `ssh ugreen`. The compose project is `/volume1/docker/shorteditor`. Update with `docker compose pull && docker compose up -d` there. Nginx Proxy Manager runs on the NAS: its database is `/volume1/docker/nginx-proxy-manager/data/database.sqlite`, and each host's nginx config is `data/nginx/proxy_host/<id>.conf`. After changing a config, run `docker exec nginx-proxy-manager nginx -t` then `nginx -s reload`. Full steps: `docs/nas-docker-setup.md`.
