@@ -10,7 +10,7 @@ from collector_server.collection.planner import TransferPlanner
 from collector_server.collection.run_service import RunService
 from collector_server.collection.scheduler import Scheduler
 from collector_server.collection.service import CollectorService
-from collector_server.collection.source_checker import LocalSourceChecker
+from collector_server.collection.source_checker import SourceReachability
 from collector_server.collection.undo import UndoService
 from datetime import datetime
 from tests.conftest import LONDON
@@ -27,7 +27,7 @@ def stack(db, collectors, runs, clock, tmp_path):
     output.mkdir()
     moves, files = MoveRepository(db), FileTransfer()
     planner = TransferPlanner(clock)
-    scheduler = Scheduler(collectors, runs, LocalSourceChecker(), LocalMover(planner, TransferExecutor(files, moves)), clock)
+    scheduler = Scheduler(collectors, runs, SourceReachability(), LocalMover(planner, TransferExecutor(files, moves)), clock)
     service = CollectorService(collectors, runs, clock)
     client = TestClient(create_app(service, runs=RunService(collectors, planner, scheduler, UndoService(moves, runs, files))))
     record = collectors.add_with_config(config_for(source, output))

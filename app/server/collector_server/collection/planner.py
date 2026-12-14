@@ -110,8 +110,7 @@ class TransferPlanner:
                 yield path, size, read_times(path, now.tzinfo)
             return
         for path, file in walk_worker_files(self._worker(collector), collector.source, collector.output_folder):
-            modified = datetime.fromtimestamp(file.modified, now.tzinfo)
-            yield path, file.size, ClipTimes(modified, modified)  # a listing has no created time, so created falls back to modified
+            yield path, file.size, ClipTimes(datetime.fromtimestamp(file.modified, now.tzinfo), datetime.fromtimestamp(file.created, now.tzinfo))
 
     def _worker(self, collector: CollectorRecord) -> Worker:
         if self._worker_for is None:

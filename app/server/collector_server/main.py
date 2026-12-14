@@ -27,7 +27,7 @@ from .collection.ssh_migration import migrate_ssh_collectors
 from .collection.service import CollectorService
 from .collection.worker_browser import WorkerFolderBrowser
 from .collection.worker_transfer import WorkerTransfer
-from .collection.source_checker import LocalSourceChecker
+from .collection.source_checker import SourceReachability
 from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
 from .settings.app_settings import OPENROUTER_KEY, OPENROUTER_MODEL, AppSettings, build_settings_router
@@ -84,7 +84,7 @@ def create_default_app() -> FastAPI:
     planner = TransferPlanner(clock, worker_for)
     mover = LocalMover(planner, TransferExecutor(files, moves), lambda worker_id: TransferExecutor(WorkerTransfer(worker_for(worker_id)), moves))
     scheduler = Scheduler(
-        collectors, runs, LocalSourceChecker(), mover, clock, undoable=lambda run_id: moves.count(run_id) > 0, probe=PlannerProbe(planner)
+        collectors, runs, SourceReachability(worker_for), mover, clock, undoable=lambda run_id: moves.count(run_id) > 0, probe=PlannerProbe(planner)
     )
 
     def worker_name(worker_id: str) -> str:
@@ -97,7 +97,7 @@ def create_default_app() -> FastAPI:
         return any(record.id == worker_id for record in worker_store.list())
 
     service = CollectorService(collectors, runs, clock, scheduler.watch_info, worker_exists=worker_exists, worker_label=worker_name, planner=planner)
-    run_service = RunService(collectors, planner, scheduler, UndoService(moves, runs, files))
+    run_service = RunService(collectors, planner, scheduler, UndoService(moves, runs, files, collectors, lambda worker_id: WorkerTransfer(worker_for(worker_id))))
     if seed_demo_on:
         seed_demo(collectors, service.save_schedule)
     output_root = os.environ.get(OUTPUT_ENV) or os.path.join(data_dir, "production_output")
