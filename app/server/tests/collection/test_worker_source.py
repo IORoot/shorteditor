@@ -1,17 +1,19 @@
 """A worker source reads its clips from the worker's folder listing. The fake ssh runs the listing on this computer, so a
 worker's folder here is a folder in tmp_path."""
+import os
 from datetime import datetime
 
 import pytest
 
-from collector_server.collection.domain import CollectorRecord
 from collector_server.collection.executor import TransferExecutor
-from collector_server.collection.file_transfer import FileTransfer
+from collector_server.collection.file_transfer import FileTransfer, TransferError
 from collector_server.collection.filter_preview import FilterPreviewer
 from collector_server.collection.local_mover import LocalMover
 from collector_server.collection.models import FilterGroup, FilterRule
 from collector_server.collection.move_repository import MoveRepository
 from collector_server.collection.planner import TransferPlanner
+from collector_server.collection.worker_transfer import WorkerTransfer
+from collector_server.shared.worker import WorkerUnreachable
 from tests.conftest import LONDON
 from tests.helpers import config_for, make_clip
 from tests.production.test_ssh_worker import fake_ssh, make_worker  # noqa: F401  (fake_ssh is a fixture)
@@ -104,9 +106,91 @@ def test_a_worker_source_without_any_worker_to_read_it_says_so(clock, collectors
         TransferPlanner(clock).plan(record)
 
 
-def test_moving_clips_on_a_worker_is_refused_until_transfers_run_there(db, collectors, planner, source, tmp_path):
-    record: CollectorRecord = collectors.add_with_config(config_for(source, tmp_path / "out", source_type="worker", worker_id="ssh-1"))
-    mover = LocalMover(planner, TransferExecutor(FileTransfer(), MoveRepository(db)))
-    with pytest.raises(ValueError, match="worker"):
+class NoLocalDisk(FileTransfer):
+    """Any transfer on this computer's disk fails the test: a worker collector must never use it."""
+
+    def make_folders(self, destination):
+        raise AssertionError("touched the local disk")
+
+    move = copy = link = make_folders
+
+
+def worker_mover(db, planner, fake_ssh):
+    moves = MoveRepository(db)
+    return LocalMover(planner, TransferExecutor(NoLocalDisk(), moves), lambda worker_id: TransferExecutor(WorkerTransfer(make_worker()), moves)), moves
+
+
+def worker_record(collectors, source, tmp_path, **overrides):
+    overrides.setdefault("filters", [FilterGroup(rules=[FilterRule(kind="name", value="GX")])])
+    return collectors.add_with_config(config_for(source, tmp_path / "out", source_type="worker", worker_id="ssh-1", **overrides))
+
+
+def collected(tmp_path):
+    return sorted(str(p.relative_to(tmp_path / "out")) for p in (tmp_path / "out").rglob("*") if p.is_file() or p.is_symlink())
+
+
+def test_a_worker_move_runs_on_the_worker_and_puts_the_clips_in_the_output_folder(db, collectors, planner, fake_ssh, source, tmp_path):
+    mover, moves = worker_mover(db, planner, fake_ssh)
+    result = mover.move(worker_record(collectors, source, tmp_path), 1, lambda text: None)
+    assert result == "Moved 2 clips into 1 folder"
+    assert collected(tmp_path) == ["2026-11-14_Sat_coach/GX010412.MP4", "2026-11-14_Sat_coach/GX010413.MP4"]
+    assert not (source / "GX010412.MP4").exists()
+    assert (tmp_path / "out/2026-11-14_Sat_coach/GX010412.MP4").read_bytes() == b"GX010412.MP4"
+    assert moves.count(1) == 2
+    assert fake_ssh.calls()  # the work went over the worker's connection
+
+
+def test_a_worker_copy_keeps_the_originals(db, collectors, planner, fake_ssh, source, tmp_path):
+    mover, _ = worker_mover(db, planner, fake_ssh)
+    result = mover.move(worker_record(collectors, source, tmp_path, transfer="copy"), 1, lambda text: None)
+    assert result == "Copied 2 clips into 1 folder"
+    assert (source / "GX010412.MP4").read_bytes() == b"GX010412.MP4"
+    assert len(collected(tmp_path)) == 2
+
+
+def test_a_worker_link_makes_links_to_the_originals(db, collectors, planner, fake_ssh, source, tmp_path):
+    mover, _ = worker_mover(db, planner, fake_ssh)
+    mover.move(worker_record(collectors, source, tmp_path, transfer="link"), 1, lambda text: None)
+    link = tmp_path / "out/2026-11-14_Sat_coach/GX010412.MP4"
+    assert link.is_symlink() and os.readlink(link) == str(source / "GX010412.MP4")
+
+
+def test_a_path_with_spaces_and_quotes_is_transferred_whole(db, collectors, planner, fake_ssh, tmp_path):
+    folder = tmp_path / "my clips"
+    make_clip(folder / "it's a raw.mov", datetime(2026, 11, 14, 9, 0, tzinfo=LONDON))
+    mover, _ = worker_mover(db, planner, fake_ssh)
+    record = worker_record(collectors, folder, tmp_path, filters=[FilterGroup(rules=[FilterRule(kind="name", value="raw")])])
+    mover.move(record, 1, lambda text: None)
+    assert collected(tmp_path) == ["2026-11-14_Sat_coach/it's a raw.mov"]
+
+
+def test_the_folders_a_worker_run_creates_are_logged_for_undo(db, collectors, planner, fake_ssh, source, tmp_path):
+    mover, moves = worker_mover(db, planner, fake_ssh)
+    mover.move(worker_record(collectors, source, tmp_path), 1, lambda text: None)
+    assert [m.transfer for m in moves.for_run(1)][0] == "mkdir"
+
+
+def test_a_worker_move_stops_and_says_why_when_a_clip_cannot_be_transferred(db, collectors, planner, fake_ssh, source, tmp_path):
+    mover, moves = worker_mover(db, planner, fake_ssh)
+    record = worker_record(collectors, source, tmp_path)
+    (tmp_path / "out" / "2026-11-14_Sat_coach").mkdir(parents=True)
+    (tmp_path / "out" / "2026-11-14_Sat_coach" / "GX010413.MP4").write_bytes(b"in the way")
+    plan = planner.plan(record)  # the planner avoids the existing folder, so build the clash by hand
+    plan.groups[0].files[1] = plan.groups[0].files[1].__class__(plan.groups[0].files[1].source, str(tmp_path / "out" / "2026-11-14_Sat_coach" / "GX010413.MP4"), 1)
+    with pytest.raises(TransferError, match="Stopped after 1 of 2: Destination already exists"):
+        TransferExecutor(WorkerTransfer(make_worker()), moves).execute(plan, "copy", 1, lambda text: None)
+
+
+def test_an_unreachable_worker_fails_the_run_without_touching_any_clip(db, collectors, planner, fake_ssh, source, tmp_path):
+    record = worker_record(collectors, source, tmp_path)
+    mover, _ = worker_mover(db, planner, fake_ssh)
+    fake_ssh.down("up.example")
+    with pytest.raises(WorkerUnreachable):
         mover.move(record, 1, lambda text: None)
     assert (source / "GX010412.MP4").exists()
+
+
+def test_a_worker_collector_without_a_worker_to_move_on_says_so(db, collectors, planner, source, tmp_path):
+    mover = LocalMover(planner, TransferExecutor(NoLocalDisk(), MoveRepository(db)))
+    with pytest.raises(ValueError, match="Worker sources"):
+        mover.move(worker_record(collectors, source, tmp_path), 1, lambda text: None)
