@@ -16,6 +16,7 @@ from .api import build_router
 from .builtin import build_registry
 from .catalog import StageLibrary
 from .export_repository import ExportRepository
+from .cleanup import StoredCleanups
 from .final_copy import final_root_for
 from .postiz_client import PostizClient
 from .proxy_cache import ProxyCache
@@ -103,11 +104,12 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     final_root = final_root_for(data_dir or os.path.dirname(os.path.abspath(default_output_root)))  # the NAS data folder
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     exports = ExportRepository(db, _now)
+    cleanups = StoredCleanups(db)
     store = WorkerStore(db, now=_now)
     known_hosts = os.path.join(data_dir, "ssh_known_hosts") if data_dir else None
     checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda: ssh_key() is not None)
     workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
-    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root), workers, _now)
+    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups), workers, _now, cleanups=cleanups)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers, proxies=proxies, final_root=final_root)
     def prepare() -> None:
         ensure_schema(db)

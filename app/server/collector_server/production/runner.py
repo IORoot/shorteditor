@@ -11,6 +11,7 @@ from collections.abc import Callable
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from .log_sink import LogSink
 from .models import Batch, Pass
+from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .final_copy import fetch_file, final_video_path
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
 from .pieces import VideoData
@@ -169,7 +170,8 @@ class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
                  ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL, postiz: Callable[[], PostizClient | None] = lambda: None,
-                 exports: ExportStore | None = None, final_root: str | None = None) -> None:
+                 exports: ExportStore | None = None, final_root: str | None = None, cleanups: CleanupLedger | None = None) -> None:
+        self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # part-written folders a disk that was away could not give up
         self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
         self._batches, self._passes, self._logs, self._registry, self._pipelines, self._now = batches, passes, logs, registry, pipelines, now
         self._ai_key = ai_key  # read at the start of each pass, so a key saved in Settings is used by the next pass
@@ -192,7 +194,7 @@ class PassRunner:
         ffmpeg = LogSink(self._logs, pass_id, "ffmpeg", self._now, batch=_FFMPEG_BATCH, keep=_FFMPEG_LINES_KEPT)
         root = output_dir = work_dir = made_dir = None
         files: Files = LOCAL_FILES  # the disk the batch's files are on: its worker's when the batch is tied to one
-        copying = False  # true while the final video is copied to the NAS
+        disk = LOCAL_ID  # that disk's name, for a cleanup it is owed
         try:
             batch = self._batches.get(claimed.batch_id)
             if batch is None:
@@ -200,6 +202,10 @@ class PassRunner:
             root = batch.output_root
             bound = batch.run_on not in (ANY, LOCAL_ID)
             files = RemoteFiles(worker) if bound else LOCAL_FILES
+            disk = worker.id if bound else LOCAL_ID
+            settle_owed(self._cleanups, disk, files)  # the worker is answering: what an earlier run could not remove goes now
+            if bound and not self._final_root:
+                raise StageError("The NAS folder for final videos is not set up, so this worker batch's video cannot be copied to the NAS")
             # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
@@ -213,45 +219,41 @@ class PassRunner:
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))
-            video = self._execute(claimed, steps, ctx, resume or 0)
-            if bound and self._final_root:
-                copying = True
-                video = self._copy_final(batch, claimed, video, worker, files, pipeline)
-                copying = False
+            copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if bound else None
+            video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
-                self._discard(root, made_dir, files)  # changed while it ran: the result is not valid, so it is not kept
+                self._discard(root, made_dir, files, disk)  # changed while it ran: the result is not valid, so it is not kept
         except _Held as held:
             pipeline(f"Ready for approval: {held.title} runs when you approve the card")
             self._finish(pass_id, "review", pipeline, output=held.video)
         except _Cancelled:
             pipeline("Stopped: the card was paused, stopped or deleted while it ran")
-            self._discard_if_deleted(pass_id, root, made_dir, files)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
         except BlockedError as blocked:
             pipeline(f"Blocked: {blocked.reason}")
-            self._discard_if_deleted(pass_id, root, made_dir, files)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "blocked", pipeline, blocked_reason=blocked.reason, blocked_choices=blocked.choices, blocked_items=blocked.items, finished_at=None)
         except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
             pipeline(f"Waiting for the worker: {away}")
-            self._discard_if_deleted(pass_id, root, made_dir, files)
-            self._wait_for_worker(pass_id, worker.id, redo_last=copying)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._wait_for_worker(pass_id, worker.id)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
-            self._discard_if_deleted(pass_id, root, made_dir, files)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=f"FFmpeg stopped (code {error.code}). The log has the details.")
         except StageError as error:
             pipeline(f"Failed: {error}")
-            self._discard_if_deleted(pass_id, root, made_dir, files)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=str(error))
         except Exception as error:  # noqa: BLE001 - anything else is a bug; keep it in the log, not on screen
             for line in traceback.format_exc().splitlines():
                 pipeline(line)
-            self._discard_if_deleted(pass_id, root, made_dir, files)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=f"Something went wrong: {type(error).__name__}")
         finally:
             if root:
-                with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that went away cannot be cleaned now
-                    remove_inside(root, work_dir, files)
+                remove_or_owe(self._cleanups, disk, root, work_dir, files)  # a worker that went away is owed the cleanup
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
@@ -279,18 +281,16 @@ class PassRunner:
         except (OutputFolderError, OSError) as error:
             raise StageError(f"Cannot write to the output folder: {getattr(error, 'strerror', None) or error}") from error
 
-    @staticmethod
-    def _discard(root: str | None, output_dir: str | None, files: Files = LOCAL_FILES) -> None:
-        """Remove a pass's result folder. Used only when its result is not valid. A worker that cannot be reached keeps it for now."""
+    def _discard(self, root: str | None, output_dir: str | None, files: Files, disk: str) -> None:
+        """Remove a pass's result folder. Used only when its result is not valid. A worker that cannot be reached is owed the cleanup."""
         if root:
-            with contextlib.suppress(OSError, WorkerUnreachable):
-                remove_inside(root, output_dir, files)
+            remove_or_owe(self._cleanups, disk, root, output_dir, files)
 
-    def _discard_if_deleted(self, pass_id: int, root: str | None, output_dir: str | None, files: Files = LOCAL_FILES) -> None:
+    def _discard_if_deleted(self, pass_id: int, root: str | None, output_dir: str | None, files: Files, disk: str) -> None:
         """A pass that stopped keeps its result folder, so the video can be inspected and its stages need not run again.
         Only a deleted card's folder goes; the card's own delete also clears it."""
         if self._passes.get(pass_id) is None:
-            self._discard(root, output_dir, files)
+            self._discard(root, output_dir, files, disk)
 
     def _finish(self, pass_id: int, status: str, pipeline: LogSink, **fields) -> bool:  # noqa: ANN003
         saved = self._passes.update(pass_id, only_if_status="running", status=status, **{"finished_at": self._now(), **fields})
@@ -312,12 +312,13 @@ class PassRunner:
         pipeline(f"Final video copied to the NAS ({expected} bytes)")
         return video.model_copy(update={"nas_path": target})
 
-    def _wait_for_worker(self, pass_id: int, worker_id: str, redo_last: bool = False) -> None:
+    def _wait_for_worker(self, pass_id: int, worker_id: str) -> None:
         """Puts the card back in the queue, waiting for its worker. When the worker answers, the card starts again from the stage
-        that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full."""
+        that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full.
+        A worker lost during the final copy leaves every stage done, so only the copy is made again."""
         current = self._passes.get(pass_id)
         stages = [row.model_dump(mode="json") for row in current.stages] if current is not None else []
-        if stages and (redo_last or stages[-1]["status"] != "done"):  # a lost copy runs the last stage again, which makes the video it copies
+        if stages and stages[-1]["status"] != "done":
             stages = stages[:-1]
         self._passes.update(pass_id, only_if_status="running", status="queued", stages=stages, resume_at=len(stages), waiting_worker=worker_id, error=None, finished_at=None)
 
@@ -415,7 +416,18 @@ class PassRunner:
         overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in latest.overrides.items()}
         self._passes.update(pass_id, overrides={stage: setting for stage, setting in overrides.items() if setting})
 
-    def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0) -> VideoData:
+    def _with_nas_copy(self, data: VideoData, stages: list[dict], pass_id: int, copier: Callable[[VideoData], VideoData] | None) -> VideoData:
+        """A worker batch's video is copied to the NAS once, before an export stage reads it and before the card is done.
+        The copy is saved with the last finished stage, so a run from a later stage does not copy it again."""
+        if copier is None or (data.nas_path and os.path.isfile(data.nas_path)):
+            return data
+        data = copier(data)
+        dumped = data.model_dump(mode="json")
+        stages[-1].update(output=dumped, video=dumped)
+        self._passes.update(pass_id, stages=stages)
+        return data
+
+    def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0, copier: Callable[[VideoData], VideoData] | None = None) -> VideoData:
         errors = validate_pipeline(self._registry, steps)
         if errors:
             raise StageError(". ".join(errors))
@@ -453,7 +465,8 @@ class PassRunner:
             if restore:  # the restored cut is the card's cut again, so it leaves the list of earlier cuts
                 _drop_cut(ctx.output_dir, restore_id, ctx.files)
             self._drop_stage_files(ctx.output_dir, resume, ctx.files)
-            ctx.log(f"Running again from {plan[resume][1].title}")
+            if resume < len(plan):  # a card that lost its worker during the final copy has no stage left to run
+                ctx.log(f"Running again from {plan[resume][1].title}")
         for index, (step, stage, settings) in enumerate(plan):  # the index counts enabled stages only
             if index < resume:
                 continue
@@ -461,6 +474,8 @@ class PassRunner:
                 raise _Cancelled()  # paused, stopped or deleted: no more stages
             if (not resume or index > resume) and isinstance(data, VideoData) and getattr(stage, "holds_for_approval", lambda _: False)(settings):  # a run from a stage holds at a later stage, not at the one it starts from
                 raise _Held(data, stage.title)
+            if getattr(stage, "export", False) and isinstance(data, VideoData):
+                data = self._with_nas_copy(data, stages, current.id, copier)  # an export stage reads the NAS copy, which the worker's path cannot give it
             stages.append({"key": step.key, "title": stage.title, "status": "running", "started_at": self._now(), "finished_at": None})
             self._passes.update(current.id, stage_index=index, stage_key=step.key, stages=stages)
             ctx.log(f"{stage.title} started")
@@ -498,4 +513,4 @@ class PassRunner:
             ctx.log(f"{stage.title} done")
         if not isinstance(data, VideoData):
             raise StageError("The pipeline did not make a video")
-        return data
+        return self._with_nas_copy(data, stages, current.id, copier)

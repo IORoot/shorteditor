@@ -105,7 +105,8 @@ class CollectorService:
         if record.mode == "auto":
             summary = f"Auto-collect: looks every {record.poll_seconds}s, runs once the folder has been still for {record.settle_seconds}s"
         schedule = Schedule(**draft.model_dump(), summary=summary, next_run=next_run, last_checked=watching.last_checked.isoformat() if watching else None)
-        note = StatusNote(tone="warn", text="Source unreachable: Auto-collect is waiting for it") if watching and watching.unreachable else None
+        away = "Worker unreachable" if record.source_type == "worker" else "Source unreachable"
+        note = StatusNote(tone="warn", text=f"{away}: Auto-collect is waiting for it") if watching and watching.unreachable else None
         config = record.config()
         source = f"worker://{self._worker_label(record.worker_id)}{record.source}" if record.source_type == "worker" else record.source
         return Collector(

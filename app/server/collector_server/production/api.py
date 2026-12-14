@@ -152,7 +152,7 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
 
     @router.post("/folders/preview", response_model=FolderPreview)
     def preview_folders(request: FolderPreviewRequest) -> FolderPreview:
-        return guarded(lambda: service.preview_folders(request.parent_folder, request.pattern, request.output_root))
+        return guarded(lambda: service.preview_folders(request.parent_folder, request.pattern, request.output_root, request.run_on))
 
     @router.post("/batches/bulk", response_model=BulkResult, status_code=201)
     def create_bulk(request: BulkCreate) -> BulkResult:

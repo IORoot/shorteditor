@@ -129,6 +129,16 @@ def test_channel_defaults_for_instagram_youtube_other():
     assert channel_defaults("facebook") == {}
 
 
+def test_a_worker_batch_uploads_and_hashes_the_nas_copy(env):
+    nas = env.tmp_path / "nas.mp4"
+    nas.write_bytes(b"the copy on the nas")
+    env.video = env.video.model_copy(update={"nas_path": str(nas)})  # the worker's own path is not readable here
+    env.video_path.unlink()
+    env.run()
+    assert ("upload", str(nas)) in env.client.calls
+    assert env.exports.for_card(env.card.id).sha256 == hashlib.sha256(b"the copy on the nas").hexdigest()
+
+
 def test_auto_uploads_moves_and_queues(env):
     result = env.run()
     assert result is env.video

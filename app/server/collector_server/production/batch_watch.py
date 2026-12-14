@@ -7,10 +7,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .errors import InvalidInputError
-from .folder_scan import scan_parent
 from .pattern import compile_pattern
 from .repositories import BatchRepository, PassRepository, folder_id
 from .service import ProductionService
+from collector_server.shared.worker import WorkerUnreachable
 
 _log = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class BatchWatcher:
         result = WatchCheck()
         problems: list[str] = []
         try:
-            scan = scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern))
+            scan = self._service.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern))
             with self._service.lock:  # the decision and the cards are one step
                 seen = self._batches.seen(batch_id)
                 replaced = self._tidy_seen(batch_id, seen)
@@ -74,6 +74,8 @@ class BatchWatcher:
                         fresh.append(c.path)
                 if fresh:
                     result.created = self._service.add_cards(batch_id, fresh)
+        except WorkerUnreachable as away:  # the check is tried again at the next interval
+            result.error = f"Worker unreachable: {away}"
         except (InvalidInputError, OSError) as problem:
             result.error = str(problem).rstrip(".")
         except Exception as problem:  # noqa: BLE001 - recorded on the batch; the other batches carry on

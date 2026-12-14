@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS production_batch_seen (
     seen_at TEXT NOT NULL,
     PRIMARY KEY (batch_id, folder)
 );
+CREATE TABLE IF NOT EXISTS production_cleanups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    disk TEXT NOT NULL,
+    root TEXT NOT NULL,
+    path TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS production_exports_by_card ON production_exports (card_id, id);
 CREATE INDEX IF NOT EXISTS production_exports_by_sha ON production_exports (sha256);
 CREATE INDEX IF NOT EXISTS production_cards_by_status ON production_cards (status, id);

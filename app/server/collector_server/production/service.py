@@ -19,7 +19,7 @@ from collector_server.shared.pipeline import PipelineRef, PipelineSource
 from .catalog import StageLibrary
 from .final_copy import final_batch_dir, remove_batch_copies
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
-from .folder_scan import Candidate, scan_parent
+from .folder_scan import Candidate, ScanResult, scan_parent, scan_parent_on_worker
 from .postiz_client import PostizClient, PostizError
 from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
@@ -498,8 +498,7 @@ class ProductionService:
             raise InvalidInputError(f"The folder {input_folder} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
         self._check_apart(input_folder, root, disk)
         if folders is None:
-            worker = self._worker_named(run_on)
-            folders = self._card_folders(input_folder) if worker is None else self._card_folders_on_worker(worker, input_folder)  # the scan is slow, so it is done before the lock is taken
+            folders = self._card_folders_for(run_on, input_folder)  # the scan is slow, so it is done before the lock is taken
         with self._lock:
             stored = [] if pipeline_id is not None else steps  # a pipeline batch reads its steps from the pipeline
             batch = self._batches.create(name, input_folder, pipeline_id, stored, run_on, root, self._now(), folder_pattern, auto_run, template, ignore_subfolders,
@@ -511,13 +510,18 @@ class ProductionService:
                 raise
         return batch
 
+    def scan_folders(self, run_on: str, parent: str, pattern: re.Pattern[str]) -> ScanResult:
+        """The folders inside `parent` that match the pattern, read on the worker the batch is tied to, or on this computer."""
+        worker = self._worker_named(run_on)
+        return scan_parent(parent, pattern) if worker is None else scan_parent_on_worker(worker, parent, pattern)
+
     @staticmethod
-    def _folders_with_videos(scan) -> list[str]:  # noqa: ANN001
+    def _folders_with_videos(scan: ScanResult, disk: Files = LOCAL_FILES) -> list[str]:
         """Each folder that has videos and could be read fully, once even when two links point at it."""
         seen: set[str] = set()
         folders: list[str] = []
         for c in scan.matches:
-            real = os.path.realpath(c.path)
+            real = os.path.realpath(c.path) if disk is LOCAL_FILES else c.path  # a worker's folders are not links on this disk
             if c.clip_count == 0 or c.incomplete or c.name.startswith(".") or real in seen:
                 continue
             seen.add(real)
@@ -529,6 +533,10 @@ class ProductionService:
         """One card per sub-folder that holds videos. A folder with no such sub-folder is one card itself."""
         folders = cls._folders_with_videos(scan_parent(input_folder, re.compile(".*")))
         return folders or [input_folder]
+
+    def _card_folders_for(self, run_on: str, input_folder: str) -> list[str]:
+        worker = self._worker_named(run_on)
+        return self._card_folders(input_folder) if worker is None else self._card_folders_on_worker(worker, input_folder)
 
     @staticmethod
     def _card_folders_on_worker(worker: Worker, input_folder: str) -> list[str]:
@@ -545,8 +553,8 @@ class ProductionService:
         if batch.ignore_subfolders:
             return [batch.input_folder]
         if batch.folder_pattern is None:
-            return self._card_folders(batch.input_folder)
-        folders = self._folders_with_videos(scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern)))
+            return self._card_folders_for(batch.run_on, batch.input_folder)
+        folders = self._folders_with_videos(self.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern)), self._files_for(batch))
         if not folders:
             raise InvalidInputError("No folder matches this batch's pattern any more, so there is nothing to run")
         return folders
@@ -607,20 +615,21 @@ class ProductionService:
                               steps: list[StageStep] | None = None):  # noqa: ANN201
         """Everything a bulk create or a watch needs to be valid, checked before anything is saved. Returns the compiled pattern."""
         self._check_parent(parent)
-        if not os.path.isdir(parent):
-            raise InvalidInputError(f"The folder {parent} does not exist")
+        disk = self._files_on(run_on)  # the worker's disk for a batch tied to one: its folders are not on this computer
+        if not disk.isdir(parent):
+            raise InvalidInputError(f"The folder {parent} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
         compiled = compile_pattern(pattern)
         check_template(name_template, compiled)
         root = self._check_settings(self._resolve(pipeline_id, steps)[0], run_on, output_root, parent)
-        self._check_apart(parent, root)
+        self._check_apart(parent, root, disk)
         return compiled
 
-    def preview_folders(self, parent: str, pattern: str, output_root: str | None = None) -> FolderPreview:
+    def preview_folders(self, parent: str, pattern: str, output_root: str | None = None, run_on: str = ANY) -> FolderPreview:
         self._check_parent(parent)
         compiled = compile_pattern(pattern)
         if output_root:
-            self._check_apart(parent, output_root)
-        scan = scan_parent(parent, compiled)
+            self._check_apart(parent, output_root, self._files_on(run_on))
+        scan = self.scan_folders(run_on, parent, compiled)
         taken = self.taken_folders()
         return FolderPreview(matches=[self._item(c, taken, self._parent_batched(parent, pattern)) for c in scan.matches],
                              not_matching=scan.not_matching, truncated=scan.truncated)
@@ -638,8 +647,8 @@ class ProductionService:
             self._check_watch(request.ignore_subfolders, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check)
         compiled = self.check_folder_settings(request.parent_folder, pattern, request.name_template, request.pipeline_id, request.run_on, request.output_root)
         check_template(request.name_template, re.compile(""))  # the batch is named once, from the parent folder, so only {name} can be used
-        scan = None if request.ignore_subfolders else scan_parent(request.parent_folder, compiled)  # the slow part, done before the lock is taken
-        folders = [request.parent_folder] if scan is None else self._folders_with_videos(scan)
+        scan = None if request.ignore_subfolders else self.scan_folders(request.run_on, request.parent_folder, compiled)  # the slow part, done before the lock is taken
+        folders = [request.parent_folder] if scan is None else self._folders_with_videos(scan, self._files_on(request.run_on))
         parent_name = os.path.basename(os.path.normpath(request.parent_folder))
         name = request.name.strip() if request.name and request.name.strip() else render_name(request.name_template, re.match("", ""), parent_name)
         with self._lock:  # the check and the creation are one step, so two requests never make the same batch
@@ -989,10 +998,10 @@ class ProductionService:
             root_changes = output_root is not None and output_root != batch.output_root
             if root_changes:
                 try:
-                    check_root(output_root)
+                    check_root(output_root, self._files_for(batch))
                 except OutputFolderError as error:
                     raise InvalidInputError(str(error)) from error
-                self._check_apart(batch.input_folder, output_root)
+                self._check_apart(batch.input_folder, output_root, self._files_for(batch))
             if root_changes or template_changes:
                 if any(c.output is not None for c in self._passes.for_batch(batch_id)):
                     raise StateError("The output folder or folder name cannot change after a card has a finished video. Start a new batch for a new output folder")
@@ -1001,9 +1010,10 @@ class ProductionService:
             if input_changes:
                 if not os.path.isabs(input_folder):
                     raise InvalidInputError("The input folder must be an absolute path")
-                if not os.path.isdir(input_folder):
-                    raise InvalidInputError(f"The folder {input_folder} does not exist")
-                self._check_apart(input_folder, output_root if output_root is not None else batch.output_root)
+                disk = self._files_for(batch)
+                if not disk.isdir(input_folder):
+                    raise InvalidInputError(f"The folder {input_folder} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
+                self._check_apart(input_folder, output_root if output_root is not None else batch.output_root, disk)
                 if any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
                     raise StateError("This batch is waiting or running. Pause or stop it before changing its input folder")
                 # worked out before anything is written, so a folder with nothing to run leaves the batch unchanged
@@ -1038,7 +1048,7 @@ class ProductionService:
             if folders is not None:
                 self._start_run(self._need_batch(batch_id), folders)
             if watching and not batch.watching and batch.folder_pattern is not None:  # from now on: what is there already is not the watch's to add
-                self._skip_settled(self._need_batch(batch_id), scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern)))
+                self._skip_settled(self._need_batch(batch_id), self.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern)))
             if pipeline_id is not None and pipeline_id != batch.pipeline_id:
                 self._batches.set_pipeline(batch_id, pipeline_id)
             return self._need_batch(batch_id)

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
 
+from collector_server.shared.worker import Worker
+from collector_server.shared.worker_listing import WorkerFolderMissing, list_folder
 from .errors import InvalidInputError
 
 MAX_FOLDERS = 2000
@@ -73,6 +76,60 @@ def scan_parent(parent: str, pattern: re.Pattern[str]) -> ScanResult:
         clips, newest, incomplete = _inspect(real, budget)
         matches.append(Candidate(shown, path, clips, newest, found, incomplete))
     return ScanResult(matches, not_matching, truncated or budget.spent)
+
+
+def scan_parent_on_worker(worker: Worker, parent: str, pattern: re.Pattern[str]) -> ScanResult:
+    """Like scan_parent, for a folder on a worker: the folders directly inside `parent` whose whole name matches the pattern,
+    read through the worker. An unreachable worker raises WorkerUnreachable."""
+    try:
+        names = list_folder(worker, parent).folders
+    except WorkerFolderMissing as error:
+        raise InvalidInputError(f"The folder {parent} cannot be read on the worker") from error
+    budget = _Budget()
+    matches: list[Candidate] = []
+    not_matching = looked_at = 0
+    truncated = False
+    for name in names:
+        if name.startswith("."):
+            continue
+        looked_at += 1
+        if looked_at > MAX_FOLDERS:
+            truncated = True
+            break
+        shown = unicodedata.normalize("NFC", name)
+        found = pattern.fullmatch(shown)
+        if found is None:
+            not_matching += 1
+            continue
+        path = posixpath.join(parent, name)
+        clips, newest, incomplete = _inspect_on_worker(worker, path, budget)
+        matches.append(Candidate(shown, path, clips, newest, found, incomplete))
+    return ScanResult(matches, not_matching, truncated or budget.spent)
+
+
+def _inspect_on_worker(worker: Worker, folder: str, budget: "_Budget") -> tuple[int, float | None, bool]:
+    """Like _inspect, for a folder on a worker: videos inside it, when anything inside last changed, and whether all of it could be read."""
+    clips = seen = 0
+    newest: float | None = None
+    incomplete = budget.spent
+    pending = [] if incomplete else [folder]
+    while pending:
+        current = pending.pop()
+        try:
+            listing = list_folder(worker, current)
+        except WorkerFolderMissing:
+            incomplete = True
+            continue
+        seen += len(listing.files) + len(listing.folders)
+        budget.entries += len(listing.files) + len(listing.folders)
+        if seen > MAX_FILES or budget.spent:
+            return clips, newest, True
+        pending.extend(posixpath.join(current, name) for name in listing.folders)
+        for file in listing.files:
+            newest = _latest(newest, file.modified)
+            if posixpath.splitext(file.name)[1].lower() in _VIDEO:
+                clips += 1
+    return clips, newest, incomplete
 
 
 class _Budget:

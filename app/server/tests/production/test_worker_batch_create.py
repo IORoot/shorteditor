@@ -88,3 +88,52 @@ def test_the_output_folder_must_not_overlap_the_input_folder_on_the_worker(made)
     service, _ = made
     with pytest.raises(InvalidInputError, match="must not overlap"):
         service.create_batch("Coach", "/Volumes/clips", None, "mac", "/Volumes/clips/out", steps=STEPS)
+
+
+PATTERN = r"class-\d"
+
+
+def bulk(**changes):
+    from collector_server.production.models import BulkCreate
+
+    return BulkCreate(**{"parent_folder": "/Volumes/clips", "pattern": PATTERN, "pipeline_id": 1, "run_on": "mac", "output_root": "/Volumes/out", "auto_run": True, **changes})
+
+
+def test_the_folder_preview_for_a_worker_lists_the_workers_folders(made):
+    service, _ = made
+    preview = service.preview_folders("/Volumes/clips", PATTERN, "/Volumes/out", run_on="mac")
+    assert [(item.name, item.clip_count, item.status) for item in preview.matches] == [("class-1", 1, "will_create"), ("class-2", 0, "no_videos")]
+
+
+def test_a_bulk_create_for_a_worker_reads_the_folders_on_the_worker(made):
+    service, _ = made
+    result = service.create_batches(bulk())
+    batch = result.created[0]
+    assert batch.run_on == "mac"
+    assert [card.folder for card in service._passes.for_batch(batch.id)] == ["/Volumes/clips/class-1"]
+    assert [item.name for item in result.skipped] == ["class-2"]
+
+
+def test_a_bulk_create_for_a_worker_that_is_away_waits_for_it_rather_than_reading_this_disk(made):
+    service, mac = made
+    mac.away = True
+    with pytest.raises(WorkerUnreachable):
+        service.create_batches(bulk())
+
+
+def test_a_bulk_folder_missing_on_the_worker_is_refused_saying_so(made):
+    service, _ = made
+    with pytest.raises(InvalidInputError, match="does not exist on the worker"):
+        service.create_batches(bulk(parent_folder="/Volumes/gone"))
+
+
+def test_running_a_worker_bulk_batch_again_picks_up_new_folders_on_the_worker(made):
+    service, mac = made
+    batch = service.create_batches(bulk()).created[0]
+    mac.tree["/Volumes/clips"]["folders"].append("class-3")
+    mac.tree["/Volumes/clips/class-3"] = {"files": ["b.mov"]}
+    for card in service._passes.for_batch(batch.id):
+        service._passes.update(card.id, status="done")
+    service.run_again(batch.id, None)
+    latest = service._runs.latest(batch.id)
+    assert sorted(card.folder for card in service._passes.for_run(latest.id)) == ["/Volumes/clips/class-1", "/Volumes/clips/class-3"]
