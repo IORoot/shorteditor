@@ -66,7 +66,9 @@ jobs:
     needs: [decide, checks]
     # Runs only when decide succeeded and checks passed, or were skipped on purpose ([skip tests] or suites set to none).
     # No always(): a failed or skipped decide must not let the build run unchecked.
-    if: ${{ needs.decide.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.checks.result) }}
+    # always() stops GitHub adding an implicit success(), which skipped this job whenever checks were skipped.
+    # The explicit test below still stops a failed check or decide step from building.
+    if: ${{ always() && needs.decide.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.checks.result) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
