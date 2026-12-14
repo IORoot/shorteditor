@@ -80,7 +80,7 @@ describe('Production folders and watching batches, end to end', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create 1 batch' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New batch' })).toBeNull());
     expect(backend.posted(/\/batches\/bulk$/)[0].body).toEqual({
-      parentFolder: '/c', pattern: DATE_PATTERN, name: 'c', nameTemplate: '{name}', runOn: 'any', pipelineId: 1, autoRun: false,
+      parentFolder: '/c', pattern: DATE_PATTERN, name: 'c', nameTemplate: '{name}', runOn: 'local', pipelineId: 1, autoRun: false,
     });
     await waitFor(() => expect(screen.getByRole('button', { name: 'c, Queued' })).toBeInTheDocument());
   });
@@ -99,7 +99,7 @@ describe('Production folders and watching batches, end to end', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New batch' })).toBeNull());
     expect(backend.posted(/\/watches$/)).toHaveLength(0);
     expect(backend.posted(/\/batches\/bulk$/)[0].body).toEqual({
-      parentFolder: '/c', pattern: DATE_PATTERN, name: 'Coach', nameTemplate: '{name}', runOn: 'any', pipelineId: 1, autoRun: false,
+      parentFolder: '/c', pattern: DATE_PATTERN, name: 'Coach', nameTemplate: '{name}', runOn: 'local', pipelineId: 1, autoRun: false,
       watching: true, watchExisting: false, watchIntervalMinutes: 5, watchSettleMinutes: 10, watchMaxPerCheck: 20,
     });
   });

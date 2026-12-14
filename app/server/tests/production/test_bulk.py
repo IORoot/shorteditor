@@ -43,7 +43,7 @@ def world(db, tmp_path):
         return str(parent / name)
 
     w.folder = folder
-    w.request = lambda **kw: BulkCreate(**{"parent_folder": str(parent), "pattern": DATE, "pipeline_id": 1, "auto_run": True, **kw})
+    w.request = lambda **kw: BulkCreate(**{"parent_folder": str(parent), "pattern": DATE, "pipeline_id": 1, "auto_run": True, "run_on": "local", **kw})
     return w
 
 
@@ -66,7 +66,7 @@ def test_preview_marks_will_create_already_batched_and_no_videos(world):
     preview = world.service.preview_folders(str(world.parent), DATE)
     assert [(i.name, i.status, i.clip_count) for i in preview.matches] == [
         ("2026-11-07_a", "will_create", 2), ("2026-11-08_b", "will_create", 2), ("2026-11-09_c", "no_videos", 0)]
-    world.service.create_batch("Earlier", str(world.parent), 1, "any", None)
+    world.service.create_batch("Earlier", str(world.parent), 1, "local", None)
     preview = world.service.preview_folders(str(world.parent), DATE)
     assert [i.status for i in preview.matches] == ["already_batched", "already_batched", "no_videos"]
 
@@ -202,10 +202,10 @@ def test_two_bulk_requests_at_once_make_one_batch(world):
 @pytest.mark.full
 def test_bulk_route_201_422_and_shape(world, client):
     world.folder("2026-11-07_a")
-    ok = client.post("/api/production/batches/bulk", json={"parentFolder": str(world.parent), "pattern": DATE, "pipelineId": 1})
+    ok = client.post("/api/production/batches/bulk", json={"parentFolder": str(world.parent), "pattern": DATE, "pipelineId": 1, "runOn": "local"})
     assert ok.status_code == 201
     assert [b["name"] for b in ok.json()["created"]] == [world.parent.name] and ok.json()["skipped"] == []
-    again = client.post("/api/production/batches/bulk", json={"parentFolder": str(world.parent), "pattern": DATE, "pipelineId": 1})
+    again = client.post("/api/production/batches/bulk", json={"parentFolder": str(world.parent), "pattern": DATE, "pipelineId": 1, "runOn": "local"})
     assert again.status_code == 422 and "already has a batch" in again.json()["detail"]
     bad = client.post("/api/production/folders/preview", json={"parentFolder": str(world.parent), "pattern": "(a+)+"})
     assert bad.status_code == 422 and "far too long" in bad.json()["detail"]
@@ -306,7 +306,7 @@ def test_the_lock_is_not_held_while_a_big_folder_is_scanned(world, monkeypatch):
 @pytest.mark.full
 def test_bulk_skips_a_folder_another_batch_already_covers(world):
     taken = world.folder("2026-11-07_a")
-    world.service.create_batch("Earlier", taken, 1, "any", None)
+    world.service.create_batch("Earlier", taken, 1, "local", None)
     world.folder("2026-11-08_b")
     result = world.service.create_batches(world.request())
     assert card_names(world, result.created[0].id) == ["2026-11-08_b"]

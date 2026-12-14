@@ -1,4 +1,5 @@
 import os
+import time
 
 import pytest
 
@@ -7,25 +8,33 @@ from collector_server.shared.worker_listing import WorkerFolderMissing, list_fol
 from tests.production.test_ssh_worker import fake_ssh, make_worker  # noqa: F401  (fake_ssh is a fixture)
 
 
-def test_listing_a_path_returns_folders_and_files_with_size_and_modified_time(fake_ssh, tmp_path):
-    (tmp_path / "sub").mkdir()
-    clip = tmp_path / "clip one.mp4"  # a space in the name must survive the remote shell
+@pytest.fixture
+def folder(tmp_path):
+    """The folder to list. tmp_path itself also holds the stand-in ssh's bin folder and log, so it is not listed."""
+    path = tmp_path / "listed"
+    path.mkdir()
+    return path
+
+
+def test_listing_a_path_returns_folders_and_files_with_size_and_modified_time(fake_ssh, folder):
+    (folder / "sub").mkdir()
+    clip = folder / "clip one.mp4"  # a space in the name must survive the remote shell
     clip.write_bytes(b"x" * 1234)
     os.utime(clip, (1_700_000_000, 1_700_000_000))
-    listing = list_folder(make_worker(), str(tmp_path))
+    listing = list_folder(make_worker(), str(folder))
     assert listing.folders == ["sub"]
     assert [(f.name, f.size, f.modified) for f in listing.files] == [("clip one.mp4", 1234, 1_700_000_000)]
 
 
-def test_only_what_is_directly_inside_the_path_is_listed(fake_ssh, tmp_path):
-    (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "deep.mp4").write_bytes(b"x")
-    listing = list_folder(make_worker(), str(tmp_path))
+def test_only_what_is_directly_inside_the_path_is_listed(fake_ssh, folder):
+    (folder / "sub").mkdir()
+    (folder / "sub" / "deep.mp4").write_bytes(b"x")
+    listing = list_folder(make_worker(), str(folder))
     assert listing.folders == ["sub"] and listing.files == []
 
 
-def test_an_empty_folder_lists_nothing(fake_ssh, tmp_path):
-    listing = list_folder(make_worker(), str(tmp_path))
+def test_an_empty_folder_lists_nothing(fake_ssh, folder):
+    listing = list_folder(make_worker(), str(folder))
     assert listing.folders == [] and listing.files == []
 
 
@@ -48,10 +57,11 @@ def test_a_refused_key_gives_the_key_refused_reason(fake_ssh, tmp_path, monkeypa
     assert error.value.reason == KEY_REFUSED
 
 
-def test_the_listing_gives_the_creation_time_apart_from_the_modified_time(fake_ssh, tmp_path):
-    clip = tmp_path / "clip.mp4"
+def test_the_listing_gives_the_creation_time_apart_from_the_modified_time(fake_ssh, folder):
+    clip = folder / "clip.mp4"
     clip.write_bytes(b"x")
-    os.utime(clip, (1_700_000_000, 1_700_000_000))  # modified long ago, but the file was only just made
-    (file,) = list_folder(make_worker(), str(tmp_path)).files
-    assert file.modified == 1_700_000_000
-    assert file.created > 1_700_000_000 + 86_400
+    later = time.time() + 10 * 86_400  # modified well after it was made (an earlier time would also pull macOS's creation time back to it)
+    os.utime(clip, (later, later))
+    (file,) = list_folder(make_worker(), str(folder)).files
+    assert file.modified == pytest.approx(later)
+    assert abs(file.created - time.time()) < 86_400  # it was made just now

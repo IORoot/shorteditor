@@ -126,52 +126,63 @@ def worker_record(collectors, source, tmp_path, **overrides):
     return collectors.add_with_config(config_for(source, tmp_path / "out", source_type="worker", worker_id="ssh-1", **overrides))
 
 
+def started_run(runs, clock, record):
+    """The runs row a move's file log points at: the log needs a real run to belong to."""
+    return runs.add(record.id, clock.now(), "manual", "running", "Starting…")
+
+
 def collected(tmp_path):
     return sorted(str(p.relative_to(tmp_path / "out")) for p in (tmp_path / "out").rglob("*") if p.is_file() or p.is_symlink())
 
 
-def test_a_worker_move_runs_on_the_worker_and_puts_the_clips_in_the_output_folder(db, collectors, planner, fake_ssh, source, tmp_path):
+def test_a_worker_move_runs_on_the_worker_and_puts_the_clips_in_the_output_folder(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
     mover, moves = worker_mover(db, planner, fake_ssh)
-    result = mover.move(worker_record(collectors, source, tmp_path), 1, lambda text: None)
+    record = worker_record(collectors, source, tmp_path)
+    run = started_run(runs, clock, record)
+    result = mover.move(record, run.id, lambda text: None)
     assert result == "Moved 2 clips into 1 folder"
     assert collected(tmp_path) == ["2026-11-14_Sat_coach/GX010412.MP4", "2026-11-14_Sat_coach/GX010413.MP4"]
     assert not (source / "GX010412.MP4").exists()
     assert (tmp_path / "out/2026-11-14_Sat_coach/GX010412.MP4").read_bytes() == b"GX010412.MP4"
-    assert moves.count(1) == 2
+    assert moves.count(run.id) == 2
     assert fake_ssh.calls()  # the work went over the worker's connection
 
 
-def test_a_worker_copy_keeps_the_originals(db, collectors, planner, fake_ssh, source, tmp_path):
+def test_a_worker_copy_keeps_the_originals(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
     mover, _ = worker_mover(db, planner, fake_ssh)
-    result = mover.move(worker_record(collectors, source, tmp_path, transfer="copy"), 1, lambda text: None)
+    record = worker_record(collectors, source, tmp_path, transfer="copy")
+    result = mover.move(record, started_run(runs, clock, record).id, lambda text: None)
     assert result == "Copied 2 clips into 1 folder"
     assert (source / "GX010412.MP4").read_bytes() == b"GX010412.MP4"
     assert len(collected(tmp_path)) == 2
 
 
-def test_a_worker_link_makes_links_to_the_originals(db, collectors, planner, fake_ssh, source, tmp_path):
+def test_a_worker_link_makes_links_to_the_originals(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
     mover, _ = worker_mover(db, planner, fake_ssh)
-    mover.move(worker_record(collectors, source, tmp_path, transfer="link"), 1, lambda text: None)
+    record = worker_record(collectors, source, tmp_path, transfer="link")
+    mover.move(record, started_run(runs, clock, record).id, lambda text: None)
     link = tmp_path / "out/2026-11-14_Sat_coach/GX010412.MP4"
     assert link.is_symlink() and os.readlink(link) == str(source / "GX010412.MP4")
 
 
-def test_a_path_with_spaces_and_quotes_is_transferred_whole(db, collectors, planner, fake_ssh, tmp_path):
+def test_a_path_with_spaces_and_quotes_is_transferred_whole(db, collectors, runs, clock, planner, fake_ssh, tmp_path):
     folder = tmp_path / "my clips"
     make_clip(folder / "it's a raw.mov", datetime(2026, 11, 14, 9, 0, tzinfo=LONDON))
     mover, _ = worker_mover(db, planner, fake_ssh)
     record = worker_record(collectors, folder, tmp_path, filters=[FilterGroup(rules=[FilterRule(kind="name", value="raw")])])
-    mover.move(record, 1, lambda text: None)
+    mover.move(record, started_run(runs, clock, record).id, lambda text: None)
     assert collected(tmp_path) == ["2026-11-14_Sat_coach/it's a raw.mov"]
 
 
-def test_the_folders_a_worker_run_creates_are_logged_for_undo(db, collectors, planner, fake_ssh, source, tmp_path):
+def test_the_folders_a_worker_run_creates_are_logged_for_undo(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
     mover, moves = worker_mover(db, planner, fake_ssh)
-    mover.move(worker_record(collectors, source, tmp_path), 1, lambda text: None)
-    assert [m.transfer for m in moves.for_run(1)][0] == "mkdir"
+    record = worker_record(collectors, source, tmp_path)
+    run = started_run(runs, clock, record)
+    mover.move(record, run.id, lambda text: None)
+    assert [m.transfer for m in moves.for_run(run.id)][0] == "mkdir"
 
 
-def test_a_worker_move_stops_and_says_why_when_a_clip_cannot_be_transferred(db, collectors, planner, fake_ssh, source, tmp_path):
+def test_a_worker_move_stops_and_says_why_when_a_clip_cannot_be_transferred(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
     mover, moves = worker_mover(db, planner, fake_ssh)
     record = worker_record(collectors, source, tmp_path)
     (tmp_path / "out" / "2026-11-14_Sat_coach").mkdir(parents=True)
@@ -179,7 +190,7 @@ def test_a_worker_move_stops_and_says_why_when_a_clip_cannot_be_transferred(db, 
     plan = planner.plan(record)  # the planner avoids the existing folder, so build the clash by hand
     plan.groups[0].files[1] = plan.groups[0].files[1].__class__(plan.groups[0].files[1].source, str(tmp_path / "out" / "2026-11-14_Sat_coach" / "GX010413.MP4"), 1)
     with pytest.raises(TransferError, match="Stopped after 1 of 2: Destination already exists"):
-        TransferExecutor(WorkerTransfer(make_worker()), moves).execute(plan, "copy", 1, lambda text: None)
+        TransferExecutor(WorkerTransfer(make_worker()), moves).execute(plan, "copy", started_run(runs, clock, record).id, lambda text: None)
 
 
 def test_an_unreachable_worker_fails_the_run_without_touching_any_clip(db, collectors, planner, fake_ssh, source, tmp_path):

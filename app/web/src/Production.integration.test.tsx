@@ -86,7 +86,7 @@ describe('Production, end to end', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create 1 batch' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New batch' })).toBeNull());
     expect(backend.posted(/\/batches\/bulk$/)[0].body).toEqual({
-      parentFolder: '/clips/coach', pattern: '^\\d{4}-\\d{2}-\\d{2}_.+$', name: 'Coach Saturdays', nameTemplate: '{name}', pipelineId: 1, runOn: 'any', autoRun: false, ignoreSubfolders: true,
+      parentFolder: '/clips/coach', pattern: '^\\d{4}-\\d{2}-\\d{2}_.+$', name: 'Coach Saturdays', nameTemplate: '{name}', pipelineId: 1, runOn: 'local', autoRun: false, ignoreSubfolders: true,
     });
     await waitFor(() => expect(backend.boardLoads()).toBeGreaterThan(before));
   });

@@ -46,7 +46,7 @@ def env(db, tmp_path, monkeypatch):
     clip.write_bytes(b"x")
     answers = iter(['{"actions": [{"start": 2, "end": 5}]}', '{"actions": [{"start": 10, "end": 12}]}', '{"actions": [{"start": 20, "end": 22}]}'])
     asked = []
-    monkeypatch.setattr(detect, "first_content", lambda prompt, frames, length: [{"type": "text", "text": prompt}])
+    monkeypatch.setattr(detect, "first_content", lambda prompt, frames, length, files=None: [{"type": "text", "text": prompt}])
     monkeypatch.setattr(detect, "extract_frames", lambda ctx, piece, folder, fps: ["f.jpg"])
     monkeypatch.setattr(detect, "send", lambda model, messages, key: asked.append(1) or (next(answers), "stop"))
     make = Make()
