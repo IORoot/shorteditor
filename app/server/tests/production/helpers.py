@@ -38,7 +38,8 @@ def fake_registry():
 
 
 FFMPEG = _binary("ffmpeg")
-requires_ffmpeg = pytest.mark.skipif(not os.path.exists(FFMPEG), reason="ffmpeg not installed")
+# Skip where FFmpeg is missing locally. CI sets CI=true, so there a missing FFmpeg fails the test and cannot hide as a skip.
+requires_ffmpeg = pytest.mark.skipif(not os.path.exists(FFMPEG) and not os.environ.get("CI"), reason="ffmpeg not installed")
 
 
 def make_clip(path, seconds=2.0, width=320, height=180, audio=True, creation_time=None, audio_seconds=None):

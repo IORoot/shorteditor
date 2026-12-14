@@ -1,6 +1,7 @@
 name: docker
 
 on:
+  pull_request:
   push:
     branches: [master]
     tags: ['v*']
@@ -40,6 +41,10 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             suites="$INPUT_SUITES"
             filter="$INPUT_FILTER"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            # checks.yml already runs on pull requests; here we only prove the image builds and starts.
+            suites=none
+            filter=""
           elif [[ "$HEAD_MESSAGE" == *"[skip tests]"* ]]; then
             suites=none
             filter=""
@@ -61,7 +66,9 @@ jobs:
     needs: [decide, checks]
     # Runs only when decide succeeded and checks passed, or were skipped on purpose ([skip tests] or suites set to none).
     # No always(): a failed or skipped decide must not let the build run unchecked.
-    if: ${{ needs.decide.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.checks.result) }}
+    # always() stops GitHub adding an implicit success(), which skipped this job whenever checks were skipped.
+    # The explicit test below still stops a failed check or decide step from building.
+    if: ${{ always() && needs.decide.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.checks.result) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -123,6 +130,7 @@ jobs:
         run: docker rm -f smoke || true
 
       - name: Tag and push
+        if: github.event_name != 'pull_request'
         run: |
           tags=("$IMAGE:latest" "$IMAGE:${{ github.sha }}")
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
