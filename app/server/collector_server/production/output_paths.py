@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
+
+from collector_server.shared.worker_files import LOCAL_FILES, Files
 
 from .models import DEFAULT_FOLDER_TEMPLATE, Batch
 
@@ -58,41 +59,41 @@ class OutputFolderError(ValueError):
     """The chosen output folder cannot be used, in words the user can act on."""
 
 
-def check_root(root: str) -> None:
+def check_root(root: str, files: Files = LOCAL_FILES) -> None:
     """An output folder is usable when it is new (its parent exists), empty, or one this app made before.
 
-    Anything else is refused, because the app deletes folders inside its output folder.
+    Anything else is refused, because the app deletes folders inside its output folder. `files` is the disk the folder is on.
     """
     if not os.path.isabs(root):
         raise OutputFolderError("The output folder must be an absolute path")
-    real = os.path.realpath(root)
+    real = files.realpath(root)
     if real == os.sep:
         raise OutputFolderError("The output folder cannot be the top of the disk")
-    if os.path.lexists(root):
-        if not os.path.isdir(real):
+    if files.lexists(root):
+        if not files.isdir(real):
             raise OutputFolderError(f"{root} is not a folder")
-        if os.listdir(real) and not os.path.exists(os.path.join(real, MARKER)):
+        if files.listdir(real) and not files.exists(os.path.join(real, MARKER)):
             raise OutputFolderError(f"{root} already holds other files. Pick a new or empty folder, or one this app made")
     else:
         # New folders are fine at any depth: the nearest folder that exists must be a real folder.
         above = os.path.dirname(real)
-        while not os.path.lexists(above) and above != os.path.dirname(above):
+        while not files.lexists(above) and above != os.path.dirname(above):
             above = os.path.dirname(above)
-        if not os.path.isdir(above):
+        if not files.isdir(above):
             raise OutputFolderError(f"{above} is not a folder, so {root} cannot be created inside it")
 
 
-def claim_root(root: str) -> None:
+def claim_root(root: str, files: Files = LOCAL_FILES) -> None:
     """Create the output folder if needed and mark it as ours."""
-    check_root(root)
-    os.makedirs(root, exist_ok=True)
-    open(os.path.join(root, MARKER), "a").close()
+    check_root(root, files)
+    files.makedirs(root)
+    files.touch(os.path.join(root, MARKER))
 
 
-def remove_inside(root: str, path: str | None) -> None:
+def remove_inside(root: str, path: str | None, files: Files = LOCAL_FILES) -> None:
     """Delete a folder only if it really sits inside an output folder this app made."""
-    if not path or not os.path.lexists(path) or os.path.islink(path):
+    if not path or not files.lexists(path) or files.islink(path):
         return
-    base, target = os.path.realpath(root), os.path.realpath(path)
-    if target.startswith(base + os.sep) and os.path.exists(os.path.join(base, MARKER)):
-        shutil.rmtree(target, ignore_errors=True)
+    base, target = files.realpath(root), files.realpath(path)
+    if target.startswith(base + os.sep) and files.exists(os.path.join(base, MARKER)):
+        files.rmtree(target)

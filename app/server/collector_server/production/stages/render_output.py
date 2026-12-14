@@ -61,7 +61,7 @@ class RenderOutput:
                 raise StageError(f"A {settings.max_size_mb:g} MB limit is too small for a {data.duration:.0f} s video")
             bitrate = int(base * _BITRATE_FACTOR[settings.quality])
             ctx.log(f"Rendering at {bitrate // 1000} kbps to stay under {settings.max_size_mb:g} MB")
-        os.makedirs(ctx.output_dir, exist_ok=True)
+        ctx.files.makedirs(ctx.output_dir)
         out = os.path.join(ctx.output_dir, settings.file_name)
         attempts = 1
         size = self._encode(data, ctx, out, fps, audio_kbps, bitrate, quality)
@@ -76,7 +76,7 @@ class RenderOutput:
             size = self._encode(data, ctx, out, fps, audio_kbps, bitrate, quality)
             if size > limit:
                 with contextlib.suppress(OSError):  # an over-limit video is not kept as a result
-                    os.remove(out)
+                    ctx.files.remove(out)
                 raise StageError(f"Rendered {_mb(size)} MB, over the {settings.max_size_mb:g} MB limit, even after one re-render")
         return VideoData(path=out, duration=ctx.ffmpeg.duration(out), size_bytes=size, attempts=attempts)
 
@@ -91,9 +91,9 @@ class RenderOutput:
             ])
         except BaseException:
             with contextlib.suppress(OSError):  # a half-written video is never kept as a result
-                os.remove(out)
+                ctx.files.remove(out)
             raise
-        return os.path.getsize(out)
+        return ctx.files.size(out)
 
 
 def _mb(size_bytes: int) -> str:

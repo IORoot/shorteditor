@@ -51,7 +51,7 @@ class FfmpegCommand:
         output = os.path.join(ctx.work_dir, "ffmpeg-joined.mp4")
         ctx.ffmpeg.run(["-i", data.path, *fill_placeholders(args, data.path, output), output])
         ctx.log("Ran FFmpeg on the joined video")
-        return VideoData(path=output, duration=ctx.ffmpeg.duration(output), size_bytes=os.path.getsize(output))
+        return VideoData(path=output, duration=ctx.ffmpeg.duration(output), size_bytes=ctx.files.size(output))
 
 
 STAGE = FfmpegCommand()

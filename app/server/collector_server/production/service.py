@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import threading
@@ -29,7 +30,7 @@ from .runner import ROLLBACK, archived_cut, archived_cuts, current_cut_recipe
 from .stages import cut_versions
 from .stages.scan_folder import ScanFolder, ScanSettings
 from .stages.postiz_export import post_blocker, replaceable_posts
-from .start_points import start_points
+from .start_points import ASSUME_PRESENT, start_points
 from .validation import build_settings
 from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
 from .proxy_cache import PROXY, STRIP, ProxyCache
@@ -37,6 +38,7 @@ from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
 from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
 from . import worker_preview
 from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from collector_server.shared.worker_listing import WorkerFolderMissing
 
 _WITH_STAGE = {"running", "blocked", "failed"}
@@ -363,6 +365,11 @@ class ProductionService:
             return None
         get = getattr(self._workers, "worker", None)  # a service given only worker names cannot reach one
         return get(batch.run_on) if get is not None else None
+
+    def _files_for(self, batch: Batch) -> Files:
+        """The disk a batch's results are on: its worker's when it is tied to one, otherwise this computer's."""
+        worker = self._preview_worker(batch)
+        return RemoteFiles(worker) if worker is not None else LOCAL_FILES
 
     def _first_clip_picture_from_worker(self, worker: Worker, batch: Batch, folder: str, own: dict, spec: PictureSpec) -> str | None:
         """Like _first_clip_picture, but the clip is on the worker: its frame is taken there and only the picture comes back.
@@ -732,7 +739,7 @@ class ProductionService:
         index = card.stage_index
         if not 0 < index < len(active) or active[index].key != card.stage_key:
             return {}
-        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root), self._files_for(batch))
         if not points.allowed[index]:
             return {}
         return {"resume_at": index, "stages": [row.model_dump(mode="json") for row in card.stages[:index]]}
@@ -833,13 +840,15 @@ class ProductionService:
     def list_cuts(self, pass_id: int) -> list[CutEntry]:
         """The cuts a card keeps: the one it uses now, then the earlier ones, newest first. A rollback restores one of the earlier ones."""
         card = self._need_pass(pass_id)
-        folder = output_paths(self._need_batch(card.batch_id), card.id, card.number)[0]
+        batch = self._need_batch(card.batch_id)
+        folder = output_paths(batch, card.id, card.number)[0]
+        disk = self._files_for(batch)
         entries = []
         if isinstance(card.output, VideoData):
-            recipe = current_cut_recipe(folder) or {}
+            recipe = current_cut_recipe(folder, disk) or {}
             entries.append(CutEntry(id=recipe.get("id"), current=True, restorable=False, trimmed_clips=len(recipe.get("trims") or {}),
                                     source=recipe.get("source"), made_at=recipe.get("madeAt")))
-        for cut in archived_cuts(folder):
+        for cut in archived_cuts(folder, disk):
             recipe = cut["recipe"] or {}
             entries.append(CutEntry(id=cut["id"], current=False, restorable=cut["recipe"] is not None, trimmed_clips=len(recipe.get("trims") or {}),
                                     source=recipe.get("source"), made_at=recipe.get("madeAt")))
@@ -867,7 +876,7 @@ class ProductionService:
                     raise InvalidInputError(f"{source} is not a video in this card's folder")
             if not 0 <= stage_index < len(active):
                 raise InvalidInputError("Pick a stage of this card to run from")
-            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root), self._files_for(batch))
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
             needs = self._replace_needs_confirm(card, steps, stage_index)
@@ -876,7 +885,7 @@ class ProductionService:
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
             overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in card.overrides.items()}
             if cut_id is not None:
-                kept = archived_cut(output_paths(batch, card.id, card.number)[0], cut_id)
+                kept = archived_cut(output_paths(batch, card.id, card.number)[0], cut_id, self._files_for(batch))
                 if kept is None:
                     raise StateError("That cut is no longer kept, so it cannot be restored")
                 recipe = kept["recipe"]
@@ -1102,20 +1111,22 @@ class ProductionService:
                 self._need_batch(batch_id)
                 if any(p.status in ("queued", "running") for p in self._passes.for_batch(batch_id)):
                     raise StateError("A batch that is waiting or running cannot be deleted. Wait for it to finish, then delete it")
-            folders = [folder for batch_id in batch_ids for folder in self._output_folders(batch_id)]
+            folders = [folder for batch_id in batch_ids for folder in self._output_folders(batch_id)]  # with the disk each is on, read before the rows go
             for batch_id in batch_ids:
                 self._batches.delete(batch_id)
                 if self._proxies is not None:
                     self._proxies.remove_batch(batch_id)
-            for batch_root, output_dir in folders:  # the rows go first, so a folder problem cannot leave a half-deleted batch
-                remove_inside(batch_root, output_dir)
+            for batch_root, output_dir, disk in folders:  # the rows go first, so a folder problem cannot leave a half-deleted batch
+                with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
+                    remove_inside(batch_root, output_dir, disk)
             return len(batch_ids)
 
-    def _output_folders(self, batch_id: int) -> list[tuple[str, str]]:
+    def _output_folders(self, batch_id: int) -> list[tuple[str, str, Files]]:
         batch = self._batches.get(batch_id)
         if batch is None:
             return []
-        return [(batch.output_root, output_paths(batch, card.id, card.number)[0]) for card in self._passes.for_batch(batch_id)]
+        disk = self._files_for(batch)
+        return [(batch.output_root, output_paths(batch, card.id, card.number)[0], disk) for card in self._passes.for_batch(batch_id)]
 
     def _clear_output(self, card: Pass) -> None:
         """Removes the card's kept result folder. Only that folder, and only inside an output folder this app made."""
@@ -1123,7 +1134,8 @@ class ProductionService:
         if batch is None:
             return
         output_dir, _ = output_paths(batch, card.id, card.number)
-        remove_inside(batch.output_root, output_dir)
+        with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
+            remove_inside(batch.output_root, output_dir, self._files_for(batch))
 
     def cards(self) -> list[BatchCard]:
         """Every card of every batch's newest run, for the board."""
@@ -1137,7 +1149,8 @@ class ProductionService:
             for latest in self._passes.for_run(run.id):
                 steps = latest.steps_used or (ref.steps if ref else batch.steps)
                 active = [s for s in steps if s.enabled]
-                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+                bound = self._preview_worker(batch) is not None  # the board does not call a worker for every card: a run checks the files itself
+                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, cut_versions.store_root(batch.output_root), ASSUME_PRESENT if bound else LOCAL_FILES)
                 titles = [self._library.registry.get(s.key).title if self._library.known(s.key) else s.key for s in active]
                 at_stage = latest.status in _WITH_STAGE and bool(latest.stage_key)
                 cards.append(BatchCard(
@@ -1150,7 +1163,7 @@ class ProductionService:
                     waiting_worker=latest.waiting_worker,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
-                    has_previous_cut=bool(archived_cuts(output_paths(batch, latest.id, latest.number)[0])),
+                    has_previous_cut=False if bound else bool(archived_cuts(output_paths(batch, latest.id, latest.number)[0])),
                 ))
         return cards
 

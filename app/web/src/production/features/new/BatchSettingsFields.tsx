@@ -21,10 +21,12 @@ export interface BatchSettingsFieldsProps {
   showFolderTemplate?: boolean;
   /** The batch's input folder: the default output folder sits beside it. */
   inputFolder?: string;
+  /** The batch already has a worker and stays on it: shown, not chosen. */
+  runOnLocked?: boolean;
 }
 
 /** What every batch in the form shares: its pipeline, where it runs and where the result goes. */
-export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '' }: BatchSettingsFieldsProps) {
+export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '', runOnLocked = false }: BatchSettingsFieldsProps) {
   return (
     <>
       {pipelines.length === 0 ? (
@@ -38,10 +40,16 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
           {pipelines.map((pipeline) => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}
         </Select>
       )}
-      <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
-        <option value="any">Any (SSH workers)</option>
-        {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
-      </Select>
+      {runOnLocked ? (
+        <p className="text-small text-text-2">
+          <span className="font-semibold text-text">Runs on</span> · {value.runOn === 'any' ? 'Any (SSH workers)' : defaults.workers.find((worker) => worker.id === value.runOn)?.label ?? value.runOn}. A batch stays on the worker it was made on. Start a new batch to use another.
+        </p>
+      ) : (
+        <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
+          <option value="any">Any (SSH workers)</option>
+          {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
+        </Select>
+      )}
       <FolderField label="Output folder" value={value.outputRoot} onChange={(outputRoot) => onChange({ outputRoot })} browse={browse} placeholder={outputBeside(inputFolder) || defaults.outputRoot} />
       <p className="text-small text-text-2">Leave the output folder empty to use an “output” folder beside the input folder. It must be new or empty, and separate from the input folder.</p>
       {showFolderTemplate ? <FolderNameField value={value.folderTemplate} onChange={(folderTemplate) => onChange({ folderTemplate })} outputRoot={value.outputRoot} /> : null}
