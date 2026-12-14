@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import os
 from dataclasses import replace
 from types import SimpleNamespace
@@ -101,7 +102,7 @@ def _environment(db, tmp_path, stages, keys, postiz=None):
         registry.register(stage)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW)
-    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], postiz=postiz or (lambda: None))
+    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], postiz=postiz or (lambda: None), pictures=PictureCache(str(tmp_path / "cache")))
     inbox = tmp_path / "in"
     inbox.mkdir()
     batch = batches.create("B", str(inbox), None, [StageStep(key=k) for k in keys], "any", str(tmp_path / "out"), NOW)
@@ -588,7 +589,7 @@ def sent(db, tmp_path, monkeypatch):
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     exports = ExportRepository(db, lambda: NOW)
     runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW, postiz=lambda: client, exports=exports)
-    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     inbox = tmp_path / "in"
     inbox.mkdir()
     steps = [StageStep(key="make"), StageStep(key="detect_action"), StageStep(key="apply_trims"), StageStep(key="join"),
@@ -752,7 +753,7 @@ def picker(db, tmp_path):
     (inbox / "a.mp4").write_bytes(b"a")
     (inbox / "b.mp4").write_bytes(b"b")
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
-    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     batch = service.create_batch(name="Coach", input_folder=str(inbox), pipeline_id=1, run_on="any", output_root=None)
     [card] = passes.for_batch(batch.id)
     passes.update(card.id, status="approved")

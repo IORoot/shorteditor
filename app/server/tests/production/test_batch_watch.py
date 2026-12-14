@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import os
 
 import pytest
@@ -36,7 +37,7 @@ def world(db, tmp_path):
     clock = Clock()
     batches, passes = BatchRepository(db), PassRepository(db)
     pipelines = FakePipelines({1: PipelineRef(id=1, name="Join", enabled=True, steps=STEPS)})
-    service = ProductionService(batches, passes, LogRepository(db), StageLibrary(build_registry()), pipelines, lambda: "t", str(tmp_path / "out"), ["local"], clock=clock)
+    service = ProductionService(batches, passes, LogRepository(db), StageLibrary(build_registry()), pipelines, lambda: "t", str(tmp_path / "out"), ["local"], clock=clock, pictures=PictureCache(str(tmp_path / "cache")))
     watcher = BatchWatcher(service, batches, passes, clock)
 
     class World:

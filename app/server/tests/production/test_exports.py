@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -23,7 +24,7 @@ def world(db, tmp_path):
     card = passes.create(batch.id, NOW)
     clock = {"now": NOW}
     exports = ExportRepository(db, lambda: clock["now"])
-    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], exports=exports)
+    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], exports=exports, pictures=PictureCache(str(tmp_path / "cache")))
     app = FastAPI()
     app.include_router(build_router(service))
 

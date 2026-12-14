@@ -1,8 +1,10 @@
+import os
 import subprocess
 
 import pytest
 
 from collector_server.shared.ffmpeg import _binary
+from collector_server.production.picture_cache import PictureCache
 from collector_server.production.thumbnail import first_clip, make_thumbnail
 
 
@@ -62,7 +64,8 @@ def _thumbnail_api(db, tmp_path):
     from tests.production.helpers import FakePipelines
 
     ensure_schema(db)
-    service = ProductionService(BatchRepository(db), PassRepository(db), LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(BatchRepository(db), PassRepository(db), LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"],
+                                 pictures=PictureCache(str(tmp_path / "cache")))
     app = FastAPI()
     app.include_router(build_router(service))
     return TestClient(app), service
@@ -78,4 +81,4 @@ def test_a_batch_thumbnail_is_served_from_its_first_clip_and_404s_without_one(db
     subprocess.run([_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", str(folder / "IMG_0182.mp4")], check=True)
     response = client.get(f"/api/production/batches/{batch.id}/thumbnail")
     assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
-    assert (tmp_path / "out" / ".thumbnails" / f"batch-{batch.id}.jpg").is_file()
+    assert any(name.endswith(".jpg") for name in os.listdir(tmp_path / "cache"))  # kept in the cache folder

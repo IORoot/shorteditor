@@ -9,8 +9,10 @@ from fastapi import FastAPI
 from .collection.api import build_router
 from .collection.browser import FolderBrowser
 from .shared.clock import SystemClock
+from .shared.ui import mount_ui
 from .collection.collector_repository import CollectorRepository
 from .shared.database import Database
+from .shared.start_up_backup import back_up_database
 from .collection.executor import TransferExecutor
 from .collection.file_transfer import FileTransfer
 from .collection.local_mover import LocalMover
@@ -26,19 +28,36 @@ from .collection.source_checker import LocalSourceChecker
 from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
 from .settings.app_settings import OPENROUTER_KEY, OPENROUTER_MODEL, AppSettings, build_settings_router
+from .settings.backup import build_backup_router
+from .production.repositories import PassRepository
 from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage
+from .production.picture_cache import PictureCache
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
+DB_ENV = "SHORT_EDITOR_DB"
+OUTPUT_ENV = "SHORT_EDITOR_OUTPUT"
+SEED_DEMO_ENV = "SHORT_EDITOR_SEED_DEMO"  # on unless set to an off value; the container sets it off
+CACHE_ENV = "SHORT_EDITOR_CACHE"
+BACKUPS_ENV = "SHORT_EDITOR_BACKUPS"
+IMAGE_SHA_ENV = "SHORT_EDITOR_IMAGE_SHA"  # baked into the image at build time
+UI_ENV = "SHORT_EDITOR_UI"  # the built web app's folder; set in the image, unset in development where Vite serves the UI
+DEV_IMAGE_SHA = "dev"  # marks a development build with no image. Never a real commit sha: backups made here name it so
+_OFF_VALUES = {"0", "false", "no", "off"}
 
 
 def create_default_app() -> FastAPI:
-    db_path = os.environ.get("SHORT_EDITOR_DB", "short_editor.db")
-    db = Database(db_path)
+    db_path = os.environ.get(DB_ENV, "short_editor.db")
+    data_dir = os.path.dirname(os.path.abspath(db_path))
+    cache_dir = os.environ.get(CACHE_ENV) or os.path.join(data_dir, "cache")
+    backups_dir = os.environ.get(BACKUPS_ENV) or os.path.join(data_dir, "backups")
+    seed_demo_on = os.environ.get(SEED_DEMO_ENV, "1").strip().lower() not in _OFF_VALUES
     clock = SystemClock()
+    back_up_database(db_path, backups_dir, now=clock.now(), image_sha=os.environ.get(IMAGE_SHA_ENV) or DEV_IMAGE_SHA)  # before the database is opened
+    db = Database(db_path)
     collectors = CollectorRepository(db)
     runs = RunRepository(db)
     moves = MoveRepository(db)
@@ -50,8 +69,9 @@ def create_default_app() -> FastAPI:
     )
     service = CollectorService(collectors, runs, clock, scheduler.watch_info)
     run_service = RunService(collectors, planner, scheduler, UndoService(moves, runs, files))
-    seed_demo(collectors, service.save_schedule)
-    output_root = os.environ.get("SHORT_EDITOR_OUTPUT") or os.path.join(os.path.dirname(os.path.abspath(db_path)), "production_output")
+    if seed_demo_on:
+        seed_demo(collectors, service.save_schedule)
+    output_root = os.environ.get(OUTPUT_ENV) or os.path.join(data_dir, "production_output")
     library = build_library()
     pipeline = build_pipeline(db, library, build_usage(db))  # Pipeline reads production's usage and stage library
     app_settings = AppSettings(db)
@@ -60,7 +80,14 @@ def create_default_app() -> FastAPI:
         url, key = active_url(app_settings), app_settings.get(POSTIZ_KEY)
         return PostizClient(url, key) if url and key else None  # read when a card starts, so a saved change applies to the next card
 
-    production = build_production(db, output_root, library, pipeline.service, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client)
+    pictures = PictureCache(cache_dir)
+    production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client)
+
+    def reload_state() -> None:
+        """What start-up sets up, run again after an import replaces the database."""
+        db.prepare()
+        production.prepare()
+        scheduler.forget_watches()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -90,6 +117,10 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
+    app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running()), reload=reload_state))
+    ui_folder = os.environ.get(UI_ENV)
+    if ui_folder:
+        mount_ui(app, ui_folder)  # last, so API routes always win
     return app
 
 

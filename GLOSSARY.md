@@ -25,3 +25,17 @@
 **Stored cut points / New cut points**: the card view's label for a clip in Detect action. *Stored* means the card reused a version made earlier; *New* means the model was asked in the card's latest run.
 
 **Selected version**: the cut-point version a card uses for a clip. Each card has its own; the newest version is used until the card chooses another, and sending a clip again selects the new version.
+
+**Backup**: a copy of the app's database kept in the backups folder. Two kinds: a *start-up backup* and an *import backup*. Not the same as an export backup.
+
+**Start-up backup**: the copy of the database made before the app opens it at each start, named with a microsecond timestamp and the image sha. Only the newest 10 are kept; import backups are never pruned with them.
+
+**Import backup**: the copy of the database made just before an import replaces it. Kept in the backups folder and never pruned.
+
+**Export backup**: the file downloaded from Settings with the secret settings removed. Not the same as the *Export stage* (a pipeline stage that sends a finished video out of the app), which shares only the word "export".
+
+**Picture cache**: the folder of thumbnails and stills, kept in the cache folder rather than next to the clips. Pictures are keyed on the clip's path, size and modified time. The oldest are trimmed past a size limit.
+
+**Placeholder**: the "Clip not available" image shown when a picture cannot be made or found in the picture cache because the clip cannot be read. Sent with no-store so it is not cached.
+
+**Data folder**: the one folder that holds everything that must survive an update: the database, the output folder, the picture cache and the backups. In the container it is mounted at `/data`.

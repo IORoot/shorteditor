@@ -70,6 +70,10 @@ class Database:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self.prepare()
+
+    def prepare(self) -> None:
+        """Create any missing table and add any missing column. Run at start-up and again after an import brings in older data."""
         with self._lock:
             self._conn.executescript(_SCHEMA)
             self._migrate()
@@ -95,6 +99,24 @@ class Database:
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._conn.execute(sql, tuple(params)).fetchall()
+
+    def copy_to(self, path: str) -> None:
+        """Write a consistent copy of the whole database to a new file (SQLite's online backup)."""
+        with self._lock:
+            target = sqlite3.connect(path)
+            try:
+                self._conn.backup(target)
+            finally:
+                target.close()
+
+    def restore_from(self, path: str) -> None:
+        """Replace everything in this database with the contents of another SQLite file. The open connection stays valid."""
+        with self._lock:
+            source = sqlite3.connect(path)
+            try:
+                source.backup(self._conn)
+            finally:
+                source.close()
 
     def close(self) -> None:
         with self._lock:

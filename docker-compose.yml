@@ -1,0 +1,23 @@
+services:
+  short-editor:
+    image: ghcr.io/ioroot/shorteditor:latest
+    platform: linux/amd64
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # The database and output folder live in the data folder, so an update never touches them.
+      SHORT_EDITOR_DB: /data/short_editor.db
+      SHORT_EDITOR_OUTPUT: /data/production_output
+    volumes:
+      # NAS folder holding the database, output, cache and backups.
+      - type: bind
+        source: ${SHORT_EDITOR_DATA_DIR:-/example/nas/short-editor-data}
+        target: /data
+      # The NAS's mount of the Mac's clip share, at the path the Mac uses.
+      # rslave lets the container see the share appear and disappear while it runs.
+      - type: bind
+        source: ${SHORT_EDITOR_CLIPS_DIR:-/example/nas/Volumes/Data}
+        target: /Volumes/Data
+        bind:
+          propagation: rslave

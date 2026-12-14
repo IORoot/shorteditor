@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import os
 
 import pytest
@@ -24,7 +25,7 @@ def parts(db, tmp_path):
     inbox = tmp_path / "in"
     inbox.mkdir()
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
-    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     return service, passes, RunRepository(db), logs, inbox, tmp_path
 
 
@@ -177,7 +178,10 @@ def test_a_card_picture_comes_from_the_first_clip_in_its_own_folder(parts, monke
 
     def fake_first(folder, kept=None):
         looked_at.append(folder)
-        return folder + "/first.mp4"
+        os.makedirs(folder, exist_ok=True)
+        clip = os.path.join(folder, "first.mp4")
+        open(clip, "wb").close()  # the clip has to be readable for its picture to be made
+        return clip
 
     def fake_make(clip, target):
         made.append((clip, target))
@@ -187,7 +191,7 @@ def test_a_card_picture_comes_from_the_first_clip_in_its_own_folder(parts, monke
     monkeypatch.setattr(service_module, "make_thumbnail", fake_make)
     path = service.card_thumbnail_path(second.id)
     assert looked_at == [second.folder]
-    assert path.endswith(f"/.thumbnails/card-{second.id}.jpg") and made == [(second.folder + "/first.mp4", path)]
+    assert path.endswith(".jpg") and made == [(second.folder + "/first.mp4", path)]
 
 def test_a_card_from_an_earlier_run_is_gone_once_a_new_run_starts(parts):
     service, passes, _, _, inbox, _ = parts

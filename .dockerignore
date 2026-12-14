@@ -1,0 +1,14 @@
+.git
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/*.db
+**/*.db.*
+**/production_output
+.run
+.scratch
+designs
+.env
+**/.env
+app/web/dist

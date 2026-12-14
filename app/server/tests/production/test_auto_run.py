@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import pytest
 
 from collector_server.production.builtin import build_registry
@@ -16,7 +17,7 @@ def parts(db, tmp_path):
     inbox = tmp_path / "in"
     inbox.mkdir()
     batches, passes = BatchRepository(db), PassRepository(db)
-    service = ProductionService(batches, passes, LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     return service, passes, inbox
 
 

@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import os
 
 import pytest
@@ -64,7 +65,7 @@ def env(db, tmp_path):
         registry.register(stage)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW)
-    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     inbox = tmp_path / "in"
     inbox.mkdir()
     batch = batches.create("B", str(inbox), None, [StageStep(key="scan"), StageStep(key="join"), StageStep(key="render")], "any", str(tmp_path / "out"), NOW)

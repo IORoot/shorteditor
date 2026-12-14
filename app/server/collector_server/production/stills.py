@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import os
 
 from collector_server.shared.frame_grab import grab_frame
 from .thumbnail import VIDEO_ENDINGS
 
 STILL_WIDTH = 320
-
-
-def still_path(output_root: str, pass_id: int, clip: str, at: float) -> str:
-    """The cache file for one frame of one clip. The same clip and time always give the same file."""
-    digest = hashlib.sha1(clip.encode()).hexdigest()[:16]
-    return os.path.join(output_root, ".thumbnails", f"still-{pass_id}-{digest}-{round(at * 1000)}.jpg")
 
 
 def find_clip(folder: str, name: str) -> str | None:
