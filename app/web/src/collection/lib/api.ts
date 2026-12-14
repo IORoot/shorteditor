@@ -77,6 +77,12 @@ export class ApiClient extends HttpClient {
     const query = path ? `?path=${encodeURIComponent(path)}` : '';
     return this.request<BrowseResult>(`/api/fs/browse${query}`);
   }
+
+  /** The folders on a worker, over its SSH connection. Fails with "worker unreachable" when the worker cannot be reached. */
+  async browseWorker(workerId: string, path?: string): Promise<BrowseResult> {
+    const query = path ? `?path=${encodeURIComponent(path)}` : '';
+    return this.request<BrowseResult>(`/api/workers/${encodeURIComponent(workerId)}/fs/browse${query}`);
+  }
 }
 
 export const api = new ApiClient();

@@ -44,6 +44,9 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
     }
   };
 
+  const isWorker = config.sourceType === 'worker';
+  // A worker source's folders, input and output, are paths on the worker, so both pickers browse it.
+  const browse = (path?: string) => (isWorker ? api.browseWorker(config.workerId, path) : api.browse(path));
   const choose = (path: string) => {
     setConfig(picker === 'input' ? { ...config, inputFolder: path } : { ...config, outputFolder: path });
     setPicker(null);
@@ -74,7 +77,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
         </SectionCard>
         <SourceSection config={config} onChange={setConfig} onBrowseInput={() => setPicker('input')} />
         <FiltersSection config={config} onChange={setConfig} />
-        <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} />
+        <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} browseDisabled={isWorker && !config.workerId} />
       </div>
       <div className="flex min-w-0 flex-col gap-5">
         <FilterPreviewCard preview={filterPreview} />
@@ -83,7 +86,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
       {picker ? (
         <FolderPicker
           startPath={picker === 'input' ? config.inputFolder : config.outputFolder}
-          browse={(path) => api.browse(path)}
+          browse={browse}
           onChoose={choose}
           onClose={() => setPicker(null)}
         />

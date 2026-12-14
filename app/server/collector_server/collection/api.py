@@ -2,14 +2,18 @@ from __future__ import annotations
 
 from fastapi import APIRouter, FastAPI, HTTPException
 
+from collector_server.shared.errors import NotFoundError
+from collector_server.shared.worker_listing import WorkerFolderMissing
+
 from .browser import FolderBrowser
 from .models import ActiveRequest, BrowseResult, Collector, CollectorConfig, CollectorCreate, FilterPreviewResult, FolderPreview, FolderPreviewRequest, PlanResult, Run, ScheduleDraft
 from .presenters import present_plan, present_run
 from .run_service import RunService
 from .service import CollectorService
+from .worker_browser import WorkerFolderBrowser, WorkerUnavailable
 
 
-def build_router(service: CollectorService, browser: FolderBrowser, runs: RunService | None = None) -> APIRouter:
+def build_router(service: CollectorService, browser: FolderBrowser, runs: RunService | None = None, worker_browser: WorkerFolderBrowser | None = None) -> APIRouter:
     router = APIRouter(prefix="/api")
 
     @router.get("/collectors", response_model=list[Collector])
@@ -115,9 +119,26 @@ def build_router(service: CollectorService, browser: FolderBrowser, runs: RunSer
         except PermissionError as error:
             raise HTTPException(status_code=403, detail="Permission denied") from error
 
+    if worker_browser is not None:
+        _add_worker_browse_route(router, worker_browser)
     if runs is not None:
         _add_run_routes(router, runs)
     return router
+
+
+def _add_worker_browse_route(router: APIRouter, worker_browser: WorkerFolderBrowser) -> None:
+    @router.get("/workers/{worker_id}/fs/browse", response_model=BrowseResult)
+    def browse_worker(worker_id: str, path: str | None = None) -> BrowseResult:
+        try:
+            return worker_browser.list(worker_id, path)
+        except NotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except WorkerUnavailable as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        except WorkerFolderMissing as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 def _add_run_routes(router: APIRouter, runs: RunService) -> None:
@@ -152,7 +173,7 @@ def _add_run_routes(router: APIRouter, runs: RunService) -> None:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-def create_app(service: CollectorService, browser: FolderBrowser | None = None, runs: RunService | None = None) -> FastAPI:
+def create_app(service: CollectorService, browser: FolderBrowser | None = None, runs: RunService | None = None, worker_browser: WorkerFolderBrowser | None = None) -> FastAPI:
     app = FastAPI(title="Short Editor")
-    app.include_router(build_router(service, browser or FolderBrowser(), runs))
+    app.include_router(build_router(service, browser or FolderBrowser(), runs, worker_browser))
     return app

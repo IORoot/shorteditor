@@ -26,9 +26,11 @@ export interface OutputSectionProps {
   config: CollectorConfig;
   onChange: (config: CollectorConfig) => void;
   onBrowseOutput: () => void;
+  /** True while there is nothing to browse yet, such as a worker source with no worker chosen. */
+  browseDisabled?: boolean;
 }
 
-export function OutputSection({ config, onChange, onBrowseOutput }: OutputSectionProps) {
+export function OutputSection({ config, onChange, onBrowseOutput, browseDisabled = false }: OutputSectionProps) {
   const templateRef = useRef<HTMLInputElement>(null);
   const set = (patch: Partial<CollectorConfig>) => onChange({ ...config, ...patch });
 
@@ -45,7 +47,7 @@ export function OutputSection({ config, onChange, onBrowseOutput }: OutputSectio
 
   return (
     <SectionCard title="Output" description="Where clips land. Build the folder structure with tokens; nested paths are allowed.">
-      <FolderField label="Output folder" value={config.outputFolder} onChange={(outputFolder) => set({ outputFolder })} onBrowse={onBrowseOutput} />
+      <FolderField label="Output folder" value={config.outputFolder} onChange={(outputFolder) => set({ outputFolder })} onBrowse={onBrowseOutput} browseDisabled={browseDisabled} />
       <FormField
         ref={templateRef}
         label="Folder structure"
