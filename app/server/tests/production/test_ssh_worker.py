@@ -25,8 +25,9 @@ def option(name):
 key_mode = None
 if "-i" in args:
     key_mode = oct(os.stat(args[args.index("-i") + 1]).st_mode & 0o777)  # the key file must exist while ssh runs
+key_text = open(args[args.index("-i") + 1]).read() if "-i" in args else None
 with open(os.environ["FAKE_SSH_LOG"], "a") as log:
-    log.write(json.dumps({{"args": args, "key_mode": key_mode}}) + "\\n")
+    log.write(json.dumps({{"args": args, "key_mode": key_mode, "key_text": key_text}}) + "\\n")
 host = args[-2].split("@", 1)[1]
 flag = os.environ.get("FAKE_SSH_DOWN_FLAG")  # a file the remote side can create to drop the connection mid-run
 if host in os.environ.get("FAKE_SSH_DOWN", "").split(",") or (flag and os.path.exists(flag)):
@@ -78,6 +79,12 @@ class StandInSsh:
         if not self._log.exists():
             return []
         return [json.loads(line)["key_mode"] for line in self._log.read_text().splitlines()]
+
+    def key_texts(self):
+        """The key each ssh call was given, as the stand-in read it while ssh ran."""
+        if not self._log.exists():
+            return []
+        return [json.loads(line)["key_text"] for line in self._log.read_text().splitlines()]
 
     def hosts_tried(self):
         return [call[-2].split("@", 1)[1] for call in self.calls()]

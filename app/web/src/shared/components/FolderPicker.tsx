@@ -10,13 +10,15 @@ export interface FolderPickerProps {
   browse: (path?: string) => Promise<BrowseResult>;
   onChoose: (path: string) => void;
   onClose: () => void;
+  /** Says where the folders are, shown in the header so it is never out of sight. */
+  location?: string;
 }
 
 function parentOf(path: string): string {
   return path.replace(/\/[^/]*$/, '') || '/';
 }
 
-export function FolderPicker({ startPath, browse, onChoose, onClose }: FolderPickerProps) {
+export function FolderPicker({ startPath, browse, onChoose, onClose, location }: FolderPickerProps) {
   const [path, setPath] = useState<string | undefined>(startPath || undefined);
   const listing = useLoad(() => browse(path), [path]);
   const closeRef = useRef(onClose);
@@ -34,7 +36,10 @@ export function FolderPicker({ startPath, browse, onChoose, onClose }: FolderPic
   return createPortal(
     <dialog open aria-label="Choose a folder" className="modal modal-open" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="modal-box flex max-h-[80vh] w-[520px] max-w-full flex-col gap-4 rounded-[20px] bg-surface p-6">
-        <h2 className="shrink-0 text-h3 font-semibold">Choose a folder</h2>
+        <header className="flex shrink-0 flex-col gap-1">
+          <h2 className="text-h3 font-semibold">Choose a folder</h2>
+          {location ? <p className="text-small font-medium text-text-2">{location}</p> : null}
+        </header>
         <p className="shrink-0 truncate font-mono text-small text-text-2">{current?.path ?? path ?? '…'}</p>
         <div className="min-h-40 flex-1 overflow-y-auto">
           {listing.state.status === 'loading' ? <p role="status" className="text-small text-text-3">Loading…</p> : null}

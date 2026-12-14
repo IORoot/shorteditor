@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api';
+import { workersApi } from '../../../shared/lib/workersApi';
 import { makeCollector, makeConfig } from '../../test/fixtures';
 import { EditCollectorScreen } from './EditCollectorScreen';
 import { FolderField } from './FolderField';
@@ -148,6 +149,14 @@ describe('EditCollectorScreen', () => {
     expect(browse).toHaveBeenCalledWith('/Volumes/Edit/Collected');
   });
 
+  it('says in the folder browser header that it is browsing this computer', async () => {
+    mockPreview();
+    vi.spyOn(api, 'browse').mockResolvedValue({ path: '/Volumes/Edit/Collected', parent: '/Volumes/Edit', entries: [] });
+    render(<EditCollectorScreen onDelete={() => undefined} collector={localCollector} onCancel={() => undefined} onSaved={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse for output folder' }));
+    expect(await screen.findByText('Browsing this computer (local disk)')).toBeInTheDocument();
+  });
+
   describe('with a worker source', () => {
     const workerCollector = makeCollector({ config: makeConfig({ sourceType: 'worker', workerId: 'ssh-mac', inputFolder: '/volume1/clips', outputFolder: '/volume1/out' }) });
 
@@ -161,6 +170,15 @@ describe('EditCollectorScreen', () => {
       expect(browse).toHaveBeenCalledWith('ssh-mac', '/volume1/clips');
       expect(local).not.toHaveBeenCalled();
       expect(screen.getByLabelText('Input folder')).toHaveValue('/volume1/clips/Day1');
+    });
+
+    it('says in the folder browser header which worker it is browsing over SSH', async () => {
+      mockPreview();
+      vi.spyOn(workersApi, 'list').mockResolvedValue([{ id: 'ssh-mac', name: 'Mac', kind: 'ssh' }] as never);
+      vi.spyOn(api, 'browseWorker').mockResolvedValue({ path: '/volume1/clips', parent: '/volume1', entries: [] });
+      render(<EditCollectorScreen onDelete={() => undefined} collector={workerCollector} onCancel={() => undefined} onSaved={() => undefined} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Browse for input folder' }));
+      expect(await screen.findByText('Browsing worker Mac over SSH')).toBeInTheDocument();
     });
 
     it('browses the worker for the output folder and sets it', { tags: ['full'] }, async () => {

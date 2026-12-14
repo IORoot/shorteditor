@@ -26,6 +26,14 @@ describe('PassFlow', () => {
     expect(screen.getByText('Waiting')).toBeInTheDocument();
   });
 
+  it('gives every stage box the same fixed height and scrolls its content, so a long stage cannot make one box taller', () => {
+    const card = makeCard({ status: 'running', pipeline: ['Scan folder', 'Detect action', 'Render'], stageTitle: 'Detect action' });
+    render(<PassFlow card={card} pass={pass()} now={Date.parse('2026-11-19T10:00:10Z')} />);
+    const boxes = within(screen.getByRole('list', { name: 'Stages' })).getAllByRole('listitem').map((item) => item.firstElementChild as HTMLElement);
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes) expect(box).toHaveClass('h-44', 'overflow-y-auto');
+  });
+
   it('gives the reason and the stage when a pass failed', () => {
     const failed = pass({ status: 'failed', error: 'OpenRouter did not accept the key. Check it in Settings', finishedAt: '2026-11-19T10:01:00Z', stages: [
       { key: 'detect_action', title: 'Detect action', status: 'failed', startedAt: '2026-11-19T10:00:02Z', finishedAt: '2026-11-19T10:01:00Z' },

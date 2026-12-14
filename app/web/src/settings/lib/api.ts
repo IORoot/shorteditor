@@ -47,6 +47,16 @@ export interface SshKeyState {
   pasteBlocked: string | null;
 }
 
+/** Whether one SSH worker has a key of its own. Never the key itself. */
+export interface WorkerKeyState {
+  workerId: string;
+  keySet: boolean;
+  keyType: string | null;
+  fingerprint: string | null;
+  /** Why the worker's own key cannot be read, or null. */
+  error: string | null;
+}
+
 export interface BackupImport {
   /** The copy of the database from before the import, in the backups folder. */
   backupName: string;
@@ -78,6 +88,19 @@ export class SettingsApi extends HttpClient {
 
   removeSshKey(): Promise<SshKeyState> {
     return this.request<SshKeyState>(`${BASE}/ssh-key`, { method: 'DELETE' });
+  }
+
+  workerKeys(): Promise<WorkerKeyState[]> {
+    return this.request<WorkerKeyState[]>(`${BASE}/ssh-key/workers`);
+  }
+
+  /** Stores a key for one worker, encrypted. The key is sent once and is not kept by the page. */
+  pasteWorkerKey(workerId: string, key: string): Promise<WorkerKeyState> {
+    return this.send<WorkerKeyState>(`${BASE}/ssh-key/workers/${encodeURIComponent(workerId)}`, 'PUT', { key });
+  }
+
+  removeWorkerKey(workerId: string): Promise<WorkerKeyState> {
+    return this.request<WorkerKeyState>(`${BASE}/ssh-key/workers/${encodeURIComponent(workerId)}`, { method: 'DELETE' });
   }
 
   postiz(): Promise<PostizState> {
