@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from .collection.api import build_router
 from .collection.browser import FolderBrowser
 from .shared.clock import SystemClock
+from .shared.ui import mount_ui
 from .collection.collector_repository import CollectorRepository
 from .shared.database import Database
 from .collection.executor import TransferExecutor
@@ -103,6 +104,9 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
+    ui_folder = os.environ.get("SHORT_EDITOR_UI")  # set in the image; unset in development, where Vite serves the UI
+    if ui_folder:
+        mount_ui(app, ui_folder)  # last, so API routes always win
     return app
 
 
