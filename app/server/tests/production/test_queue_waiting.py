@@ -155,3 +155,4 @@ def test_a_card_pinned_to_a_removed_worker_is_blocked_and_says_it_needs_a_new_wo
     blocked = passes.get(stranded)
     assert blocked.status == "blocked"
     assert "removed" in blocked.blocked_reason and "Run on" in blocked.blocked_reason
+    assert blocked.blocked_reason.startswith("Needs a new worker")

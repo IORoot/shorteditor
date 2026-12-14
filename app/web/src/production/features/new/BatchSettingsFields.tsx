@@ -39,7 +39,7 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
         </Select>
       )}
       <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
-        <option value="any">Any worker</option>
+        <option value="any">Any (SSH workers)</option>
         {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
       </Select>
       <FolderField label="Output folder" value={value.outputRoot} onChange={(outputRoot) => onChange({ outputRoot })} browse={browse} placeholder={outputBeside(inputFolder) || defaults.outputRoot} />

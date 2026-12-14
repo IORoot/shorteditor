@@ -1025,6 +1025,7 @@ class ProductionService:
                     stage_position=latest.stage_index + 1 if at_stage else (len(titles) if latest.status in ("review", "approved") else 0),
                     stage_count=len(titles), pass_number=latest.number,
                     queue_position=waiting.index(latest.id) if latest.id in waiting else None,
+                    waiting_worker=latest.waiting_worker,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
                     has_previous_cut=bool(archived_cuts(output_paths(batch, latest.id, latest.number)[0])),

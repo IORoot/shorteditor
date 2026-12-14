@@ -86,6 +86,18 @@ describe('BatchBoardPage', () => {
     expect(screen.queryByText('Camera A')).toBeNull();
   });
 
+  it('shows the waiting line for a card whose worker is away, and checks that worker now', async () => {
+    const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'queued', batchId: 1, passId: 11, waitingWorker: 'ssh-1' })]);
+    const workers = {
+      list: vi.fn().mockResolvedValue([{ id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example'], sshUser: 'andy', port: 22, ffmpegPath: '', ffprobePath: '', position: 1, lastAddress: null, lastCheckedAt: new Date(Date.now() - 20000).toISOString(), lastCheckResult: 'unreachable' }]),
+      check: vi.fn().mockResolvedValue({ result: 'unreachable', message: 'No address answered', address: null, checkedAt: '' }),
+    };
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} workers={workers} />);
+    expect((await screen.findAllByText('Waiting for Mac · checked 20s ago')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    await waitFor(() => expect(workers.check).toHaveBeenCalledWith('ssh-1'));
+  });
+
   it('runs the batch again from its own page', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'approved', batchId: 1, passId: 11 })]);
     render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);

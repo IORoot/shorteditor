@@ -220,6 +220,7 @@ class BatchCard(CamelModel):
     blocked_reason: str | None
     blocked_choices: list[str]
     blocked_items: list[str] = []
+    waiting_worker: str | None = None  # the SSH worker a queued card waits for, while that worker cannot be reached
     error: str | None
     output: VideoData | None
     can_resume_from: list[bool] = []  # per stage of `pipeline`: whether a run can start there, using the output kept from the stage before

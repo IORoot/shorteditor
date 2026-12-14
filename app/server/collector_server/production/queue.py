@@ -12,7 +12,7 @@ from .repositories import BatchRepository, PassRepository
 from .worker_store import ANY, FixedWorkers, WorkerRoster
 
 RECHECK_SECONDS = 60  # while a card waits for a worker that is away, that worker is checked this often
-NO_WORKER_LEFT = "The worker this batch was set to run on has been removed. Choose a worker under Run on, then run the card again"
+NO_WORKER_LEFT = "Needs a new worker: the worker this batch was set to run on has been removed. Choose a worker under Run on, then run the card again"
 
 
 class _Runner(Protocol):

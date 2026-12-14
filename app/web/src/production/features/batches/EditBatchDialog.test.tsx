@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Batch } from '../../lib/types';
 import { EditBatchDialog } from './EditBatchDialog';
@@ -29,6 +29,12 @@ describe('EditBatchDialog', () => {
     expect(screen.getByLabelText('Folder name')).toHaveValue('{{name}}-{{id}}');
     expect(screen.getByRole('switch', { name: 'Auto run' })).not.toBeChecked();
     expect(screen.getByLabelText('Input folder')).toHaveValue('/Volumes/Edit/Sat');
+  });
+
+  it('Run on offers Any (SSH workers), then each worker by name', () => {
+    show();
+    const options = within(screen.getByLabelText('Run on')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Any (SSH workers)', 'This computer', 'Studio Mac']);
   });
 
   it('saves only what changed', () => {
