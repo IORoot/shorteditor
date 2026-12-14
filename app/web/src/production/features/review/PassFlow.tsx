@@ -85,7 +85,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
           )}
         </p>
         {rows.length === 0 ? <p className="text-small text-text-3">No stages have started yet.</p> : null}
-        <ol aria-label="Stages" className="flex min-w-0 items-center gap-0 overflow-x-auto pb-1">
+        <ol aria-label="Stages" className="flex min-w-0 items-stretch gap-0 overflow-x-auto pb-1">
           {rows.map((row, index) => {
             const Icon = ICON[row.key] ?? Circle;
             const isOpen = open === row;
@@ -96,8 +96,8 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
             // detect action has one button: it sends the clips to the model again, in place of running from that stage
             const resend = !!onResendCuts && row.key === 'detect_action' && row.status === 'done' && CUTS_CHANGEABLE.includes(card.status);
             return (
-              <li key={`${row.key}-${index}`} aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-center">
-                <div className={`flex min-w-0 flex-1 flex-col gap-1.5 rounded-[14px] px-3 py-2.5 ${row.status === 'running' ? 'border-2 border-accent bg-accent-soft' : 'bg-fill-2'} ${isOpen ? 'ring-2 ring-accent' : ''}`}>
+              <li key={`${row.key}-${index}`} aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-stretch">
+                <div className={`flex h-44 min-w-0 flex-1 flex-col gap-2 overflow-y-auto rounded-[14px] px-3 py-3.5 ${row.status === 'running' ? 'border-2 border-accent bg-accent-soft' : 'bg-fill-2'} ${isOpen ? 'ring-2 ring-accent' : ''}`}>
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon size={15} aria-hidden="true" className="shrink-0" />
@@ -162,7 +162,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                   ) : null}
                 </div>
                 {index < rows.length - 1 ? (
-                  <span aria-hidden="true" className="flex w-6 shrink-0 items-center justify-center">
+                  <span aria-hidden="true" className="flex w-6 shrink-0 items-center justify-center self-center">
                     <ChevronRight size={18} className="text-text-3" />
                   </span>
                 ) : null}
