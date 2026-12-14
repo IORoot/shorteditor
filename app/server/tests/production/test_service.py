@@ -280,6 +280,16 @@ def test_output_folder_rules(parts):
     assert create(service, inbox, output_root=deep).output_root == deep
 
 
+def test_a_card_waiting_for_an_away_worker_says_which_worker_it_waits_for(parts):
+    service, passes, _, inbox, _ = parts
+    batch = create(service, inbox, run_on="any")
+    [card] = service.cards()
+    assert card.waiting_worker is None
+    passes.update(passes.for_batch(batch.id)[0].id, waiting_worker="studio")
+    [card] = service.cards()
+    assert card.waiting_worker == "studio"
+
+
 @pytest.mark.full
 @pytest.mark.full
 def test_cards_carry_what_the_board_needs_to_act(parts):

@@ -16,9 +16,10 @@ from collector_server.shared.start_up_backup import import_backup_name
 
 from .app_settings import OPENROUTER_KEY, AppSettings
 from .postiz_settings import POSTIZ_KEY
+from .ssh_key import SSH_KEY_SETTING
 
 # The one list of secret settings. Export removes them; import keeps the ones the current database has.
-SECRET_SETTINGS = (OPENROUTER_KEY, POSTIZ_KEY)  # add the SSH key here when it is stored
+SECRET_SETTINGS = (OPENROUTER_KEY, POSTIZ_KEY, SSH_KEY_SETTING)
 # A file without these tables is not a Short Editor database.
 APP_TABLES = ("collectors", "runs", "moves", "app_settings", "pipelines", "production_batches", "production_cards")
 _EXPORT_TYPE = "application/x-sqlite3"

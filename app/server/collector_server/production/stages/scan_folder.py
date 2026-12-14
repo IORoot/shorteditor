@@ -72,7 +72,7 @@ class ScanFolder:
                     continue
                 seen.add(name.lower())
             try:
-                duration = ctx.ffmpeg.duration(path)
+                duration = (ctx.local_ffmpeg or ctx.ffmpeg).duration(path)
             except FfmpegError as error:
                 if error.code == 127:
                     raise StageError("FFmpeg is not installed") from error
@@ -97,7 +97,7 @@ class ScanFolder:
     def _frame_rate(ctx: StageContext, path: str) -> float | None:
         """The clip's frame rate, or None when it cannot be read. The clip is still kept: its handles just do not snap."""
         try:
-            return ctx.ffmpeg.video_info(path)["fps"]
+            return (ctx.local_ffmpeg or ctx.ffmpeg).video_info(path)["fps"]
         except FfmpegError:
             return None
 

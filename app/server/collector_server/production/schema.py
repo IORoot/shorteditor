@@ -66,6 +66,20 @@ CREATE TABLE IF NOT EXISTS production_exports (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS production_workers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    addresses TEXT NOT NULL DEFAULT '[]',
+    ssh_user TEXT NOT NULL DEFAULT '',
+    port INTEGER NOT NULL DEFAULT 22,
+    ffmpeg_path TEXT NOT NULL DEFAULT '',
+    ffprobe_path TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    last_address TEXT,
+    last_checked_at TEXT,
+    last_check_result TEXT
+);
 CREATE TABLE IF NOT EXISTS production_batch_seen (
     batch_id INTEGER NOT NULL REFERENCES production_batches(id) ON DELETE CASCADE,
     folder TEXT NOT NULL,
@@ -82,7 +96,7 @@ CREATE INDEX IF NOT EXISTS production_logs_by_card ON production_logs (card_id, 
 # Columns added after the tables first existed. CREATE TABLE IF NOT EXISTS never adds them to an old table.
 _NEW_COLUMNS = {
     "production_batches": {"pipeline_id": "INTEGER", "folder_pattern": "TEXT", "auto_run": "INTEGER NOT NULL DEFAULT 1", "folder_template": "TEXT NOT NULL DEFAULT '{{name}}-{{id}}'", "ignore_subfolders": "INTEGER NOT NULL DEFAULT 0", "watching": "INTEGER NOT NULL DEFAULT 0", "watch_interval_minutes": "INTEGER NOT NULL DEFAULT 5", "watch_settle_minutes": "INTEGER NOT NULL DEFAULT 10", "watch_max_per_check": "INTEGER NOT NULL DEFAULT 20", "watch_last_checked_at": "TEXT", "watch_last_error": "TEXT", "watch_waiting": "TEXT NOT NULL DEFAULT '[]'"},
-    "production_cards": {"pipeline_id": "INTEGER", "steps_used": "TEXT NOT NULL DEFAULT '[]'", "blocked_items": "TEXT NOT NULL DEFAULT '[]'", "stages": "TEXT NOT NULL DEFAULT '[]'", "resume_at": "INTEGER"},
+    "production_cards": {"pipeline_id": "INTEGER", "steps_used": "TEXT NOT NULL DEFAULT '[]'", "blocked_items": "TEXT NOT NULL DEFAULT '[]'", "stages": "TEXT NOT NULL DEFAULT '[]'", "resume_at": "INTEGER", "waiting_worker": "TEXT"},
     "production_watches": {"pipeline_id": "INTEGER"},
     "production_batch_seen": {"folder_id": "TEXT"},
     "production_exports": {"batch_id": "INTEGER NOT NULL DEFAULT 0", "source_folder": "TEXT NOT NULL DEFAULT ''", "batch_name": "TEXT NOT NULL DEFAULT ''", "card_number": "INTEGER NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'post'", "post_ids": "TEXT NOT NULL DEFAULT '[]'", "post_states": "TEXT NOT NULL DEFAULT '[]'", "replaces_id": "INTEGER", "group_id": "TEXT", "trims": "TEXT", "source": "TEXT"},  # for a table made before records outlived their cards, and before replaces
@@ -109,6 +123,7 @@ def ensure_schema(db: Database) -> None:
         if statement.strip():
             db.execute(statement)
     ensure_watch_schema(db)
+    db.execute("INSERT OR IGNORE INTO production_workers (id, name, kind) VALUES ('local', 'This computer', 'local')")  # This computer is always there
     for table, columns in _NEW_COLUMNS.items():
         present = _columns(db, table)
         for name, ddl in columns.items():

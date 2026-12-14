@@ -24,7 +24,7 @@ from .start_points import fingerprint, output_problem, recorded_choices
 from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .validation import build_settings, validate_pipeline
-from collector_server.shared.worker import Worker
+from collector_server.shared.worker import LocalWorker, Worker, WorkerUnreachable
 
 _FFMPEG_BATCH = 50
 _FFMPEG_LINES_KEPT = 3000
@@ -181,7 +181,7 @@ class PassRunner:
         fresh = {} if resume else {"output": None, "stage_index": 0, "stages": []}  # a resumed run keeps what the earlier stages made
         claimed = self._passes.update(
             pass_id, only_if_status="queued", status="running", started_at=self._now(), finished_at=None,
-            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, **fresh,
+            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, waiting_worker=None, **fresh,
         )
         if claimed is None:
             return  # someone else took it, or it is not waiting any more
@@ -204,7 +204,7 @@ class PassRunner:
             if held_cut:
                 self._place_previous_cut(held_cut, output_dir)
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
+            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=FfmpegRunner(LocalWorker(), ffmpeg), cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))
@@ -222,6 +222,10 @@ class PassRunner:
             pipeline(f"Blocked: {blocked.reason}")
             self._discard_if_deleted(pass_id, root, made_dir)
             self._finish(pass_id, "blocked", pipeline, blocked_reason=blocked.reason, blocked_choices=blocked.choices, blocked_items=blocked.items, finished_at=None)
+        except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
+            pipeline(f"Waiting for the worker: {away}")
+            self._discard_if_deleted(pass_id, root, made_dir)
+            self._wait_for_worker(pass_id, worker.id)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
             self._discard_if_deleted(pass_id, root, made_dir)
@@ -283,6 +287,15 @@ class PassRunner:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
 
+    def _wait_for_worker(self, pass_id: int, worker_id: str) -> None:
+        """Puts the card back in the queue, waiting for its worker. When the worker answers, the card starts again from the stage
+        that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full."""
+        current = self._passes.get(pass_id)
+        stages = [row.model_dump(mode="json") for row in current.stages] if current is not None else []
+        if stages and stages[-1]["status"] != "done":
+            stages = stages[:-1]
+        self._passes.update(pass_id, only_if_status="running", status="queued", stages=stages, resume_at=len(stages), waiting_worker=worker_id, error=None, finished_at=None)
+
     def _steps_for(self, batch: Batch, card: Pass) -> list[StageStep]:
         """A pipeline batch runs the pipeline's steps as they are when the pass starts. A card run on its own pipeline uses that one."""
         pipeline_id = card.pipeline_id if card.pipeline_id is not None else batch.pipeline_id
@@ -303,6 +316,8 @@ class PassRunner:
             if details is not None and "clips" in ctx.stage_report:
                 details["versions"] = ctx.stage_report["clips"]  # Detect action: the versions of each clip's cut points
             return details
+        except WorkerUnreachable:
+            raise  # the worker went away while the card was being read: the card waits, as for any stage
         except Exception:  # noqa: BLE001 - the details are a convenience; the result is already made
             ctx.log("Could not read the details of this stage")
             return None
@@ -435,6 +450,10 @@ class PassRunner:
                     data = stage.run(data, settings, ctx)
             except BlockedError:
                 stages[-1].update(status="blocked", finished_at=self._now())
+                self._passes.update(current.id, stages=stages)
+                raise
+            except WorkerUnreachable:
+                stages.pop()  # the stage starts again in full when the worker is back
                 self._passes.update(current.id, stages=stages)
                 raise
             except Exception:

@@ -49,3 +49,28 @@ def make_mp4(path: Path, created: datetime | None, when: datetime, **kw) -> Path
     stamp = when.timestamp()
     os.utime(path, (stamp, stamp))
     return path
+
+
+def make_ssh_key_pem() -> str:
+    """A new OpenSSH private key, made at test time. Never committed."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return Ed25519PrivateKey.generate().private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()).decode()
+
+
+def make_passphrase_ssh_key_pem() -> str:
+    """An OpenSSH key whose private part is encrypted: the header says so, and no passphrase is needed to build it."""
+    import base64
+    import struct
+
+    def string(data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + data
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    public = Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    kdf = string(b"0123456789abcdef") + struct.pack(">I", 16)
+    body = b"openssh-key-v1\0" + string(b"aes256-ctr") + string(b"bcrypt") + string(kdf) + struct.pack(">I", 1) + string(string(b"ssh-ed25519") + string(public)) + string(b"\0" * 64)
+    return "-----BEGIN OPENSSH PRIVATE KEY-----\n" + base64.encodebytes(body).decode() + "-----END OPENSSH PRIVATE KEY-----\n"

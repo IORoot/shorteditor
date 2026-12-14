@@ -30,6 +30,7 @@ export function makeCard(overrides: Partial<BatchCard> = {}): BatchCard {
     canResumeFrom: [],
     changed: [],
     startReasons: [],
+    waitingWorker: null,
     ...overrides,
   };
 }

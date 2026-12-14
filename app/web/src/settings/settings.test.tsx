@@ -14,6 +14,9 @@ function api(over: Record<string, unknown> = {}) {
     testPostiz: vi.fn().mockResolvedValue({ channels: [{ id: 'c1', name: 'London Parkour', identifier: 'instagram' }], folders: 4 }),
     exportBackup: vi.fn().mockResolvedValue({ blob: new Blob(['database']), fileName: 'short_editor-export-2026-12-14_101500.db' }),
     importBackup: vi.fn().mockResolvedValue({ backupName: 'short_editor-import-2026-12-14_101500000000.db' }),
+    sshKey: vi.fn().mockResolvedValue({ source: 'none', keyType: null, fingerprint: null, error: null, pasteBlocked: null }),
+    pasteSshKey: vi.fn(),
+    removeSshKey: vi.fn(),
     ...over,
   };
 }

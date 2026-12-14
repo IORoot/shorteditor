@@ -1,10 +1,13 @@
 import { Check, Film } from 'lucide-react';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { formatMegabytes } from '../../../shared/lib/format';
 import { chipLabel, clock, lastSegment, queueCaption, stageSegments, toneOf } from '../../lib/board';
 import type { BatchCard as Card } from '../../lib/types';
+import { waitingText } from '../../lib/waiting';
+import type { WorkerRecord } from '../../../shared/lib/workersApi';
 import { StageStrip } from './StageStrip';
+import { WorkersContext } from './WorkersContext';
 
 /** While the board is choosing cards: whether this one is chosen. */
 export interface Picking {
@@ -23,11 +26,15 @@ function exportStatus(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-export function caption(card: Card): string {
+export function caption(card: Card, workers: WorkerRecord[] = []): string {
   switch (card.status) {
     case 'running':
       return card.stageTitle;
     case 'queued':
+      if (card.waitingWorker) {
+        const worker = workers.find((item) => item.id === card.waitingWorker);
+        return waitingText(worker?.name ?? card.waitingWorker, worker?.lastCheckedAt ?? null);
+      }
       return queueCaption(card);
     case 'blocked':
       return card.blockedReason ?? '';
@@ -56,7 +63,8 @@ export function pickingOf(card: Card, chosen?: ReadonlySet<number>): Picking | u
 
 export function BatchCard({ card, selected, onOpen, picking }: BatchCardProps) {
   const label = chipLabel(card);
-  const text = caption(card);
+  const { workers } = useContext(WorkersContext);
+  const text = caption(card, workers);
   const ring = picking?.checked ? 'ring-2 ring-primary' : selected ? 'ring-2 ring-primary' : '';
   return (
     <button

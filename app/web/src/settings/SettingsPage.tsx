@@ -2,17 +2,21 @@ import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
+import { type WorkersApi, workersApi } from '../shared/lib/workersApi';
 import { type AiKeyState, type SettingsApi } from './lib/api';
 import { BackupSection } from './BackupSection';
 import { PostizSection } from './PostizSection';
+import { WorkersSection } from './WorkersSection';
 
 export interface SettingsPageProps {
-  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'postiz' | 'savePostiz' | 'testPostiz' | 'exportBackup' | 'importBackup'>;
+  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'postiz' | 'savePostiz' | 'testPostiz' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey'>;
+  /** The Workers API. Defaults to the app's own. */
+  workers?: Pick<WorkersApi, 'list' | 'add' | 'update' | 'reorder' | 'removeWorker' | 'check'>;
 }
 
 const DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl';
 
-export function SettingsPage({ api }: SettingsPageProps) {
+export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
   const [state, setState] = useState<AiKeyState | null>(null);
   const [draft, setDraft] = useState('');
   const [modelDraft, setModelDraft] = useState('');
@@ -62,6 +66,7 @@ export function SettingsPage({ api }: SettingsPageProps) {
           {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}
         </div>
       </SectionCard>
+      <WorkersSection workers={workers} keys={api} />
       <PostizSection api={api} />
       <BackupSection api={api} />
     </main>

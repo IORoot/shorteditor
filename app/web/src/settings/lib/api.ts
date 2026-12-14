@@ -35,6 +35,18 @@ export interface PostizTest {
   folders: number;
 }
 
+/** Where the SSH key comes from, what it is, and whether a key can be pasted now. Never the key itself. */
+export interface SshKeyState {
+  /** environment (SHORT_EDITOR_SSH_KEY), file (the ssh_key file in the data folder), pasted (stored encrypted), or none. */
+  source: 'environment' | 'file' | 'pasted' | 'none';
+  keyType: string | null;
+  fingerprint: string | null;
+  /** Why the key in use cannot be read, or null. */
+  error: string | null;
+  /** Why a key cannot be pasted now, or null when it can. */
+  pasteBlocked: string | null;
+}
+
 export interface BackupImport {
   /** The copy of the database from before the import, in the backups folder. */
   backupName: string;
@@ -53,6 +65,19 @@ export class SettingsApi extends HttpClient {
   /** null leaves the model alone; an empty string goes back to the default model. */
   saveAiModel(model: string | null): Promise<AiKeyState> {
     return this.send<AiKeyState>(`${BASE}/ai`, 'PUT', { model });
+  }
+
+  sshKey(): Promise<SshKeyState> {
+    return this.request<SshKeyState>(`${BASE}/ssh-key`);
+  }
+
+  /** Stores a pasted key, encrypted. The key is sent once and is not kept by the page. */
+  pasteSshKey(key: string): Promise<SshKeyState> {
+    return this.send<SshKeyState>(`${BASE}/ssh-key`, 'PUT', { key });
+  }
+
+  removeSshKey(): Promise<SshKeyState> {
+    return this.request<SshKeyState>(`${BASE}/ssh-key`, { method: 'DELETE' });
   }
 
   postiz(): Promise<PostizState> {

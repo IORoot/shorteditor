@@ -39,3 +39,9 @@
 **Placeholder**: the "Clip not available" image shown when a picture cannot be made or found in the picture cache because the clip cannot be read. Sent with no-store so it is not cached.
 
 **Data folder**: the one folder that holds everything that must survive an update: the database, the output folder, the picture cache and the backups. In the container it is mounted at `/data`.
+
+**Worker**: a machine that runs a batch's FFmpeg work. *This computer* is the worker on the NAS, always listed and never removed. An *SSH worker* is another machine reached over SSH (the Mac). "Run on: any" means the SSH workers in the order the user lists them, and never This computer by itself. Not the same as the worker process in the Python code, which runs one command.
+
+**SSH key source**: where the key for SSH workers comes from, checked in order: the `SHORT_EDITOR_SSH_KEY` environment variable, a file named `ssh_key` in the data folder, then a key pasted into the Workers page. A pasted key is stored encrypted with a key derived from `SHORT_EDITOR_SECRET`. Only the source, the key type and the fingerprint are ever shown.
+
+**Waiting for worker**: the state of a queued card whose SSH worker cannot be reached. The card keeps its place, the worker is checked every 60 seconds while a card waits for it (or at once by Check now), and the card starts again from the stage that failed once the worker answers.

@@ -1,0 +1,180 @@
+import { useEffect, useState } from 'react';
+import { Button } from '../shared/components/ui/Button';
+import { FormField } from '../shared/components/ui/FormField';
+import { SectionCard } from '../shared/components/ui/SectionCard';
+import { type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
+import { type SettingsApi } from './lib/api';
+import { SshKeyPanel } from './SshKeyPanel';
+
+export interface WorkersSectionProps {
+  workers: Pick<WorkersApi, 'list' | 'add' | 'update' | 'reorder' | 'removeWorker' | 'check'>;
+  keys: Pick<SettingsApi, 'sshKey' | 'pasteSshKey' | 'removeSshKey'>;
+}
+
+const DEFAULT_FFMPEG = '/opt/homebrew/bin/ffmpeg';
+const DEFAULT_FFPROBE = '/opt/homebrew/bin/ffprobe';
+
+interface Draft {
+  name: string;
+  addresses: string;
+  sshUser: string;
+  port: string;
+  ffmpegPath: string;
+  ffprobePath: string;
+}
+
+const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE };
+
+function draftOf(worker: WorkerRecord): Draft {
+  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath };
+}
+
+/** Addresses are typed separated by commas or spaces; the order typed is the order tried. */
+function settingsOf(draft: Draft): WorkerSettings {
+  return {
+    name: draft.name.trim(),
+    addresses: draft.addresses.split(/[\s,]+/).map((address) => address.trim()).filter(Boolean),
+    sshUser: draft.sshUser.trim(),
+    port: Number(draft.port) || 22,
+    ffmpegPath: draft.ffmpegPath.trim(),
+    ffprobePath: draft.ffprobePath.trim(),
+  };
+}
+
+export function WorkersSection({ workers, keys }: WorkersSectionProps) {
+  const [list, setList] = useState<WorkerRecord[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [editing, setEditing] = useState<string | 'new' | null>(null);  // a worker id, or 'new' for a worker being added
+  const [draft, setDraft] = useState<Draft>(blankDraft);
+  const [checks, setChecks] = useState<Record<string, WorkerCheck>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reload = () =>
+    workers
+      .list()
+      .then((loaded) => {
+        setList(loaded);
+        setLoadError(false);
+      })
+      .catch(() => setLoadError(true));
+
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workers]);
+
+  const run = async (action: () => Promise<unknown>, onDone?: () => void) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      onDone?.();
+      await reload();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Something went wrong');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sshWorkers = (list ?? []).filter((worker) => worker.kind === 'ssh');
+  const startEditing = (worker: WorkerRecord | null) => {
+    setError(null);
+    setEditing(worker ? worker.id : 'new');
+    setDraft(worker ? draftOf(worker) : blankDraft);
+  };
+  const save = () => {
+    const settings = settingsOf(draft);
+    const done = () => setEditing(null);
+    return editing === 'new' ? run(() => workers.add(settings), done) : run(() => workers.update(editing as string, settings), done);
+  };
+  const move = (worker: WorkerRecord, by: -1 | 1) => {
+    const ids = sshWorkers.map((item) => item.id);
+    const from = ids.indexOf(worker.id);
+    const to = from + by;
+    if (to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    void run(() => workers.reorder(ids));
+  };
+  const testConnection = async (worker: WorkerRecord) => {
+    setBusy(true);
+    try {
+      const result = await workers.check(worker.id);
+      setChecks((current) => ({ ...current, [worker.id]: result }));
+    } catch (failure) {
+      setChecks((current) => ({ ...current, [worker.id]: { result: 'error', message: failure instanceof Error ? failure.message : 'The check did not run', address: null, checkedAt: '' } }));
+    } finally {
+      setBusy(false);
+      void reload();
+    }
+  };
+
+  const form = (
+    <div className="flex flex-col gap-3 rounded-[14px] bg-surface-2 p-4">
+      <FormField label="Name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+      <FormField label="Addresses" value={draft.addresses} onChange={(event) => setDraft({ ...draft, addresses: event.target.value })} helper="Tried in this order, separated by commas: the home LAN address first, then the Tailscale address." />
+      <FormField label="SSH user" value={draft.sshUser} onChange={(event) => setDraft({ ...draft, sshUser: event.target.value })} />
+      <FormField label="Port" inputMode="numeric" value={draft.port} onChange={(event) => setDraft({ ...draft, port: event.target.value })} />
+      <FormField label="FFmpeg path" value={draft.ffmpegPath} onChange={(event) => setDraft({ ...draft, ffmpegPath: event.target.value })} />
+      <FormField label="FFprobe path" value={draft.ffprobePath} onChange={(event) => setDraft({ ...draft, ffprobePath: event.target.value })} />
+      <div className="flex gap-2">
+        <Button variant="primary" disabled={busy} onClick={save}>Save worker</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <SectionCard title="Workers" description="The computers that run the FFmpeg work. This computer is always here. An SSH worker is tried in the order listed when a batch runs on any worker.">
+      <div className="flex flex-col gap-3">
+        {list === null && !loadError ? <p className="text-small text-text-2">Checking…</p> : null}
+        {loadError ? <p className="text-small text-text-3">Could not read the workers</p> : null}
+        {list ? (
+          <ul className="flex flex-col gap-2">
+            {list.map((worker) => {
+              const check = checks[worker.id];
+              const position = sshWorkers.findIndex((item) => item.id === worker.id);
+              return (
+                <li key={worker.id} className="flex flex-col gap-2 rounded-[14px] bg-surface-2 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">{worker.name}</span>
+                    {worker.kind === 'ssh' ? (
+                      <span className="flex flex-wrap gap-2">
+                        <Button disabled={busy || position <= 0} onClick={() => move(worker, -1)} aria-label={`Move ${worker.name} up`}>Up</Button>
+                        <Button disabled={busy || position === sshWorkers.length - 1} onClick={() => move(worker, 1)} aria-label={`Move ${worker.name} down`}>Down</Button>
+                        <Button disabled={busy} onClick={() => startEditing(worker)} aria-label={`Edit ${worker.name}`}>Edit</Button>
+                        <Button disabled={busy} onClick={() => testConnection(worker)}>Test connection</Button>
+                        <Button variant="danger" disabled={busy} onClick={() => run(() => workers.removeWorker(worker.id))} aria-label={`Remove ${worker.name}`}>Remove</Button>
+                      </span>
+                    ) : (
+                      <span className="text-caption text-text-3">Always listed</span>
+                    )}
+                  </div>
+                  {worker.kind === 'ssh' ? (
+                    <>
+                      <p className="text-caption text-text-2">Tried: {worker.addresses.join(' → ')}</p>
+                      {worker.lastAddress ? <p className="text-caption text-text-2">Last worked at {worker.lastAddress}</p> : null}
+                    </>
+                  ) : null}
+                  {check ? (
+                    check.result === 'ok' ? (
+                      <p role="status" className="text-small text-ok">{check.message}</p>
+                    ) : (
+                      <p role="alert" className="text-small text-bad">{check.message}</p>
+                    )
+                  ) : null}
+                  {editing === worker.id ? form : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {editing === 'new' ? form : null}
+        {editing === null ? <Button onClick={() => startEditing(null)}>Add a worker</Button> : null}
+        {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}
+        <SshKeyPanel keys={keys} />
+      </div>
+    </SectionCard>
+  );
+}

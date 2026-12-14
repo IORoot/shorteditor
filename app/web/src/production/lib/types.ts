@@ -61,6 +61,8 @@ export interface BatchCard {
   lastExport?: ExportRecord | null;
   /** The card keeps a previous cut, so Roll back to the previous cut has something to restore. */
   hasPreviousCut?: boolean;
+  /** The SSH worker a queued card waits for, while that worker cannot be reached. Its name and last check come from the Workers API. */
+  waitingWorker?: string | null;
 }
 
 export interface WorkerInfo {

@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCard } from '../../test/fixtures';
 import { BatchCard } from './BatchCard';
 import { Board } from './Board';
 import { StageStrip } from './StageStrip';
+import { WaitingBar } from './WaitingBar';
+import { WorkersContext, type WorkersState } from './WorkersContext';
+import type { WorkerRecord } from '../../../shared/lib/workersApi';
 
 const output = { path: '/out/a.mp4', duration: 58.4, sizeBytes: 48_450_000 };
 
@@ -159,5 +162,65 @@ describe('Board', () => {
     const many = Array.from({ length: 300 }, (_, i) => makeCard({ name: `Batch ${i}`, status: i % 2 ? 'queued' : 'review', queuePosition: i, output }));
     render(<Board cards={many} selectedBatchId={null} onOpen={() => undefined} />);
     expect(screen.getAllByRole('button').length).toBe(300);
+  });
+});
+
+describe('a card waiting for an SSH worker', () => {
+  const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', position: 1, lastAddress: null, lastCheckedAt: '2026-12-14T10:00:00Z', lastCheckResult: 'unreachable' };
+  const workersWith = (over: Partial<WorkersState> = {}): WorkersState => ({ workers: [mac], checkNow: vi.fn().mockResolvedValue(undefined), checking: null, ...over });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T10:00:20Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('says which worker it waits for and how long ago that worker was checked', () => {
+    render(
+      <WorkersContext.Provider value={workersWith()}>
+        <BatchCard card={makeCard({ name: 'Class Tuesdays', status: 'queued', waitingWorker: 'ssh-1', queuePosition: 0 })} selected={false} onOpen={() => undefined} />
+      </WorkersContext.Provider>,
+    );
+    expect(screen.getByText('Waiting for Mac · checked 20s ago')).toBeInTheDocument();
+    expect(screen.queryByText('Next')).toBeNull();
+  });
+
+  it('says the worker has not been checked yet when it has no check time', () => {
+    render(
+      <WorkersContext.Provider value={workersWith({ workers: [{ ...mac, lastCheckedAt: null }] })}>
+        <BatchCard card={makeCard({ status: 'queued', waitingWorker: 'ssh-1' })} selected={false} onOpen={() => undefined} />
+      </WorkersContext.Provider>,
+    );
+    expect(screen.getByText('Waiting for Mac · not checked yet')).toBeInTheDocument();
+  });
+
+  it('a card that is not waiting keeps its queue caption', () => {
+    render(<BatchCard card={makeCard({ status: 'queued', queuePosition: 0 })} selected={false} onOpen={() => undefined} />);
+    expect(screen.getByText('Next')).toBeInTheDocument();
+  });
+
+  it('shows the blocked reason for a card pinned to a removed worker', () => {
+    render(<BatchCard card={makeCard({ status: 'blocked', blockedReason: 'Needs a new worker: the worker this batch was set to run on has been removed.' })} selected={false} onOpen={() => undefined} />);
+    expect(screen.getByText(/^Needs a new worker/)).toBeInTheDocument();
+    expect(screen.getByText('Blocked')).toBeInTheDocument();
+  });
+
+  it('the waiting bar names each worker the cards wait for and checks it now', () => {
+    const checkNow = vi.fn().mockResolvedValue(undefined);
+    render(
+      <WorkersContext.Provider value={workersWith({ checkNow })}>
+        <WaitingBar cards={[makeCard({ status: 'queued', waitingWorker: 'ssh-1' }), makeCard({ status: 'queued', waitingWorker: 'ssh-1' })]} />
+      </WorkersContext.Provider>,
+    );
+    expect(screen.getByText('Waiting for Mac · checked 20s ago')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(checkNow).toHaveBeenCalledWith('ssh-1');
+  });
+
+  it('the waiting bar is empty when no card waits', () => {
+    const { container } = render(<WaitingBar cards={[makeCard({ status: 'queued' })]} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

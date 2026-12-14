@@ -63,7 +63,7 @@ class OrderClips:
 def _captured(piece: Piece, fallback: str, ctx: StageContext) -> tuple:
     """(group, value). Clips with a capture time are group 0; clips without one are group 1, ordered by the fallback."""
     try:
-        tagged = ctx.ffmpeg.capture_time(piece.clip)
+        tagged = (ctx.local_ffmpeg or ctx.ffmpeg).capture_time(piece.clip)
     except FfmpegError:
         tagged = None
     if tagged is not None:

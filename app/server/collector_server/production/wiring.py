@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -27,7 +28,10 @@ from .service import ProductionService
 from .watch_repository import WatchRepository
 from .batch_watch import BatchWatcher
 from .watch_conversion import convert_watches
-from collector_server.shared.worker import LocalWorker
+from .worker_api import build_worker_router
+from .worker_check import WorkerChecker
+from .worker_store import StoredWorkers, WorkerRecord, WorkerStore
+from collector_server.shared.worker import CHECK_OK, LocalWorker, SshWorker, Worker
 
 
 @dataclass
@@ -74,17 +78,34 @@ def build_usage(db: Database) -> ProductionUsage:
     return ProductionUsage(BatchRepository(db), PassRepository(db))
 
 
+def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Callable[[], str | None] = lambda: None, trust_new_host_keys: bool = False) -> Callable[[WorkerRecord], Worker]:
+    """The worker a stored record stands for. An SSH worker reads its key on each use, and records what each connection found.
+    Only the Test connection check trusts a host key it has not seen before."""
+
+    def build(record: WorkerRecord) -> Worker:
+        if record.kind == "local":
+            return LocalWorker(record.id)
+        return SshWorker(record.id, addresses=record.addresses, user=record.ssh_user, port=record.port, ffmpeg_path=record.ffmpeg_path, ffprobe_path=record.ffprobe_path,
+                         key_text=ssh_key, known_hosts=known_hosts, trust_new_host_key=trust_new_host_keys,
+                         on_connected=lambda address: store.record_result(record.id, CHECK_OK, address=address),
+                         on_unreachable=lambda reason: store.record_result(record.id, reason))
+
+    return build
+
+
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
-                     postiz: Callable[[], PostizClient | None] = lambda: None) -> Production:
-    """Everything production needs, connected. Starts with one worker: this computer."""
+                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[], str | None] = lambda: None) -> Production:
+    """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     exports = ExportRepository(db, _now)
-    workers = {"local": LocalWorker("local")}
-    labels = {"local": "This computer"}
+    store = WorkerStore(db, now=_now)
+    known_hosts = os.path.join(data_dir, "ssh_known_hosts") if data_dir else None
+    checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda: ssh_key() is not None)
+    workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
-    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz, pictures=pictures)
+    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers)
     def prepare() -> None:
         ensure_schema(db)
         converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
@@ -93,4 +114,6 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
 
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
-    return Production(build_router(service, watcher.check), queue, watcher, prepare)
+    router = build_router(service, watcher.check)
+    router.include_router(build_worker_router(store, checker))
+    return Production(router, queue, watcher, prepare)
