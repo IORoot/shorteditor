@@ -81,15 +81,15 @@ def build_usage(db: Database) -> ProductionUsage:
     return ProductionUsage(BatchRepository(db), PassRepository(db))
 
 
-def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Callable[[], str | None] = lambda: None, trust_new_host_keys: bool = False) -> Callable[[WorkerRecord], Worker]:
-    """The worker a stored record stands for. An SSH worker reads its key on each use, and records what each connection found.
+def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Callable[[str], str | None] = lambda worker_id: None, trust_new_host_keys: bool = False) -> Callable[[WorkerRecord], Worker]:
+    """The worker a stored record stands for. An SSH worker reads its own key (or the shared one) on each use, and records what each connection found.
     Only the Test connection check trusts a host key it has not seen before."""
 
     def build(record: WorkerRecord) -> Worker:
         if record.kind == "local":
             return LocalWorker(record.id)
         return SshWorker(record.id, addresses=record.addresses, user=record.ssh_user, port=record.port, ffmpeg_path=record.ffmpeg_path, ffprobe_path=record.ffprobe_path,
-                         key_text=ssh_key, known_hosts=known_hosts, trust_new_host_key=trust_new_host_keys,
+                         key_text=lambda: ssh_key(record.id), known_hosts=known_hosts, trust_new_host_key=trust_new_host_keys,
                          on_connected=lambda address: store.record_result(record.id, CHECK_OK, address=address),
                          on_unreachable=lambda reason: store.record_result(record.id, reason))
 
@@ -98,7 +98,7 @@ def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Calla
 
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, proxies: ProxyCache | None = None, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
-                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[], str | None] = lambda: None) -> Production:
+                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[str], str | None] = lambda worker_id: None) -> Production:
     """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     final_root = final_root_for(data_dir or os.path.dirname(os.path.abspath(default_output_root)))  # the NAS data folder
@@ -107,7 +107,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     cleanups = StoredCleanups(db)
     store = WorkerStore(db, now=_now)
     known_hosts = os.path.join(data_dir, "ssh_known_hosts") if data_dir else None
-    checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda: ssh_key() is not None)
+    checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda worker_id: ssh_key(worker_id) is not None)
     workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups), workers, _now, cleanups=cleanups)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers, proxies=proxies, final_root=final_root)

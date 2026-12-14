@@ -27,6 +27,9 @@ function keys(over: Record<string, unknown> = {}) {
     sshKey: vi.fn().mockResolvedValue({ source: 'none', keyType: null, fingerprint: null, error: null, pasteBlocked: null }),
     pasteSshKey: vi.fn().mockResolvedValue({ source: 'pasted', keyType: 'ed25519', fingerprint: 'SHA256:xyz', error: null, pasteBlocked: null }),
     removeSshKey: vi.fn().mockResolvedValue({ source: 'none', keyType: null, fingerprint: null, error: null, pasteBlocked: null }),
+    workerKeys: vi.fn().mockResolvedValue([{ workerId: 'ssh-1', keySet: false, keyType: null, fingerprint: null, error: null }]),
+    pasteWorkerKey: vi.fn().mockResolvedValue({ workerId: 'ssh-1', keySet: true, keyType: 'ssh-ed25519', fingerprint: 'SHA256:own', error: null }),
+    removeWorkerKey: vi.fn().mockResolvedValue({ workerId: 'ssh-1', keySet: false, keyType: null, fingerprint: null, error: null }),
     ...over,
   };
 }
@@ -101,6 +104,32 @@ describe('WorkersSection', () => {
     const { region } = renderSection(workers({ check: vi.fn().mockResolvedValue({ result: 'unreachable', message: 'No address answered: lan.example, tailnet.example', address: null, checkedAt: '2026-12-14T10:00:00+00:00' }) }));
     fireEvent.click(await within(region).findByRole('button', { name: 'Test connection' }));
     expect(await within(region).findByRole('alert')).toHaveTextContent('No address answered: lan.example, tailnet.example');
+  });
+
+  describe("a worker's own SSH key", () => {
+    it('says a worker without one uses the shared key, and offers no key for This computer', async () => {
+      const { region } = renderSection();
+      expect(await within(region).findByText('Uses the shared SSH key')).toBeInTheDocument();
+      expect(within(region).queryByLabelText('Paste SSH key for This computer')).not.toBeInTheDocument();
+    });
+
+    it('sends a pasted key for that worker once, clears the field, and shows only the fingerprint', async () => {
+      const { region, keyApi } = renderSection();
+      fireEvent.change(await within(region).findByLabelText('Paste SSH key for Mac'), { target: { value: PEM } });
+      fireEvent.click(within(region).getByRole('button', { name: 'Save key for Mac' }));
+      await waitFor(() => expect(keyApi.pasteWorkerKey).toHaveBeenCalledWith('ssh-1', PEM));
+      expect(await within(region).findByText('Has its own SSH key: ssh-ed25519 · SHA256:own')).toBeInTheDocument();
+      expect(within(region).getByLabelText('Paste SSH key for Mac')).toHaveValue('');
+      expect(document.body.innerHTML).not.toContain('key-body-marker');
+    });
+
+    it("removes a worker's own key", async () => {
+      const set = { workerId: 'ssh-1', keySet: true, keyType: 'ssh-ed25519', fingerprint: 'SHA256:own', error: null };
+      const { region, keyApi } = renderSection(undefined, keys({ workerKeys: vi.fn().mockResolvedValue([set]) }));
+      fireEvent.click(await within(region).findByRole('button', { name: 'Remove key for Mac' }));
+      await waitFor(() => expect(keyApi.removeWorkerKey).toHaveBeenCalledWith('ssh-1'));
+      expect(await within(region).findByText('Uses the shared SSH key')).toBeInTheDocument();
+    });
   });
 
   describe('SSH key', () => {

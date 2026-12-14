@@ -26,7 +26,7 @@ class WorkerChecker:
     the one that trusts the worker. One check runs at a time.
     """
 
-    def __init__(self, store: WorkerStore, build: Callable[[WorkerRecord], object], has_key: Callable[[], bool]) -> None:
+    def __init__(self, store: WorkerStore, build: Callable[[WorkerRecord], object], has_key: Callable[[str], bool]) -> None:
         self._store, self._build, self._has_key = store, build, has_key
         self._lock = threading.Lock()
 
@@ -35,8 +35,8 @@ class WorkerChecker:
         if record.kind != "ssh":
             raise StateError(f"{LOCAL_NAME} does not need a check")
         with self._lock:
-            if not self._has_key():  # without a key, ssh would try the login defaults, so nothing is tried
-                return self._finish(record.id, KEY_REFUSED, "No SSH key is set. Add one under SSH key first.")
+            if not self._has_key(record.id):  # without a key, ssh would try the login defaults, so nothing is tried
+                return self._finish(record.id, KEY_REFUSED, "No SSH key is set. Add one for this worker, or the shared one under SSH key.")
             worker = self._build(record)
             try:
                 for name, path in (("ffmpeg", record.ffmpeg_path), ("ffprobe", record.ffprobe_path)):
