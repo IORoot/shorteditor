@@ -4,9 +4,23 @@ on:
   pull_request:
   push:
     branches: [master]
+  workflow_call:
+    inputs:
+      suites:
+        description: Which suites to run. One of all, web, server or none.
+        type: string
+        default: all
+      pytest-filter:
+        description: Optional pytest -k expression for the server suite.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
 
 jobs:
   web:
+    if: ${{ contains(fromJSON('["all","web"]'), inputs.suites || 'all') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -23,14 +37,23 @@ jobs:
       - run: npm test
 
   server:
+    if: ${{ contains(fromJSON('["all","server"]'), inputs.suites || 'all') }}
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: app/server
+    env:
+      PYTEST_FILTER: ${{ inputs.pytest-filter }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
       - run: pip install -r requirements.txt
-      - run: pytest
+      - name: pytest
+        run: |
+          if [ -n "$PYTEST_FILTER" ]; then
+            pytest -k "$PYTEST_FILTER"
+          else
+            pytest
+          fi
