@@ -10,9 +10,10 @@ from collector_server.shared.handoff import StageHandoff
 
 from .models import WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain
 from collector_server.shared.errors import guarded
+from collector_server.shared.worker import WorkerUnreachable
 
 from .batch_watch import WatchCheck
-from .picture_cache import PLACEHOLDER, PLACEHOLDER_MEDIA_TYPE
+from .picture_cache import PLACEHOLDER, PLACEHOLDER_MEDIA_TYPE, WORKER_UNREACHABLE_PLACEHOLDER
 from .service import ProductionService
 
 
@@ -27,6 +28,14 @@ def _picture(path: str | None) -> Response:
     return FileResponse(path, media_type="image/jpeg")
 
 
+def _picture_from(find: Callable[[], str | None]) -> Response:
+    """The picture `find` gives. A clip on a worker that cannot be reached, with no picture kept, shows "Worker unreachable"."""
+    try:
+        return _picture(guarded(find))
+    except WorkerUnreachable:
+        return Response(WORKER_UNREACHABLE_PLACEHOLDER, media_type=PLACEHOLDER_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
+
+
 def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/production")
 
@@ -36,7 +45,7 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
 
     @router.get("/passes/{pass_id}/still")
     def still(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)], at: Annotated[float, Query(ge=0, allow_inf_nan=False)]) -> Response:
-        return _picture(guarded(lambda: service.still_path(pass_id, clip, at)))
+        return _picture_from(lambda: service.still_path(pass_id, clip, at))
 
     @router.post("/passes/{pass_id}/cut-versions", response_model=Pass)
     def choose_cut_version(pass_id: Id, body: CutVersionChoice) -> Pass:
@@ -80,11 +89,11 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
 
     @router.get("/passes/{pass_id}/thumbnail")
     def card_thumbnail(pass_id: Id) -> Response:
-        return _picture(guarded(lambda: service.card_thumbnail_path(pass_id)))
+        return _picture_from(lambda: service.card_thumbnail_path(pass_id))
 
     @router.get("/batches/{batch_id}/thumbnail")
     def thumbnail(batch_id: Id) -> Response:
-        return _picture(guarded(lambda: service.thumbnail_path(batch_id)))
+        return _picture_from(lambda: service.thumbnail_path(batch_id))
 
     @router.get("/exports", response_model=list[ExportRecord])
     def exports() -> list[ExportRecord]:
