@@ -13,7 +13,7 @@ from tests.helpers import make_ssh_key_pem as make_pem
 # with ssh's own connection error code (255), and otherwise runs the remote command here, after splitting it
 # the way a shell would. The command is exec'd, so killing this process kills the command too.
 STAND_IN = f"""#!{sys.executable}
-import json, os, shlex, sys
+import json, os, shlex, subprocess, sys
 args = sys.argv[1:]
 
 
@@ -51,6 +51,10 @@ if known_file:  # the host key is recorded on first use only when accept-new is 
         with open(known_file, "a") as file:
             file.write(f"{{host}} {{current}}\\n")
 argv = shlex.split(args[-1])
+if os.environ.get("FAKE_SSH_TTY_CLOSE") and "-tt" in args:  # a terminal session ends with ssh's own closing line
+    code = subprocess.run(argv).returncode
+    print(f"Connection to {{host}} closed.")
+    sys.exit(code)
 os.execvp(argv[0], argv)
 """
 
@@ -143,6 +147,13 @@ def test_arguments_with_spaces_quotes_and_shell_characters_arrive_unchanged(fake
     lines = []
     make_worker().run([sys.executable, "-c", script, tricky, "two words"], lines.append)
     assert lines == [tricky, "two words"]
+
+
+def test_the_closing_line_of_a_terminal_session_is_not_reported_as_output(fake_ssh, monkeypatch):
+    monkeypatch.setenv("FAKE_SSH_TTY_CLOSE", "1")  # the real client prints this line when a forced terminal ends
+    lines = []
+    make_worker().run([sys.executable, "-c", "print('12.5')"], lines.append)
+    assert lines == ["12.5"]  # a length probe reads the last line, so this line must not follow it
 
 
 def test_output_lines_reach_the_callback_while_the_command_is_still_running(fake_ssh, tmp_path):

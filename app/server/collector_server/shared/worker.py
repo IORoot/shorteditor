@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 from collections.abc import Callable
@@ -38,6 +39,7 @@ class LocalWorker:
         return process.wait()
 
 
+TERMINAL_CLOSING = re.compile(r"^Connection to \S+ closed\.$")  # what ssh prints when a forced terminal ends
 CONNECT_TIMEOUT_SECONDS = 5  # ssh gives up on an address after this long
 SSH_CONNECTION_ERROR = 255  # the exit code ssh uses for its own failures, not the remote command's
 
@@ -99,7 +101,10 @@ class SshWorker:
             assert process.stdout is not None
             try:
                 for line in process.stdout:
-                    on_line(line.rstrip("\r\n"))  # a terminal ends lines with CR LF
+                    text = line.rstrip("\r\n")  # a terminal ends lines with CR LF
+                    if TERMINAL_CLOSING.match(text):
+                        continue  # ssh's own goodbye, not the command's output: a length probe would read it as the answer
+                    on_line(text)
             except BaseException:
                 process.kill()  # ends ssh; with a terminal, the remote command gets a hang-up too
                 process.wait()
