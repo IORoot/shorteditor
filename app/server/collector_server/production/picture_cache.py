@@ -9,12 +9,19 @@ from collector_server.shared.cleanup import remove_oldest
 
 CACHE_LIMIT_BYTES = 500 * 1024 * 1024  # past this size the oldest pictures are removed
 PLACEHOLDER_MEDIA_TYPE = "image/svg+xml"
-PLACEHOLDER = (
-    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">'
-    '<rect width="640" height="360" fill="#2a2a2a"/>'
-    '<text x="320" y="180" fill="#bbbbbb" font-family="sans-serif" font-size="32" text-anchor="middle">Clip not available</text>'
-    "</svg>"
-)
+
+
+def _placeholder(message: str) -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">'
+        '<rect width="640" height="360" fill="#2a2a2a"/>'
+        f'<text x="320" y="180" fill="#bbbbbb" font-family="sans-serif" font-size="32" text-anchor="middle">{message}</text>'
+        "</svg>"
+    )
+
+
+PLACEHOLDER = _placeholder("Clip not available")
+WORKER_UNREACHABLE_PLACEHOLDER = _placeholder("Worker unreachable")  # shown when the worker holding the clip cannot be reached
 
 # The picture families. A batch's thumbnail, a card's thumbnail and a still are kept apart by family.
 BATCH = "batch"
@@ -59,6 +66,28 @@ class PictureCache:
                 self._trim(keep=target)
                 return target
         return self._newest(prefix)
+
+    def worker_picture(self, *, path: str, spec: PictureSpec, fingerprint: str, make: Callable[[], bytes | None]) -> str | None:
+        """The path of the picture of a clip held on a worker. `fingerprint` is the clip's size and modified time there,
+        so a changed clip gives a new picture. `make` returns the picture's bytes from the worker, or None when it cannot.
+        Nothing but the picture is kept here. Falls back to the newest picture kept for the path, like picture()."""
+        prefix = f"{_digest(path)}-{_digest(spec.family)}-"
+        target = os.path.join(self.root, prefix + _digest(f"worker|{path}|{fingerprint}|{spec.variant}") + ".jpg")
+        if os.path.isfile(target):
+            os.utime(target)
+            return target
+        data = make()
+        if data:
+            os.makedirs(self.root, exist_ok=True)
+            with open(target, "wb") as file:
+                file.write(data)
+            self._trim(keep=target)
+            return target
+        return self._newest(prefix)
+
+    def cached(self, *, path: str, spec: PictureSpec) -> str | None:
+        """The newest picture kept for this clip path and family, or None. For when the worker cannot be reached."""
+        return self._newest(f"{_digest(path)}-{_digest(spec.family)}-")
 
     def _pictures(self) -> list[str]:
         if not os.path.isdir(self.root):
