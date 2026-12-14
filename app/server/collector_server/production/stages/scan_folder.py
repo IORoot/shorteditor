@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
@@ -8,6 +9,8 @@ from pydantic import Field, StringConstraints
 from collector_server.shared.camel_model import CamelModel
 
 from collector_server.shared.ffmpeg import FfmpegError
+from collector_server.shared.worker import Worker
+from collector_server.shared.worker_listing import WorkerFolderMissing, list_folder
 from ..pieces import Piece, PiecesData
 from ..stage_api import StageContext, StageError
 
@@ -47,15 +50,20 @@ class ScanFolder:
 
     def run(self, data: None, settings: ScanSettings, ctx: StageContext) -> PiecesData:
         folder = ctx.input_folder
-        if not os.path.isdir(folder):
+        worker = ctx.scan_worker  # a batch tied to a worker reads its folders there, and probes its clips with that worker's ffprobe
+        if worker is None and not os.path.isdir(folder):
             raise StageError(f"The folder {folder} does not exist")
         wanted = {"." + ext.lower().lstrip(".") for ext in settings.extensions}
         items: list[Piece] = []
         too_short: list[str] = []
         seen: set[str] = set()
         duplicates = 0
-        ctx.log(describe_folder(folder))
-        files = self._files(folder, settings.include_subfolders, settings.max_files, ctx.log, settings.skip_hidden_and_duplicates)
+        if worker is None:
+            ctx.log(describe_folder(folder))
+            files = self._files(folder, settings.include_subfolders, settings.max_files, ctx.log, settings.skip_hidden_and_duplicates)
+        else:
+            files = self._worker_files(worker, folder, settings.include_subfolders, settings.max_files, ctx.log, settings.skip_hidden_and_duplicates)
+        probe = ctx.ffmpeg if worker is not None else (ctx.local_ffmpeg or ctx.ffmpeg)
         ctx.log(f"Found {len(files)} file{'s' if len(files) != 1 else ''} in the folder and its subfolders")
         for path in files:
             name = os.path.basename(path)
@@ -72,7 +80,7 @@ class ScanFolder:
                     continue
                 seen.add(name.lower())
             try:
-                duration = (ctx.local_ffmpeg or ctx.ffmpeg).duration(path)
+                duration = probe.duration(path)
             except FfmpegError as error:
                 if error.code == 127:
                     raise StageError("FFmpeg is not installed") from error
@@ -82,7 +90,7 @@ class ScanFolder:
             if duration <= 0 or duration < settings.min_length:
                 too_short.append(os.path.basename(path))
                 continue
-            items.append(Piece(clip=path, clip_duration=duration, fps=self._frame_rate(ctx, path)))
+            items.append(Piece(clip=path, clip_duration=duration, fps=self._frame_rate(probe, path)))
         if duplicates:
             ctx.log(f"Skipped {duplicates} clip{'s' if duplicates != 1 else ''} with a name already used")
         if too_short:
@@ -94,10 +102,10 @@ class ScanFolder:
         return PiecesData(items=items)
 
     @staticmethod
-    def _frame_rate(ctx: StageContext, path: str) -> float | None:
+    def _frame_rate(probe, path: str) -> float | None:  # noqa: ANN001 - an FfmpegRunner
         """The clip's frame rate, or None when it cannot be read. The clip is still kept: its handles just do not snap."""
         try:
-            return (ctx.local_ffmpeg or ctx.ffmpeg).video_info(path)["fps"]
+            return probe.video_info(path)["fps"]
         except FfmpegError:
             return None
 
@@ -114,6 +122,27 @@ class ScanFolder:
         wanted = {"." + ext.lower().lstrip(".") for ext in settings.extensions}
         files = ScanFolder._files(folder, settings.include_subfolders, settings.max_files, lambda _: None, settings.skip_hidden_and_duplicates)
         return sorted({os.path.basename(path) for path in files if os.path.splitext(path)[1].lower() in wanted})
+
+    @staticmethod
+    def _worker_files(worker: Worker, folder: str, recursive: bool, limit: int, log, skip_hidden: bool) -> list[str]:  # noqa: ANN001
+        """Like _files, but the folder is on the worker. An unreachable worker raises WorkerUnreachable, so the card waits for it."""
+        found: list[str] = []
+        pending = [folder]
+        while pending:
+            path = pending.pop(0)
+            try:
+                listing = list_folder(worker, path)
+            except WorkerFolderMissing as error:
+                if path == folder:
+                    raise StageError(f"The folder {folder} does not exist on the worker") from error
+                log(f"Skipped folder {path}: it could not be read")
+                continue
+            found += [posixpath.join(path, f.name) for f in listing.files if not (skip_hidden and f.name.startswith("."))]
+            if len(found) > limit:
+                raise StageError(f"The folder holds more than {limit} files. Pick a smaller folder")
+            if recursive:
+                pending += [posixpath.join(path, name) for name in listing.folders if not (skip_hidden and name.startswith("."))]
+        return sorted(found)
 
     @staticmethod
     def _files(folder: str, recursive: bool, limit: int, log, skip_hidden: bool) -> list[str]:

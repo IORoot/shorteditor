@@ -23,6 +23,7 @@ from .stage_details import describe
 from .start_points import fingerprint, output_problem, recorded_choices
 from .stages import cut_versions
 from .stages.postiz_export import cut_of
+from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
 from collector_server.shared.worker import LocalWorker, Worker, WorkerUnreachable
 
@@ -204,7 +205,7 @@ class PassRunner:
             if held_cut:
                 self._place_previous_cut(held_cut, output_dir)
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=FfmpegRunner(LocalWorker(), ffmpeg), cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
+            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=None if batch.run_on in (ANY, LOCAL_ID) else worker, cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))

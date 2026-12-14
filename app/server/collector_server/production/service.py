@@ -941,8 +941,8 @@ class ProductionService:
                      folder_template: str | None = None, pipeline_id: int | None = None, run_on: str | None = None,
                      watching: bool | None = None, watch_interval_minutes: int | None = None, watch_settle_minutes: int | None = None,
                      watch_max_per_check: int | None = None, input_folder: str | None = None) -> Batch:
-        """Everything a batch is set up with changes at once. A new input folder starts the batch again on that folder, as Run again does, and needs no card to be waiting or running. The pipeline and worker change only while no card
-        is waiting or running, and take effect on the next run. The output folder and folder name can change only while no card
+        """Everything a batch is set up with changes at once. A new input folder starts the batch again on that folder, as Run again does, and needs no card to be waiting or running. The pipeline changes only while no card
+        is waiting or running, and takes effect on the next run. The worker never changes: a batch stays on the worker it was created on. The output folder and folder name can change only while no card
         has a finished video, so every video that is kept can still be served from the folder it was made in."""
         with self._lock:
             batch = self._need_batch(batch_id)
@@ -977,13 +977,11 @@ class ProductionService:
                 # worked out before anything is written, so a folder with nothing to run leaves the batch unchanged
                 folders = self._batch_folders(batch.model_copy(update={"input_folder": input_folder}))
                 fields["input_folder"] = input_folder
-            changes_how_it_runs = (pipeline_id is not None and pipeline_id != batch.pipeline_id) or (run_on is not None and run_on != batch.run_on)
+            if run_on is not None and run_on != batch.run_on:
+                raise StateError("A batch stays on the worker it was created on. Start a new batch to run on another worker")
+            changes_how_it_runs = pipeline_id is not None and pipeline_id != batch.pipeline_id
             if changes_how_it_runs and any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
-                raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline or worker")
-            if run_on is not None:
-                if run_on != ANY and not self._workers.has(run_on):
-                    raise InvalidInputError(f"There is no worker called {run_on}")
-                fields["run_on"] = run_on
+                raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline")
             if pipeline_id is not None:
                 self._usable(pipeline_id)
             if watching or any(v is not None for v in (watch_interval_minutes, watch_settle_minutes, watch_max_per_check)):

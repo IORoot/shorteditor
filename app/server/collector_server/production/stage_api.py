@@ -11,6 +11,7 @@ from .pieces import Kind, StageData
 
 if TYPE_CHECKING:
     from collector_server.shared.ffmpeg import FfmpegRunner
+    from collector_server.shared.worker import Worker
     from .postiz_client import PostizClient
 
 
@@ -54,6 +55,7 @@ class StageContext:
     labels: dict[str, str] = field(default_factory=dict)  # name, id and date of this run, for the tags in stage text
     stage_report: dict = field(default_factory=dict)  # what a stage wants shown in its card details, besides what it made (Detect action: the cut-point versions)
     overrides: dict = field(default_factory=dict)  # the card's settings for this run, by stage: the cut and source a queued record keeps
+    scan_worker: Worker | None = None  # the worker that holds the batch's clips: the scan reads its folders there. None reads this computer's disk
     source_path: str = ""  # the card's folder inside the batch's scan folder, with / between folders, for a stage's source pattern
 
 
