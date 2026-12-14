@@ -21,7 +21,7 @@ export interface EditBatchDialogProps {
   onClose: () => void;
 }
 
-/** Everything a batch is set up with: its name, input folder, pipeline, worker, output folder, folder name and auto run. */
+/** Everything a batch is set up with: its name, input folder, pipeline, output folder, folder name and auto run. */
 export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, error, onSave, onClose }: EditBatchDialogProps) {
   const [name, setName] = useState(batch.name);
   const [inputFolder, setInputFolder] = useState(batch.inputFolder);
@@ -38,7 +38,6 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
     if (name.trim() !== batch.name) patch.name = name.trim();
     if (inputFolder.trim() !== batch.inputFolder) patch.inputFolder = inputFolder.trim();
     if (settings.pipelineId !== null && settings.pipelineId !== batch.pipelineId) patch.pipelineId = settings.pipelineId;
-    if (settings.runOn !== batch.runOn) patch.runOn = settings.runOn;
     if (settings.outputRoot.trim() !== '' && settings.outputRoot.trim() !== batch.outputRoot) patch.outputRoot = settings.outputRoot.trim();
     if (settings.folderTemplate.trim() !== '' && settings.folderTemplate !== batch.folderTemplate) patch.folderTemplate = settings.folderTemplate;
     if (settings.autoRun !== batch.autoRun) patch.autoRun = settings.autoRun;
@@ -66,7 +65,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
         <FormField label="Batch name" value={name} onChange={(event) => setName(event.target.value)} />
         <FolderField label="Input folder" value={inputFolder} onChange={setInputFolder} browse={browse} />
         <p className="text-small text-text-2">Changing the input folder starts the batch again on the new folder. The videos already made stay in the output folder.</p>
-        <BatchSettingsFields value={settings} onChange={set} defaults={defaults} pipelines={pipelines} browse={browse} showAutoRun showFolderTemplate inputFolder={batch.inputFolder} />
+        <BatchSettingsFields value={settings} onChange={set} defaults={defaults} pipelines={pipelines} browse={browse} showAutoRun showFolderTemplate runOnLocked inputFolder={batch.inputFolder} />
         {canWatch ? (
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-4 rounded-[14px] bg-fill-2 px-3.5 py-3">
@@ -78,7 +77,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
         ) : (
           <p className="text-small text-text-3">Only a batch made from subfolders can watch its folder.</p>
         )}
-        <p className="text-caption text-text-3">The input folder, pipeline and worker can change only while no card is waiting or running. The pipeline and worker apply from the next run. The output folder and folder name can change only before any card has a finished video.</p>
+        <p className="text-caption text-text-3">The input folder and pipeline can change only while no card is waiting or running. The pipeline applies from the next run. The worker never changes. The output folder and folder name can change only before any card has a finished video.</p>
         {error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
         <div className="flex justify-end gap-2.5">
           <Button onClick={onClose}>Cancel</Button>

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
-from collector_server.shared.worker import Worker
+from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from .models import Pass
 from .output_paths import output_paths, remove_inside
 from .repositories import BatchRepository, PassRepository
-from .worker_store import ANY, FixedWorkers, WorkerRoster
+from .worker_store import ANY, LOCAL_ID, FixedWorkers, WorkerRoster
 
 RECHECK_SECONDS = 60  # while a card waits for a worker that is away, that worker is checked this often
 NO_WORKER_LEFT = "Needs a new worker: the worker this batch was set to run on has been removed. Choose a worker under Run on, then run the card again"
@@ -73,11 +75,19 @@ class JobQueue:
         for running in stale:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
-            if batch is not None:  # the dead run's half-made files
+            if batch is not None:  # the dead run's half-made files, on the disk the batch uses
                 output_dir, work_dir = output_paths(batch, running.id, running.number)
-                remove_inside(batch.output_root, work_dir)
-                remove_inside(batch.output_root, output_dir)
+                disk = self._files_for(batch)
+                with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps them until the card is run again
+                    remove_inside(batch.output_root, work_dir, disk)
+                    remove_inside(batch.output_root, output_dir, disk)
         return len(stale)
+
+    def _files_for(self, batch) -> Files:  # noqa: ANN001 - a Batch
+        """The disk the batch's files are on: its worker's when it is tied to one, otherwise this computer's."""
+        if batch.run_on in (ANY, LOCAL_ID) or not self._workers.has(batch.run_on):
+            return LOCAL_FILES
+        return RemoteFiles(self._workers.worker(batch.run_on))
 
     def _free_worker(self, candidates: list[str]) -> str | None:
         return next((worker_id for worker_id in candidates if worker_id not in self._busy and self._workers.available(worker_id)), None)

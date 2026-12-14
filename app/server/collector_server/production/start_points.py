@@ -10,6 +10,8 @@ import os
 from collections.abc import Iterator
 from typing import NamedTuple
 
+from collector_server.shared.worker_files import LOCAL_FILES, Files
+
 from .catalog import StageLibrary
 from .models import StageRun
 from .pieces import PiecesData, VideoData
@@ -87,19 +89,30 @@ def settings_dict(stage, step: StageStep, overrides: dict) -> dict | None:  # no
         return None
 
 
-def output_problem(row: StageRun) -> str | None:
-    """Why a stage's saved output cannot feed the next stage, or None when it can."""
+class _AssumePresent:
+    """A disk where every file is taken to be there, for the board, which does not call a worker for each card. A run checks the real files."""
+
+    @staticmethod
+    def isfile(path: str) -> bool:
+        return True
+
+
+ASSUME_PRESENT = _AssumePresent()
+
+
+def output_problem(row: StageRun, disk: Files | _AssumePresent = LOCAL_FILES) -> str | None:
+    """Why a stage's saved output cannot feed the next stage, or None when it can. `disk` is where the batch's files are."""
     output = row.output if row.output is not None else row.video  # a row from before outputs were kept has only its video
     if output is None:
         return f"The saved output of {row.title} is missing. Run the whole card again"
     files = [output.path] if isinstance(output, VideoData) else sorted({piece.clip for piece in output.items})
-    if not all(os.path.isfile(path) for path in files):
+    if not all(disk.isfile(path) for path in files):
         return f"A file of {row.title}'s saved output is gone. Run the whole card again"
     return None
 
 
 def start_points(status: str, card_id: int, overrides: dict, stages: list[StageRun], steps: list[StageStep],
-                 library: StageLibrary, cut_root: str) -> StartPoints:
+                 library: StageLibrary, cut_root: str, disk: Files | _AssumePresent = LOCAL_FILES) -> StartPoints:
     """Per enabled stage of a card's own copy of its stages: can a run start there, and why not. Uses the card's latest run only."""
     active = [step for step in steps if step.enabled]
     titles = [library.registry.get(step.key).title if library.known(step.key) else step.key for step in active]
@@ -116,11 +129,11 @@ def start_points(status: str, card_id: int, overrides: dict, stages: list[StageR
         changed[index] = row.fingerprint is None or not ran_with(row.fingerprint, values, defaults_of(library.registry.get(step.key)), choices)
     reasons: list[str | None] = []
     for index in range(len(active)):
-        reasons.append(_refusal(status, index, stages, active, titles, changed))
+        reasons.append(_refusal(status, index, stages, active, titles, changed, disk))
     return StartPoints([reason is None for reason in reasons], reasons, changed)
 
 
-def _refusal(status: str, index: int, stages: list[StageRun], active: list[StageStep], titles: list[str], changed: list[bool]) -> str | None:
+def _refusal(status: str, index: int, stages: list[StageRun], active: list[StageStep], titles: list[str], changed: list[bool], disk: Files | _AssumePresent) -> str | None:
     if status in ("queued", "running"):
         return f"A {status} card cannot run from a stage"
     if index == 0:
@@ -132,7 +145,7 @@ def _refusal(status: str, index: int, stages: list[StageRun], active: list[Stage
     for earlier in range(index):
         if stages[earlier].status != "done":
             return f"{titles[earlier]} did not finish in the last run"
-    problem = output_problem(stages[index - 1])
+    problem = output_problem(stages[index - 1], disk)
     if problem:
         return problem
     for earlier in range(index):
