@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import posixpath
 import re
 import threading
 import time
@@ -39,7 +40,7 @@ from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
 from . import worker_preview
 from collector_server.shared.worker import Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
-from collector_server.shared.worker_listing import WorkerFolderMissing
+from collector_server.shared.worker_listing import WorkerFolderMissing, list_folder
 
 _WITH_STAGE = {"running", "blocked", "failed"}
 
@@ -361,14 +362,21 @@ class ProductionService:
     def _preview_worker(self, batch: Batch) -> Worker | None:
         """The worker that holds this batch's clips, or None when they are on this computer's own disk.
         Which worker a batch is tied to is its "Run on" choice; "any" is not one worker, so it is read locally."""
-        if batch.run_on in (ANY, LOCAL_ID) or not self._workers.has(batch.run_on):
+        return self._worker_named(batch.run_on)
+
+    def _worker_named(self, run_on: str) -> Worker | None:
+        """The worker a "Run on" choice names, or None for "any", this computer, or a name that is not a worker."""
+        if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
             return None
         get = getattr(self._workers, "worker", None)  # a service given only worker names cannot reach one
-        return get(batch.run_on) if get is not None else None
+        return get(run_on) if get is not None else None
 
     def _files_for(self, batch: Batch) -> Files:
         """The disk a batch's results are on: its worker's when it is tied to one, otherwise this computer's."""
-        worker = self._preview_worker(batch)
+        return self._files_on(batch.run_on)
+
+    def _files_on(self, run_on: str) -> Files:
+        worker = self._worker_named(run_on)
         return RemoteFiles(worker) if worker is not None else LOCAL_FILES
 
     def _first_clip_picture_from_worker(self, worker: Worker, batch: Batch, folder: str, own: dict, spec: PictureSpec) -> str | None:
@@ -482,11 +490,13 @@ class ProductionService:
         root = self._check_settings(steps, run_on, output_root, input_folder)
         if not os.path.isabs(input_folder):
             raise InvalidInputError("The input folder must be an absolute path")
-        if not os.path.isdir(input_folder):
-            raise InvalidInputError(f"The folder {input_folder} does not exist")
-        self._check_apart(input_folder, root)
+        disk = self._files_on(run_on)  # the worker's disk for a batch tied to one: its folders are not on this computer
+        if not disk.isdir(input_folder):
+            raise InvalidInputError(f"The folder {input_folder} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
+        self._check_apart(input_folder, root, disk)
         if folders is None:
-            folders = self._card_folders(input_folder)  # the scan is slow, so it is done before the lock is taken
+            worker = self._worker_named(run_on)
+            folders = self._card_folders(input_folder) if worker is None else self._card_folders_on_worker(worker, input_folder)  # the scan is slow, so it is done before the lock is taken
         with self._lock:
             stored = [] if pipeline_id is not None else steps  # a pipeline batch reads its steps from the pipeline
             batch = self._batches.create(name, input_folder, pipeline_id, stored, run_on, root, self._now(), folder_pattern, auto_run, template, ignore_subfolders,
@@ -515,6 +525,16 @@ class ProductionService:
     def _card_folders(cls, input_folder: str) -> list[str]:
         """One card per sub-folder that holds videos. A folder with no such sub-folder is one card itself."""
         folders = cls._folders_with_videos(scan_parent(input_folder, re.compile(".*")))
+        return folders or [input_folder]
+
+    @staticmethod
+    def _card_folders_on_worker(worker: Worker, input_folder: str) -> list[str]:
+        """Like _card_folders, for a folder on a worker: one card per sub-folder that holds videos, or the folder itself."""
+        try:
+            names = [name for name in list_folder(worker, input_folder).folders if not name.startswith(".")]
+        except WorkerFolderMissing as error:
+            raise InvalidInputError(f"The folder {input_folder} cannot be read on the worker") from error
+        folders = [posixpath.join(input_folder, name) for name in names if worker_preview.videos_on_worker(worker, posixpath.join(input_folder, name))]
         return folders or [input_folder]
 
     def _batch_folders(self, batch: Batch) -> list[str]:
@@ -554,7 +574,7 @@ class ProductionService:
         if max(len(root), len(run_on), *(len(p) for p in paths)) > _MAX_TEXT:
             raise InvalidInputError("A path or worker name is too long")
         try:
-            check_root(root)
+            check_root(root, self._files_on(run_on))
         except OutputFolderError as error:
             raise InvalidInputError(str(error)) from error
         if run_on != ANY and not self._workers.has(run_on):
@@ -568,8 +588,8 @@ class ProductionService:
         return os.path.join(parent, "output") if parent and parent != os.sep else self._default_root
 
     @staticmethod
-    def _check_apart(input_folder: str, root: str) -> None:
-        source, target = os.path.realpath(input_folder), os.path.realpath(root)
+    def _check_apart(input_folder: str, root: str, disk: Files = LOCAL_FILES) -> None:
+        source, target = disk.realpath(input_folder), disk.realpath(root)
         if source == os.sep:
             raise InvalidInputError("The input folder cannot be the top of the disk")
         if source == target or target.startswith(source + os.sep) or source.startswith(target + os.sep):
