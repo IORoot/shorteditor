@@ -14,10 +14,3 @@ services:
       - type: bind
         source: ${SHORT_EDITOR_DATA_DIR:-/example/nas/short-editor-data}
         target: /data
-      # The NAS's mount of the Mac's clip share, at the path the Mac uses.
-      # rslave lets the container see the share appear and disappear while it runs.
-      - type: bind
-        source: ${SHORT_EDITOR_CLIPS_DIR:-/example/nas/Volumes/Data}
-        target: /Volumes/Data
-        bind:
-          propagation: rslave
