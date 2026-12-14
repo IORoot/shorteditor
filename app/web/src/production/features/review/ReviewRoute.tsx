@@ -21,7 +21,7 @@ type Cuts = Record<string, Range[]>;
 const HISTORY_LIMIT = 100;
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cuts' | 'cards' | 'approve' | 'rerunFrom' |'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'>;
+  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cuts' | 'cards' | 'approve' | 'rerunFrom' |'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'> & Partial<Pick<ProductionApi, 'openTimeline'>>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -112,6 +112,12 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
     action.clear();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card?.passId, card?.status]);
+
+  // opening the timeline asks the worker to make the clips' proxies and frame strips; trims are saved on their own, so a failure here is ignored
+  useEffect(() => {
+    if (card) void api.openTimeline?.(card.passId).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card?.passId]);
 
   // unsaved cuts belong to the card they were made on
   useEffect(() => {

@@ -17,6 +17,7 @@ from .builtin import build_registry
 from .catalog import StageLibrary
 from .export_repository import ExportRepository
 from .postiz_client import PostizClient
+from .proxy_cache import ProxyCache
 from .picture_cache import PictureCache
 from .pipeline_usage import ProductionUsage
 from .queue import JobQueue
@@ -93,7 +94,7 @@ def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Calla
     return build
 
 
-def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, ai_key: Callable[[], str | None] = lambda: None,
+def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, proxies: ProxyCache | None = None, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
                      postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[], str | None] = lambda: None) -> Production:
     """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
@@ -105,7 +106,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda: ssh_key() is not None)
     workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
-    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers)
+    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers, proxies=proxies)
     def prepare() -> None:
         ensure_schema(db)
         converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches

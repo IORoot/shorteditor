@@ -30,6 +30,9 @@ for start in range(0, len(text), 4096):
 """
 DATA_PREFIX = "data: "
 PICTURE_FOLDER = "/tmp"  # the worker's scratch folder; the picture lives there for one request
+PROXY_HEIGHT = 360
+STRIP_FRAMES = 12  # frames in a clip's strip
+STRIP_FRAME_WIDTH = 160
 
 
 @dataclass(frozen=True)
@@ -48,16 +51,45 @@ def frame_on_worker(worker: Worker, source: str, at: str, *, width: int, pixel_f
     """One frame of `source` (a path on the worker) at `at` seconds, as JPEG bytes made by the worker's ffmpeg.
     The clip is never copied: only the picture comes back. None when ffmpeg could not take a frame.
     An unreachable worker raises WorkerUnreachable."""
-    target = posixpath.join(PICTURE_FOLDER, f"shorteditor-preview-{uuid.uuid4().hex}.jpg")
+    target = _scratch(".jpg")
     filters = f"scale={width}:-2" + (f",format={pixel_format}" if pixel_format else "")
     argv = ["ffmpeg", "-v", "error", "-y", "-ss", at, "-i", source, "-frames:v", "1", "-vf", filters, *output_options, target]
     if worker.run(argv, lambda line: None) != 0:
         return None
+    return _take_file(worker, target)
+
+
+def _take_file(worker: Worker, target: str) -> bytes | None:
+    """The bytes of a file on the worker, which is removed once read. None when it is missing."""
     lines: list[str] = []
     if worker.run(["python3", "-c", READ_PICTURE_SCRIPT, target], lines.append) != 0:
         return None
     text = "".join(line[len(DATA_PREFIX):] for line in lines if line.startswith(DATA_PREFIX))
     return base64.b64decode(text) if text else None
+
+
+def _scratch(suffix: str) -> str:
+    return posixpath.join(PICTURE_FOLDER, f"shorteditor-preview-{uuid.uuid4().hex}{suffix}")
+
+
+def proxy_on_worker(worker: Worker, source: str) -> bytes | None:
+    """A low-resolution copy of `source` (a path on the worker) made by the worker's ffmpeg, as MP4 bytes, for scrubbing.
+    None when ffmpeg could not make it. An unreachable worker raises WorkerUnreachable."""
+    target = _scratch(".mp4")
+    argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", f"scale=-2:{PROXY_HEIGHT}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "32",
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
+    return _take_file(worker, target) if worker.run(argv, lambda line: None) == 0 else None
+
+
+def strip_on_worker(worker: Worker, source: str, length: float) -> bytes | None:
+    """One JPEG of STRIP_FRAMES frames spread evenly over the clip, side by side, made by the worker's ffmpeg.
+    None when the clip has no length or ffmpeg failed."""
+    if length <= 0:
+        return None
+    target = _scratch(".jpg")
+    filters = f"fps={STRIP_FRAMES / length:.6f},scale={STRIP_FRAME_WIDTH}:-2,tile={STRIP_FRAMES}x1"
+    argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", filters, "-frames:v", "1", target]
+    return _take_file(worker, target) if worker.run(argv, lambda line: None) == 0 else None
 
 
 def clip_length_on_worker(worker: Worker, path: str) -> float:
