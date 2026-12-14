@@ -43,6 +43,7 @@ class VideoData(CamelModel):
     size_bytes: int = Field(ge=0)
     attempts: int = Field(1, ge=1)  # how many encodes made this file (the render stage may encode twice to fit its limit)
     kind: Literal["video"] = "video"
+    nas_path: str | None = None  # a worker batch's final video, copied into the NAS data folder; path stays the worker's own copy
 
 
 StageData = PiecesData | VideoData | None

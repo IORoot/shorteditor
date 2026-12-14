@@ -4,6 +4,7 @@ import contextlib
 import os
 import posixpath
 import re
+import shutil
 import threading
 import time
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from collector_server.shared.handoff import HandoffClip, HandoffFolder, StageHan
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
 from collector_server.shared.pipeline import PipelineRef, PipelineSource
 from .catalog import StageLibrary
+from .final_copy import final_batch_dir, remove_batch_copies
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
 from .folder_scan import Candidate, scan_parent
 from .postiz_client import PostizClient, PostizError
@@ -96,7 +98,7 @@ class ProductionService:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, library: StageLibrary, pipelines: PipelineSource,
                  now: Callable[[], str], default_output_root: str, worker_ids: list[str] | None = None, worker_labels: dict[str, str] | None = None,
                  runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time,
-                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None, proxies: ProxyCache | None = None) -> None:
+                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None, proxies: ProxyCache | None = None, final_root: str | None = None) -> None:
         self._clock = clock  # epoch seconds, for how long a new folder has been quiet
         self._postiz = postiz  # the Postiz connection from Settings, read when a repost's confirmation is built
         self._batches, self._passes, self._logs, self._library, self._pipelines, self._now = batches, passes, logs, library, pipelines, now
@@ -106,6 +108,7 @@ class ProductionService:
         self._workers: WorkerDirectory = workers if workers is not None else ListedWorkers(worker_ids or [], worker_labels)  # the Workers page's list, or the ids given
         self._lock = threading.RLock()  # two clicks at once must not make two passes
         self._pictures = pictures
+        self._final_root = final_root  # the NAS folder holding worker batches' final videos
         self._proxies = proxies  # the timeline's proxies and strips of worker clips; None where nothing is kept
 
     def exports(self) -> list[ExportRecord]:
@@ -1136,6 +1139,7 @@ class ProductionService:
                 self._batches.delete(batch_id)
                 if self._proxies is not None:
                     self._proxies.remove_batch(batch_id)
+                remove_batch_copies(self._final_root, batch_id)  # the NAS copy of the final video goes with the batch; the worker's goes with its folder below
             for batch_root, output_dir, disk in folders:  # the rows go first, so a folder problem cannot leave a half-deleted batch
                 with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
                     remove_inside(batch_root, output_dir, disk)
@@ -1154,6 +1158,8 @@ class ProductionService:
         if batch is None:
             return
         output_dir, _ = output_paths(batch, card.id, card.number)
+        if self._final_root:
+            shutil.rmtree(os.path.join(final_batch_dir(self._final_root, batch.id), f"pass-{card.number}"), ignore_errors=True)  # the card's final video on the NAS
         with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
             remove_inside(batch.output_root, output_dir, self._files_for(batch))
 
