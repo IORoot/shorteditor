@@ -48,6 +48,7 @@ def test_a_changed_clip_gives_a_new_picture(batch_app):
     assert second.status_code == 200 and second.content != first.content
 
 
+@requires_ffmpeg
 def test_an_offline_clip_with_nothing_cached_gets_the_placeholder_not_an_error(batch_app):
     client, batch_id, folder = batch_app
     shutil.rmtree(folder)
@@ -58,6 +59,7 @@ def test_an_offline_clip_with_nothing_cached_gets_the_placeholder_not_an_error(b
     assert b"Clip not available" in response.content
 
 
+@requires_ffmpeg
 def test_a_folder_with_no_clips_yet_is_still_a_404(batch_app):
     client, batch_id, folder = batch_app
     (folder / "IMG_0182.mp4").unlink()
