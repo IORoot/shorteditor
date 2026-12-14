@@ -90,7 +90,7 @@ def test_the_frame_strip_is_served_as_a_picture(app):
 def test_deleting_a_batch_removes_its_proxies(app):
     client, service, card_id, batch_id, tmp_path = app
     client.post(f"/api/production/passes/{card_id}/timeline")
-    service._passes.update(card_id, status="done")
+    service._passes.update(card_id, status="approved")
     assert client.post("/api/production/batches/delete", json={"batchIds": [batch_id]}).status_code == 200
     assert not (tmp_path / "proxies" / str(batch_id)).exists()
 

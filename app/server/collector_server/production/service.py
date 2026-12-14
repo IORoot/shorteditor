@@ -588,8 +588,8 @@ class ProductionService:
         return template
 
     def _require_worker(self, run_on: str) -> None:
-        """A new batch names a worker once Settings lists one ("This computer" counts). "Any" is only for batches made before this rule; with no worker listed it still works."""
-        if run_on == ANY and self._workers.ids():
+        """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works."""
+        if run_on == ANY and any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
             raise InvalidInputError("Choose a worker to run this batch on")
 
     def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str) -> str:

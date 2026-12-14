@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from collector_server.main import create_default_app
+from tests.production.test_ssh_worker import fake_ssh  # noqa: F401  (a fixture: the stand-in ssh that "up.example" answers through)
 
 WORKERS = "/api/production/workers"
 MAC = {
@@ -120,13 +121,14 @@ def test_two_workers_cannot_share_a_name(client):
     assert client.post(WORKERS, json={**MAC, "name": "studio mac"}).status_code == 422
 
 
-def test_a_batch_can_be_pinned_to_an_added_worker(client, tmp_path):
-    mac = add(client)
+def test_a_batch_can_be_pinned_to_an_added_worker(client, fake_ssh, tmp_path):  # noqa: F811
+    mac = add(client, addresses=["up.example"])  # a batch's folders are checked on its worker when it is made, so the worker must answer
+    (tmp_path / "ssh_known_hosts").write_text("up.example key-1\n")  # the host key an earlier Test connection recorded, beside the database
     folder = tmp_path / "in"
     folder.mkdir()
     body = {"name": "Coach", "inputFolder": str(folder), "pipelineId": 1, "runOn": mac["id"]}
     response = client.post("/api/production/batches", json=body)
-    assert response.status_code == 201 and response.json()["runOn"] == mac["id"]
+    assert response.status_code == 201 and response.json()["runOn"] == mac["id"], response.text
 
 
 def test_a_batch_cannot_be_pinned_to_a_removed_worker(client, tmp_path):

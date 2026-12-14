@@ -24,13 +24,15 @@ def browse(client, path=None, worker="ssh-mac"):
 
 
 def test_a_worker_folder_lists_its_visible_subfolders_sorted_with_a_parent(client, tmp_path):
+    folder = tmp_path / "browsed"  # tmp_path also holds the stand-in ssh's own bin folder, so browse a folder of its own
+    folder.mkdir()
     for name in ("beta", "Alpha", ".hidden"):
-        (tmp_path / name).mkdir()
-    (tmp_path / "clip.mp4").write_bytes(b"x")
-    body = browse(client, str(tmp_path)).json()
-    assert body["path"] == str(tmp_path)
-    assert body["parent"] == str(tmp_path.parent)
-    assert [(e["name"], e["path"]) for e in body["entries"]] == [("Alpha", f"{tmp_path}/Alpha"), ("beta", f"{tmp_path}/beta")]
+        (folder / name).mkdir()
+    (folder / "clip.mp4").write_bytes(b"x")
+    body = browse(client, str(folder)).json()
+    assert body["path"] == str(folder)
+    assert body["parent"] == str(tmp_path)
+    assert [(e["name"], e["path"]) for e in body["entries"]] == [("Alpha", f"{folder}/Alpha"), ("beta", f"{folder}/beta")]
 
 
 def test_the_root_of_a_worker_has_no_parent_and_is_where_browsing_starts(client):

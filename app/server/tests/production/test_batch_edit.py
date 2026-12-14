@@ -24,7 +24,7 @@ def parts(db, tmp_path):
     pipelines = FakePipelines({1: PipelineRef(id=1, name="Join", enabled=True, steps=STEPS), 2: PipelineRef(id=2, name="Other", enabled=True, steps=STEPS), 3: PipelineRef(id=3, name="Off", enabled=False, steps=STEPS)})
     passes = PassRepository(db)
     service = ProductionService(BatchRepository(db), passes, LogRepository(db), StageLibrary(build_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local", "studio"], pictures=PictureCache(str(tmp_path / "cache")))
-    batch = service.create_batch("Coach", str(inbox), 1, "any", None)
+    batch = service.create_batch("Coach", str(inbox), 1, "local", None)
     return service, passes, batch
 
 
@@ -33,7 +33,7 @@ def test_the_pipeline_of_a_batch_can_be_changed(parts):
     for card in passes.for_batch(batch.id):
         passes.update(card.id, status="review")  # nothing waiting or running
     changed = service.update_batch(batch.id, None, None, pipeline_id=2)
-    assert (changed.pipeline_id, changed.run_on) == (2, "any")
+    assert (changed.pipeline_id, changed.run_on) == (2, "local")
 
 
 def test_a_batch_cannot_be_moved_to_another_worker_but_naming_its_own_is_fine(parts):

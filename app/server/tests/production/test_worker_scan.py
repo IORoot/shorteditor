@@ -26,9 +26,9 @@ class MacWorker:
                 on_line("error: No such file or directory")
                 return 2
             for name in entry.get("folders", []):
-                on_line(json.dumps({"name": name, "folder": True, "size": 0, "modified": 1.0}))
+                on_line(json.dumps({"name": name, "folder": True, "size": 0, "modified": 1.0, "created": 1.0}))
             for name in entry.get("files", []):
-                on_line(json.dumps({"name": name, "folder": False, "size": 10, "modified": 1.0}))
+                on_line(json.dumps({"name": name, "folder": False, "size": 10, "modified": 1.0, "created": 1.0}))
             return 0
         on_line("1920,1080,30/1" if "stream=width,height,avg_frame_rate" in " ".join(argv) else "5.0")  # a probe
         return 0

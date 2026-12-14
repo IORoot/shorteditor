@@ -42,14 +42,14 @@ class MacDisk:
                 return 0
             on_line("result: " + json.dumps(answers.get(op, True)))
             return 0
-        entry = self.tree.get(args[0])  # the folder listing
+        entry = self.tree.get(op)  # the folder listing: its one argument, the path, comes where a file operation has its name
         if entry is None:
             on_line("error: No such file or directory")
             return 2
         for name in entry.get("folders", []):
-            on_line(json.dumps({"name": name, "folder": True, "size": 0, "modified": 1.0}))
+            on_line(json.dumps({"name": name, "folder": True, "size": 0, "modified": 1.0, "created": 1.0}))
         for name in entry.get("files", []):
-            on_line(json.dumps({"name": name, "folder": False, "size": 10, "modified": 1.0}))
+            on_line(json.dumps({"name": name, "folder": False, "size": 10, "modified": 1.0, "created": 1.0}))
         return 0
 
 
@@ -133,7 +133,7 @@ def test_running_a_worker_bulk_batch_again_picks_up_new_folders_on_the_worker(ma
     mac.tree["/Volumes/clips"]["folders"].append("class-3")
     mac.tree["/Volumes/clips/class-3"] = {"files": ["b.mov"]}
     for card in service._passes.for_batch(batch.id):
-        service._passes.update(card.id, status="done")
+        service._passes.update(card.id, status="approved")
     service.run_again(batch.id, None)
     latest = service._runs.latest(batch.id)
     assert sorted(card.folder for card in service._passes.for_run(latest.id)) == ["/Volumes/clips/class-1", "/Volumes/clips/class-3"]
@@ -147,9 +147,11 @@ def test_a_new_batch_must_name_a_worker_when_one_exists(made):
         service.create_batches(bulk(run_on="any"))
 
 
-def test_a_batch_made_before_the_rule_keeps_its_any_and_can_still_be_edited(made):
+def test_a_batch_made_before_the_rule_keeps_its_any_and_can_still_be_edited(made, tmp_path):
     service, _ = made
-    old = service.create_batch("Old", "/Volumes/clips", None, "any", "/Volumes/out", steps=STEPS, allow_any=True)  # what a converted watch does
+    inbox = tmp_path / "old-clips"  # an "any" batch is checked on this computer's disk, so its folder is a real one here
+    inbox.mkdir()
+    old = service.create_batch("Old", str(inbox), None, "any", str(tmp_path / "old-out"), steps=STEPS, allow_any=True)  # what a converted watch does
     assert old.run_on == "any"
     edited = service.update_batch(old.id, "Renamed", None, run_on="any")  # the edit form sends the value it shows
     assert (edited.name, edited.run_on) == ("Renamed", "any")

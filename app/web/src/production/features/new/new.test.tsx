@@ -165,7 +165,7 @@ describe('NewBatchDialog, subfolders', () => {
     parent('/c');
     pipeline();
     await settled();
-    expect(previewFolders).toHaveBeenCalledWith('/c', PATTERN_PRESETS[0].pattern, undefined);
+    expect(previewFolders).toHaveBeenCalledWith('/c', PATTERN_PRESETS[0].pattern, undefined, 'local');
     expect(await screen.findByText('2026-11-14_a')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create 1 batch' })).toBeEnabled();
   });
@@ -213,7 +213,7 @@ describe('NewBatchDialog, subfolders', () => {
     pipeline();
     fireEvent.change(screen.getByLabelText('Output folder'), { target: { value: '/out/reels' } });
     await settled();
-    expect(previewFolders).toHaveBeenLastCalledWith('/c', PATTERN_PRESETS[0].pattern, '/out/reels');
+    expect(previewFolders).toHaveBeenLastCalledWith('/c', PATTERN_PRESETS[0].pattern, '/out/reels', 'local');
   });
 });
 

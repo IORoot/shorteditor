@@ -11,7 +11,7 @@ from collector_server.shared.worker_files import RemoteFiles
 @pytest.fixture(autouse=True)
 def text_only_first_message(monkeypatch):
     # the tests use no real frames, so the first message is just the prompt
-    monkeypatch.setattr(stage, "first_content", lambda prompt, frames, length: [{"type": "text", "text": prompt}])
+    monkeypatch.setattr(stage, "first_content", lambda prompt, frames, length, files=None: [{"type": "text", "text": prompt}])
 
 
 def ctx_for(tmp_path, cache=None, key=None):
