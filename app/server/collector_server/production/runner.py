@@ -255,6 +255,7 @@ class PassRunner:
             if keep_output:  # a run from a later stage uses the video already in this folder
                 if _read_owner(output_dir, files) != owner:
                     raise StageError("The result folder of the earlier stages is gone. Run the whole card again")
+                remove_inside(root, work_dir, files)  # the interrupted stage left part-written files here; it starts again from nothing
                 files.makedirs(work_dir)
                 return
             if files.isdir(output_dir) and files.listdir(output_dir):
