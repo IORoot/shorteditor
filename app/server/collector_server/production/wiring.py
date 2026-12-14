@@ -77,27 +77,27 @@ def build_usage(db: Database) -> ProductionUsage:
     return ProductionUsage(BatchRepository(db), PassRepository(db))
 
 
-def build_worker_for(store: WorkerStore, known_hosts: str | None) -> Callable[[WorkerRecord], Worker]:
-    """The worker a stored record stands for. An SSH worker records the address that answered each time it connects."""
+def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Callable[[], str | None] = lambda: None) -> Callable[[WorkerRecord], Worker]:
+    """The worker a stored record stands for. An SSH worker reads its key on each use, and records the address that answered."""
 
     def build(record: WorkerRecord) -> Worker:
         if record.kind == "local":
             return LocalWorker(record.id)
         return SshWorker(record.id, addresses=record.addresses, user=record.ssh_user, port=record.port, ffmpeg_path=record.ffmpeg_path, ffprobe_path=record.ffprobe_path,
-                         known_hosts=known_hosts, on_connected=lambda address: store.record_address(record.id, address))
+                         key_text=ssh_key, known_hosts=known_hosts, on_connected=lambda address: store.record_address(record.id, address))
 
     return build
 
 
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
-                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None) -> Production:
+                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[], str | None] = lambda: None) -> Production:
     """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     exports = ExportRepository(db, _now)
     store = WorkerStore(db)
-    workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=os.path.join(data_dir, "ssh_known_hosts") if data_dir else None))
+    workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=os.path.join(data_dir, "ssh_known_hosts") if data_dir else None, ssh_key=ssh_key))
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers)
     def prepare() -> None:

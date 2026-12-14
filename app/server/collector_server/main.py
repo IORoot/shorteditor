@@ -29,6 +29,7 @@ from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
 from .settings.app_settings import OPENROUTER_KEY, OPENROUTER_MODEL, AppSettings, build_settings_router
 from .settings.backup import build_backup_router
+from .settings.ssh_key import SshKeySources, build_ssh_key_router
 from .production.repositories import PassRepository
 from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
@@ -81,7 +82,8 @@ def create_default_app() -> FastAPI:
         return PostizClient(url, key) if url and key else None  # read when a card starts, so a saved change applies to the next card
 
     pictures = PictureCache(cache_dir)
-    production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir)
+    ssh_keys = SshKeySources(app_settings, data_dir)
+    production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir, ssh_key=ssh_keys.active_text)
 
     def reload_state() -> None:
         """What start-up sets up, run again after an import replaces the database."""
@@ -117,6 +119,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
+    app.include_router(build_ssh_key_router(ssh_keys))
     app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running()), reload=reload_state))
     ui_folder = os.environ.get(UI_ENV)
     if ui_folder:
