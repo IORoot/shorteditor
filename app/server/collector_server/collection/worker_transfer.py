@@ -56,6 +56,15 @@ try:
                 os.remove(destination)
                 fail("Verification failed for " + os.path.basename(source))
             os.remove(source)
+    elif operation == "exists":
+        print("exists: " + ("yes" if os.path.lexists(source) else "no"))
+    elif operation == "remove":
+        os.remove(source)
+    elif operation == "rmdir":
+        if os.path.isdir(source):
+            if os.listdir(source) == [".DS_Store"]:
+                os.remove(os.path.join(source, ".DS_Store"))
+            os.rmdir(source)
     elif operation == "copy":
         copy()
     elif operation == "link":
@@ -90,6 +99,16 @@ class WorkerTransfer:
 
     def link(self, source: str, destination: str) -> None:
         self._run("link", source, destination)
+
+    def exists(self, path: str) -> bool:
+        return "exists: yes" in self._run("exists", path, "")
+
+    def remove(self, path: str) -> None:
+        self._run("remove", path, "")
+
+    def remove_folder(self, folder: str) -> None:
+        """Removes a folder on the worker once it is empty. A folder that still holds files raises TransferError."""
+        self._run("rmdir", folder, "")
 
     def _run(self, operation: str, source: str, destination: str) -> list[str]:
         lines: list[str] = []

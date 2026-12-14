@@ -46,3 +46,12 @@ def test_a_refused_key_gives_the_key_refused_reason(fake_ssh, tmp_path, monkeypa
     with pytest.raises(WorkerUnreachable) as error:
         list_folder(make_worker(), str(tmp_path))
     assert error.value.reason == KEY_REFUSED
+
+
+def test_the_listing_gives_the_creation_time_apart_from_the_modified_time(fake_ssh, tmp_path):
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+    os.utime(clip, (1_700_000_000, 1_700_000_000))  # modified long ago, but the file was only just made
+    (file,) = list_folder(make_worker(), str(tmp_path)).files
+    assert file.modified == 1_700_000_000
+    assert file.created > 1_700_000_000 + 86_400

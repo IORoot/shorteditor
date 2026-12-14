@@ -1,18 +1,35 @@
 from __future__ import annotations
 
-import os
+from collections.abc import Callable
 
+from .collector_repository import CollectorRepository
 from .domain import RunRecord
-from .file_transfer import FileTransfer
+from .file_transfer import FileTransfer, TransferError
 from .move_repository import MoveRepository
 from .run_repository import RunRepository
+from .source_choice import by_source
+from .worker_transfer import WorkerTransfer
 
 
 class UndoService:
-    def __init__(self, moves: MoveRepository, runs: RunRepository, files: FileTransfer) -> None:
+    def __init__(
+        self,
+        moves: MoveRepository,
+        runs: RunRepository,
+        files: FileTransfer,
+        collectors: CollectorRepository | None = None,
+        worker_files: Callable[[str], WorkerTransfer] | None = None,
+    ) -> None:
+        """A run on a worker is undone on that worker: worker_files gives its file operations by the worker's id in Settings."""
         self._moves = moves
         self._runs = runs
         self._files = files
+        self._collectors = collectors
+        self._worker_files = worker_files
+
+    def _files_for(self, run: RunRecord) -> FileTransfer | WorkerTransfer:
+        collector = self._collectors.get(run.collector_id) if self._collectors else None
+        return by_source(collector, self._files, self._worker_files) if collector else self._files
 
     def undo(self, run_id: int) -> RunRecord:
         run = self._runs.get(run_id)
@@ -20,45 +37,39 @@ class UndoService:
             raise LookupError("Run not found")
         if not run.can_undo:
             raise ValueError("This run can't be undone")
+        files = self._files_for(run)
         restored, skipped = 0, 0
         # Rows are replayed newest first, so files go before the folders the run created.
         for record in reversed(self._moves.for_run(run_id)):
             try:
                 if record.transfer == "mkdir":
-                    self._try_remove_folder(record.destination)  # a folder that still holds files is left alone
-                elif self._reverse(record.transfer, record.source, record.destination):
+                    self._try_remove_folder(files, record.destination)  # a folder that still holds files is left alone
+                elif self._reverse(files, record.transfer, record.source, record.destination):
                     restored += 1
                 else:
                     skipped += 1
-            except OSError:
+            except (OSError, TransferError):
                 skipped += 1
         note = f"Undone: restored {restored}" + (f", {skipped} could not be restored" if skipped else "")
         updated = self._runs.update(run_id, outcome=f"{run.outcome} · {note}", can_undo=False)
         assert updated is not None
         return updated
 
-    def _try_remove_folder(self, folder: str) -> None:
+    @staticmethod
+    def _try_remove_folder(files: FileTransfer | WorkerTransfer, folder: str) -> None:
         try:
-            self._remove_folder(folder)
-        except OSError:
+            files.remove_folder(folder)
+        except (OSError, TransferError):
             pass
 
     @staticmethod
-    def _remove_folder(folder: str) -> None:
-        """Removes a folder the run created once it is empty. Finder's .DS_Store doesn't count as content."""
-        if not os.path.isdir(folder):
-            return
-        if os.listdir(folder) == [".DS_Store"]:
-            os.remove(os.path.join(folder, ".DS_Store"))
-        os.rmdir(folder)
-
-    def _reverse(self, transfer: str, source: str, destination: str) -> bool:
+    def _reverse(files: FileTransfer | WorkerTransfer, transfer: str, source: str, destination: str) -> bool:
         if transfer == "move":
-            if os.path.lexists(source) or not os.path.lexists(destination):
+            if files.exists(source) or not files.exists(destination):
                 return False
-            self._files.move(destination, source)
+            files.move(destination, source)
             return True
-        if not os.path.lexists(destination):
+        if not files.exists(destination):
             return False
-        os.remove(destination)
+        files.remove(destination)
         return True

@@ -28,8 +28,8 @@ class FakeChecker:
         self.reachable = reachable
         self.checked: list[str] = []
 
-    def is_reachable(self, source: str) -> bool:
-        self.checked.append(source)
+    def is_reachable(self, collector) -> bool:  # noqa: ANN001
+        self.checked.append(collector.source)
         return self.reachable
 
 

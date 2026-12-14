@@ -102,7 +102,7 @@ class Scheduler:
             seen = self._watching.get(collector.id)
             if seen is not None and now - seen.last_checked < timedelta(seconds=collector.poll_seconds):
                 continue
-            if not self._checker.is_reachable(collector.source):
+            if not self._checker.is_reachable(collector):
                 self._watching[collector.id] = WatchInfo(now, unreachable=True)  # nothing recorded: a down source would fill the history
                 continue
             snapshot = self._probe.snapshot(collector)
@@ -135,7 +135,7 @@ class Scheduler:
         started = self._clock.now()
         if not self._acquire(collector.id):
             return self._runs.add(collector.id, started, trigger, "skipped", OVERLAP_MESSAGE)
-        if not self._checker.is_reachable(collector.source):
+        if not self._checker.is_reachable(collector):
             self._release(collector.id)
             return self._runs.add(collector.id, started, trigger, "failed", UNREACHABLE_MESSAGE)
         run = self._runs.add(collector.id, started, trigger, "running", "Starting…")

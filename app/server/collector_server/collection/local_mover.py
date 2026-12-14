@@ -5,6 +5,7 @@ from collections.abc import Callable
 from .domain import CollectorRecord
 from .executor import TransferExecutor
 from .planner import TransferPlanner
+from .source_choice import by_source
 
 _PAST = {"move": "Moved", "copy": "Copied", "link": "Linked"}
 
@@ -29,8 +30,4 @@ class LocalMover:
 
     def _executor_for(self, collector: CollectorRecord) -> TransferExecutor:
         """A worker collector's plan names paths on the worker, so its clips are transferred there, never on this computer's disk."""
-        if collector.source_type != "worker":
-            return self._executor
-        if self._worker_executor is None:
-            raise ValueError("Worker sources can't be moved here")
-        return self._worker_executor(collector.worker_id)
+        return by_source(collector, self._executor, self._worker_executor)

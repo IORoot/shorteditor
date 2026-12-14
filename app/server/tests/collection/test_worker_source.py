@@ -12,6 +12,7 @@ from collector_server.collection.local_mover import LocalMover
 from collector_server.collection.models import FilterGroup, FilterRule
 from collector_server.collection.move_repository import MoveRepository
 from collector_server.collection.planner import TransferPlanner
+from collector_server.collection.undo import UndoService
 from collector_server.collection.worker_transfer import WorkerTransfer
 from collector_server.shared.worker import WorkerUnreachable
 from tests.conftest import LONDON
@@ -112,7 +113,7 @@ class NoLocalDisk(FileTransfer):
     def make_folders(self, destination):
         raise AssertionError("touched the local disk")
 
-    move = copy = link = make_folders
+    move = copy = link = exists = remove = remove_folder = make_folders
 
 
 def worker_mover(db, planner, fake_ssh):
@@ -194,3 +195,48 @@ def test_a_worker_collector_without_a_worker_to_move_on_says_so(db, collectors, 
     mover = LocalMover(planner, TransferExecutor(NoLocalDisk(), MoveRepository(db)))
     with pytest.raises(ValueError, match="Worker sources"):
         mover.move(worker_record(collectors, source, tmp_path), 1, lambda text: None)
+
+
+@pytest.fixture
+def worker_undo(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
+    """A finished worker move, and an UndoService that has the local disk forbidden to it."""
+    mover, moves = worker_mover(db, planner, fake_ssh)
+    record = worker_record(collectors, source, tmp_path)
+    run = runs.add(record.id, clock.now(), "manual", "running", "Starting…")
+    mover.move(record, run.id, lambda text: None)
+    runs.update(run.id, status="done", can_undo=True)
+    return run, UndoService(moves, runs, NoLocalDisk(), collectors, lambda worker_id: WorkerTransfer(make_worker()))
+
+
+def test_undoing_a_worker_run_puts_the_clips_back_on_the_worker(worker_undo, fake_ssh, source, tmp_path):
+    run, undo = worker_undo
+    result = undo.undo(run.id)
+    assert (source / "GX010412.MP4").read_bytes() == b"GX010412.MP4"
+    assert (source / "GX010413.MP4").exists()
+    assert not (tmp_path / "out" / "2026-11-14_Sat_coach").exists()  # the folder the run made is removed once empty
+    assert result.can_undo is False and result.outcome.endswith("Undone: restored 2")
+
+
+def test_undoing_a_worker_run_skips_a_clip_whose_old_place_is_taken(worker_undo, source):
+    run, undo = worker_undo
+    (source / "GX010412.MP4").write_bytes(b"a new clip")
+    result = undo.undo(run.id)
+    assert result.outcome.endswith("Undone: restored 1, 1 could not be restored")
+    assert (source / "GX010412.MP4").read_bytes() == b"a new clip"
+
+
+def test_undoing_a_worker_copy_removes_the_copies_on_the_worker(db, collectors, runs, clock, planner, fake_ssh, source, tmp_path):
+    mover, moves = worker_mover(db, planner, fake_ssh)
+    record = worker_record(collectors, source, tmp_path, transfer="copy")
+    run = runs.add(record.id, clock.now(), "manual", "running", "Starting…")
+    mover.move(record, run.id, lambda text: None)
+    runs.update(run.id, status="done", can_undo=True)
+    UndoService(moves, runs, NoLocalDisk(), collectors, lambda worker_id: WorkerTransfer(make_worker())).undo(run.id)
+    assert collected(tmp_path) == [] and (source / "GX010412.MP4").exists()
+
+
+def test_a_worker_created_time_is_the_files_creation_time_not_its_modified_time(planner, clock, source, tmp_path):
+    options = dict(date_source="created")
+    local = previews(planner, clock, source, tmp_path, **options)
+    remote = previews(planner, clock, source, tmp_path, source_type="worker", worker_id="ssh-1", **options)
+    assert remote == local

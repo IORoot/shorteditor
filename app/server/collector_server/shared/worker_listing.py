@@ -19,7 +19,8 @@ for entry in entries:
         folder = entry.is_dir()
     except OSError:
         continue
-    print(json.dumps({"name": entry.name, "folder": folder, "size": info.st_size, "modified": info.st_mtime}))
+    created = getattr(info, "st_birthtime", info.st_ctime)  # the creation time on macOS; elsewhere the last change, the nearest there is
+    print(json.dumps({"name": entry.name, "folder": folder, "size": info.st_size, "modified": info.st_mtime, "created": created}))
 """
 MISSING_FOLDER_EXIT = 2
 
@@ -33,6 +34,7 @@ class WorkerFile:
     name: str
     size: int
     modified: float  # seconds since 1970
+    created: float  # seconds since 1970
 
 
 @dataclass(frozen=True)
@@ -55,5 +57,5 @@ def list_folder(worker: Worker, path: str) -> FolderListing:
         raise WorkerFolderMissing(f"could not list {path} on the worker (exit {code})")
     entries = [json.loads(line) for line in lines if line.startswith("{")]  # anything else is terminal noise
     folders = sorted(e["name"] for e in entries if e["folder"])
-    files = sorted((WorkerFile(e["name"], int(e["size"]), e["modified"]) for e in entries if not e["folder"]), key=lambda f: f.name)
+    files = sorted((WorkerFile(e["name"], int(e["size"]), e["modified"], e["created"]) for e in entries if not e["folder"]), key=lambda f: f.name)
     return FolderListing(folders=folders, files=files)
