@@ -118,6 +118,10 @@ class WorkerStore:
             self._db.execute("UPDATE production_workers SET position = ? WHERE id = ?", (position, worker_id))
         return self.list()
 
+    def record_address(self, worker_id: str, address: str) -> None:
+        """Remembers the address that answered, so the Workers page can show how the worker was reached."""
+        self._db.execute("UPDATE production_workers SET last_address = ? WHERE id = ?", (address, worker_id))
+
     def _taken_names(self, own_id: str | None) -> set[str]:
         return {record.name.lower() for record in self.list() if record.id != own_id}
 

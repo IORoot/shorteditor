@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,7 +30,7 @@ from .batch_watch import BatchWatcher
 from .watch_conversion import convert_watches
 from .worker_api import build_worker_router
 from .worker_store import StoredWorkers, WorkerRecord, WorkerStore
-from collector_server.shared.worker import LocalWorker, Worker
+from collector_server.shared.worker import LocalWorker, SshWorker, Worker
 
 
 @dataclass
@@ -76,29 +77,27 @@ def build_usage(db: Database) -> ProductionUsage:
     return ProductionUsage(BatchRepository(db), PassRepository(db))
 
 
-class _SshNotReady:
-    """Stands in for an SSH worker until the SSH worker type is connected: a card on it fails with a clear message."""
+def build_worker_for(store: WorkerStore, known_hosts: str | None) -> Callable[[WorkerRecord], Worker]:
+    """The worker a stored record stands for. An SSH worker records the address that answered each time it connects."""
 
-    def __init__(self, worker_id: str) -> None:
-        self.id = worker_id
+    def build(record: WorkerRecord) -> Worker:
+        if record.kind == "local":
+            return LocalWorker(record.id)
+        return SshWorker(record.id, addresses=record.addresses, user=record.ssh_user, port=record.port, ffmpeg_path=record.ffmpeg_path, ffprobe_path=record.ffprobe_path,
+                         known_hosts=known_hosts, on_connected=lambda address: store.record_address(record.id, address))
 
-    def run(self, argv: list[str], on_line: Callable[[str], None]) -> int:
-        raise RuntimeError("SSH workers are not connected yet")
-
-
-def _build_worker(record: WorkerRecord) -> Worker:
-    return LocalWorker(record.id) if record.kind == "local" else _SshNotReady(record.id)
+    return build
 
 
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
-                     postiz: Callable[[], PostizClient | None] = lambda: None) -> Production:
+                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None) -> Production:
     """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     exports = ExportRepository(db, _now)
     store = WorkerStore(db)
-    workers = StoredWorkers(store, build=_build_worker)
+    workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=os.path.join(data_dir, "ssh_known_hosts") if data_dir else None))
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers)
     def prepare() -> None:
