@@ -12,6 +12,7 @@ from .shared.clock import SystemClock
 from .shared.ui import mount_ui
 from .collection.collector_repository import CollectorRepository
 from .shared.database import Database
+from .shared.start_up_backup import back_up_database
 from .collection.executor import TransferExecutor
 from .collection.file_transfer import FileTransfer
 from .collection.local_mover import LocalMover
@@ -39,6 +40,7 @@ OUTPUT_ENV = "SHORT_EDITOR_OUTPUT"
 SEED_DEMO_ENV = "SHORT_EDITOR_SEED_DEMO"  # on unless set to an off value; the container sets it off
 CACHE_ENV = "SHORT_EDITOR_CACHE"
 BACKUPS_ENV = "SHORT_EDITOR_BACKUPS"
+IMAGE_SHA_ENV = "SHORT_EDITOR_IMAGE_SHA"  # baked into the image at build time; development uses `dev`
 _OFF_VALUES = {"0", "false", "no", "off"}
 
 
@@ -48,8 +50,9 @@ def create_default_app() -> FastAPI:
     cache_dir = os.environ.get(CACHE_ENV) or os.path.join(data_dir, "cache")
     backups_dir = os.environ.get(BACKUPS_ENV) or os.path.join(data_dir, "backups")
     seed_demo_on = os.environ.get(SEED_DEMO_ENV, "1").strip().lower() not in _OFF_VALUES
-    db = Database(db_path)
     clock = SystemClock()
+    back_up_database(db_path, backups_dir, now=clock.now(), image_sha=os.environ.get(IMAGE_SHA_ENV) or "dev")  # before the database is opened
+    db = Database(db_path)
     collectors = CollectorRepository(db)
     runs = RunRepository(db)
     moves = MoveRepository(db)
