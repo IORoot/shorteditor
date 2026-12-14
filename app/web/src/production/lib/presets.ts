@@ -1,5 +1,5 @@
 import { DEFAULT_FOLDER_TEMPLATE } from './folderTemplate';
-import type { Batch, BulkCreate, FolderPreview, PipelineChoice } from './types';
+import type { Batch, BulkCreate, FolderPreview, PipelineChoice, WorkerInfo } from './types';
 
 /** The settings every batch shares: the pipeline, where it runs and where the result goes. */
 export interface SettingsForm {
@@ -41,10 +41,15 @@ export interface ManyForm extends SettingsForm {
   maxPerCheck: string;
 }
 
-export function defaultManyForm(): ManyForm {
+/** The "Run on" a new batch starts with. A new batch must name a worker once one is listed; "any" is kept only when there is none, or by an old batch the form does not touch. */
+export const runOnFor = (runOn: string, workers: WorkerInfo[]): string =>
+  workers.length === 0 || workers.some((worker) => worker.id === runOn) ? runOn : workers[0].id;
+
+export function defaultManyForm(workers: WorkerInfo[] = []): ManyForm {
   return {
     parentFolder: '', presetId: PATTERN_PRESETS[0].id, pattern: PATTERN_PRESETS[0].pattern, nameTemplate: '{name}', batchName: '', ignoreSubfolders: false,
     ...defaultSettings(),
+    runOn: runOnFor('any', workers),
     watching: false, watchExisting: false, intervalMinutes: '5', settleMinutes: '10', maxPerCheck: '20',
   };
 }

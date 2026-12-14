@@ -215,7 +215,7 @@ class PassRunner:
             if held_cut:
                 self._place_previous_cut(held_cut, output_dir, files)
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if bound else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if bound else None, files=files, cache_root=None if bound else cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
+            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if bound else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if bound else None, files=files, cache_root=cut_versions.store_root(self._final_root if bound else root), cache_scope=worker.id if bound else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))

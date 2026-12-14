@@ -124,7 +124,7 @@ class DetectAction:
         Also what to show about the versions, or an empty dict when nothing is stored."""
         root = ctx.cache_root
         name = os.path.basename(piece.clip)
-        clip = clip_key(piece) if root else None  # a clip that cannot be read has no key: it is sent and nothing is stored
+        clip = clip_key(piece, ctx.files, ctx.cache_scope) if root else None  # a clip that cannot be read has no key: it is sent and nothing is stored
         again = "*" in settings.resend or (clip is not None and clip in settings.resend)
         if root and clip and (settings.cut_points == "use_stored" or settings.use_stored_once) and not again:
             stored = versions.list_versions(root, clip)
@@ -156,23 +156,24 @@ class DetectAction:
 
 def describe_versions(piece: Piece, used: dict, settings: DetectSettings, ctx: StageContext) -> dict:
     """What the card view shows for a clip piece: the version in use and every version, with the cuts each would make now."""
-    stored = versions.list_versions(ctx.cache_root, clip_key(piece))
+    stored = versions.list_versions(ctx.cache_root, clip_key(piece, ctx.files, ctx.cache_scope))
     rows = []
     for version in stored:
         cuts = tidy_parts([(a, b) for a, b in version["ranges"]], piece.length, settings.padding_before, settings.padding_after, settings.merge_gap, settings.min_action)
         rows.append({"number": version["number"], "createdAt": version["created_at"], "model": version["model"], "prompt": version["prompt"],
                      "cuts": [[a, b] for a, b in cuts], "cutCount": len(cuts), "keptSeconds": round(sum(b - a for a, b in cuts), 3)})
-    return {"clipKey": clip_key(piece), "name": os.path.basename(piece.clip), "start": piece.start, "end": piece.end if piece.end is not None else piece.clip_duration,
+    return {"clipKey": clip_key(piece, ctx.files, ctx.cache_scope), "name": os.path.basename(piece.clip), "start": piece.start, "end": piece.end if piece.end is not None else piece.clip_duration,
             "status": used["status"], "version": used["version"], "versions": rows}
 
 
-def clip_key(piece: Piece) -> str | None:
-    """The name of a clip piece in the version store, or None for a clip that cannot be read."""
+def clip_key(piece: Piece, files: Files = LOCAL_FILES, worker: str = "") -> str | None:
+    """The name of a clip piece in the version store, or None for a clip that cannot be read. `files` is the disk the clip is on
+    and `worker` that disk's worker id ("" for this computer): the size and time of a worker's file are read there."""
     try:
-        stat = os.stat(piece.clip)
+        size, mtime = files.size(piece.clip), files.mtime(piece.clip)
     except OSError:
         return None
-    return versions.key_for(piece.clip, stat.st_size, stat.st_mtime, piece.start, piece.end or piece.clip_duration)
+    return versions.key_for(piece.clip, size, mtime, piece.start, piece.end or piece.clip_duration, worker)
 
 
 def check_variables(settings: DetectSettings) -> None:

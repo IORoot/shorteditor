@@ -23,7 +23,7 @@ def convert_watches(watches: WatchRepository, service: ProductionService, batche
             batch = service.create_batch(
                 watch.name, watch.parent_folder, watch.pipeline_id, watch.run_on, watch.output_root or service.defaults().output_root,
                 steps=watch.steps, folders=[], folder_pattern=watch.pattern, auto_run=True, watching=watch.enabled,
-                watch_interval_minutes=watch.interval_minutes, watch_settle_minutes=watch.settle_minutes, watch_max_per_check=watch.max_per_check,
+                watch_interval_minutes=watch.interval_minutes, watch_settle_minutes=watch.settle_minutes, watch_max_per_check=watch.max_per_check, allow_any=True,
             )
             batch_id = batch.id
             batches.mark_seen(batch.id, sorted(watches.seen(watch.id)), datetime.now(timezone.utc).isoformat())

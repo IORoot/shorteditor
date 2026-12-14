@@ -42,11 +42,11 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
       )}
       {runOnLocked ? (
         <p className="text-small text-text-2">
-          <span className="font-semibold text-text">Runs on</span> · {value.runOn === 'any' ? 'Any (SSH workers)' : defaults.workers.find((worker) => worker.id === value.runOn)?.label ?? value.runOn}. A batch stays on the worker it was made on. Start a new batch to use another.
+          <span className="font-semibold text-text">Runs on</span> · {value.runOn === 'any' ? 'Any worker, files on the NAS disk' : defaults.workers.find((worker) => worker.id === value.runOn)?.label ?? value.runOn}. A batch stays on the worker it was made on. Start a new batch to use another.
         </p>
       ) : (
         <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
-          <option value="any">Any (SSH workers)</option>
+          {defaults.workers.length === 0 ? <option value="any">NAS disk</option> : null}
           {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
         </Select>
       )}

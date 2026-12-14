@@ -49,6 +49,7 @@ class StageContext:
     log: Callable[[str], None]
     local_ffmpeg: FfmpegRunner | None = None  # runs on this computer, for the probes of folder scans; None uses ffmpeg
     cache_root: str | None = None  # where saved results of slow steps (Detect action) live; None turns saving off
+    cache_scope: str = ""  # the id of the worker the clips are on, so a saved result is its own; "" for this computer's clips
     ai_key: str | None = None  # the OpenRouter key from Settings, for the AI stages only
     ai_model: str = DEFAULT_AI_MODEL  # the OpenRouter model from Settings, for the AI stages only
     exports: ExportStore | None = None  # the records of tries to send a video out, for the export stages only
