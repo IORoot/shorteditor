@@ -374,6 +374,11 @@ class ProductionService:
         get = getattr(self._workers, "worker", None)  # a service given only worker names cannot reach one
         return get(run_on) if get is not None else None
 
+    def _cut_root(self, batch: Batch) -> str:
+        """Where the batch's saved Detect action results live: on the NAS data folder for a batch tied to a worker (its own folders are on the worker), otherwise next to its results."""
+        bound = self._preview_worker(batch) is not None
+        return cut_versions.store_root(self._final_root if bound and self._final_root else batch.output_root)
+
     def _files_for(self, batch: Batch) -> Files:
         """The disk a batch's results are on: its worker's when it is tied to one, otherwise this computer's."""
         return self._files_on(batch.run_on)
@@ -484,7 +489,10 @@ class ProductionService:
     def create_batch(self, name: str, input_folder: str, pipeline_id: int | None, run_on: str, output_root: str | None,
                      steps: list[StageStep] | None = None, folders: list[str] | None = None, folder_pattern: str | None = None,
                      auto_run: bool = True, folder_template: str | None = None, ignore_subfolders: bool = False,
-                     watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20) -> Batch:
+                     watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20, allow_any: bool = False) -> Batch:
+        """allow_any lets a batch made from an old watch keep "any". Every other new batch must name a worker once one exists."""
+        if not allow_any:
+            self._require_worker(run_on)
         steps, pipeline_id = self._resolve(pipeline_id, steps)
         name = name.strip()
         if not name or len(name) > 120 or any(ord(c) < 32 for c in name):
@@ -579,6 +587,11 @@ class ProductionService:
             raise InvalidInputError(str(error)) from error
         return template
 
+    def _require_worker(self, run_on: str) -> None:
+        """A new batch names a worker once Settings lists one ("This computer" counts). "Any" is only for batches made before this rule; with no worker listed it still works."""
+        if run_on == ANY and self._workers.ids():
+            raise InvalidInputError("Choose a worker to run this batch on")
+
     def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str) -> str:
         """The checks every new batch needs, before anything is created. Returns the output folder to use."""
         root = output_root or (self.default_output_for(paths[0]) if paths else self._default_root)
@@ -645,6 +658,7 @@ class ProductionService:
         pattern = "^.+$" if request.ignore_subfolders else request.pattern
         if request.watching:
             self._check_watch(request.ignore_subfolders, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check)
+        self._require_worker(request.run_on)  # before the slow scan
         compiled = self.check_folder_settings(request.parent_folder, pattern, request.name_template, request.pipeline_id, request.run_on, request.output_root)
         check_template(request.name_template, re.compile(""))  # the batch is named once, from the parent folder, so only {name} can be used
         scan = None if request.ignore_subfolders else self.scan_folders(request.run_on, request.parent_folder, compiled)  # the slow part, done before the lock is taken
@@ -771,7 +785,7 @@ class ProductionService:
         index = card.stage_index
         if not 0 < index < len(active) or active[index].key != card.stage_key:
             return {}
-        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root), self._files_for(batch))
+        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, self._cut_root(batch), self._files_for(batch))
         if not points.allowed[index]:
             return {}
         return {"resume_at": index, "stages": [row.model_dump(mode="json") for row in card.stages[:index]]}
@@ -804,7 +818,7 @@ class ProductionService:
             step = self._detect_step(card)
             if card.status not in self._CUTS_CHANGEABLE:
                 raise StateError(f"A {card.status} card cannot change its cut points now")
-            root = cut_versions.store_root(self._need_batch(card.batch_id).output_root)
+            root = self._cut_root(self._need_batch(card.batch_id))
             if not any(v["number"] == number for v in cut_versions.list_versions(root, clip_key)):
                 raise StateError(f"This clip has no version {number}")
             if card.status in ("review", "approved") and not confirm:
@@ -908,7 +922,7 @@ class ProductionService:
                     raise InvalidInputError(f"{source} is not a video in this card's folder")
             if not 0 <= stage_index < len(active):
                 raise InvalidInputError("Pick a stage of this card to run from")
-            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root), self._files_for(batch))
+            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, self._cut_root(batch), self._files_for(batch))
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
             needs = self._replace_needs_confirm(card, steps, stage_index)
@@ -1173,6 +1187,16 @@ class ProductionService:
         with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
             remove_inside(batch.output_root, output_dir, self._files_for(batch))
 
+    def _keeps_previous_cut(self, batch: Batch, card: Pass, bound: bool) -> bool:
+        """Does the card keep an earlier cut? A worker's folders are asked only for a finished card, the only one with a cut to keep, and a worker that is away says no."""
+        if not bound:
+            return bool(archived_cuts(output_paths(batch, card.id, card.number)[0]))
+        if card.status not in ("review", "approved"):
+            return False
+        with contextlib.suppress(OSError, WorkerUnreachable):
+            return bool(archived_cuts(output_paths(batch, card.id, card.number)[0], self._files_for(batch)))
+        return False
+
     def cards(self) -> list[BatchCard]:
         """Every card of every batch's newest run, for the board."""
         waiting = [p.id for p in self._passes.queued()]
@@ -1186,7 +1210,7 @@ class ProductionService:
                 steps = latest.steps_used or (ref.steps if ref else batch.steps)
                 active = [s for s in steps if s.enabled]
                 bound = self._preview_worker(batch) is not None  # the board does not call a worker for every card: a run checks the files itself
-                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, cut_versions.store_root(batch.output_root), ASSUME_PRESENT if bound else LOCAL_FILES)
+                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, self._cut_root(batch), ASSUME_PRESENT if bound else LOCAL_FILES)
                 titles = [self._library.registry.get(s.key).title if self._library.known(s.key) else s.key for s in active]
                 at_stage = latest.status in _WITH_STAGE and bool(latest.stage_key)
                 cards.append(BatchCard(
@@ -1199,7 +1223,7 @@ class ProductionService:
                     waiting_worker=latest.waiting_worker,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
-                    has_previous_cut=False if bound else bool(archived_cuts(output_paths(batch, latest.id, latest.number)[0])),
+                    has_previous_cut=self._keeps_previous_cut(batch, latest, bound),
                 ))
         return cards
 

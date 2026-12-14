@@ -8,7 +8,7 @@ from collector_server.production.errors import InvalidInputError
 from collector_server.production.picture_cache import PictureCache
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.schema import ensure_schema
-from collector_server.production.service import ProductionService
+from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageStep
 from collector_server.production.worker_store import FixedWorkers
 from collector_server.shared.worker import WorkerUnreachable
@@ -137,3 +137,30 @@ def test_running_a_worker_bulk_batch_again_picks_up_new_folders_on_the_worker(ma
     service.run_again(batch.id, None)
     latest = service._runs.latest(batch.id)
     assert sorted(card.folder for card in service._passes.for_run(latest.id)) == ["/Volumes/clips/class-1", "/Volumes/clips/class-3"]
+
+
+def test_a_new_batch_must_name_a_worker_when_one_exists(made):
+    service, _ = made
+    with pytest.raises(InvalidInputError, match="Choose a worker"):
+        service.create_batch("Coach", "/Volumes/clips", None, "any", "/Volumes/out", steps=STEPS)
+    with pytest.raises(InvalidInputError, match="Choose a worker"):
+        service.create_batches(bulk(run_on="any"))
+
+
+def test_a_batch_made_before_the_rule_keeps_its_any_and_can_still_be_edited(made):
+    service, _ = made
+    old = service.create_batch("Old", "/Volumes/clips", None, "any", "/Volumes/out", steps=STEPS, allow_any=True)  # what a converted watch does
+    assert old.run_on == "any"
+    edited = service.update_batch(old.id, "Renamed", None, run_on="any")  # the edit form sends the value it shows
+    assert (edited.name, edited.run_on) == ("Renamed", "any")
+    with pytest.raises(StateError, match="stays on the worker"):
+        service.update_batch(old.id, None, None, run_on="mac")
+
+
+def test_without_any_worker_a_batch_may_still_run_on_the_nas_disk(db, tmp_path):
+    ensure_schema(db)
+    service = ProductionService(BatchRepository(db), PassRepository(db), LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"),
+                                pictures=PictureCache(str(tmp_path / "cache")), workers=FixedWorkers({}))
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    assert service.create_batch("Coach", str(inbox), None, "any", None, steps=STEPS).run_on == "any"

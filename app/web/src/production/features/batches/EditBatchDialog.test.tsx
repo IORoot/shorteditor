@@ -32,6 +32,12 @@ describe('EditBatchDialog', () => {
     expect(screen.getByLabelText('Input folder')).toHaveValue('/Volumes/Edit/Sat');
   });
 
+  it('shows an old batch set to Any as it is, without offering a choice', () => {
+    show();
+    expect(screen.getByText(/Any worker, files on the NAS disk/)).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Any/ })).not.toBeInTheDocument();
+  });
+
   it('shows the worker the batch is on but does not let it change', () => {
     show({ batch: { ...batch, runOn: 'studio' } });
     expect(screen.queryByLabelText('Run on')).not.toBeInTheDocument();

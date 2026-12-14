@@ -16,9 +16,11 @@ def store_root(output_root: str) -> str:
     return os.path.join(output_root, ".detect-cache")
 
 
-def key_for(clip: str, size: int, mtime: float, start: float, end: float) -> str:
-    """Names one clip piece. It changes when the file or the part changes, never when a prompt or the model does."""
-    return hashlib.sha256(json.dumps([clip, size, mtime, start, end]).encode("utf-8")).hexdigest()
+def key_for(clip: str, size: int, mtime: float, start: float, end: float, worker: str = "") -> str:
+    """Names one clip piece. It changes when the file or the part changes, never when a prompt or the model does.
+    A clip on a worker also names the worker, so its entry cannot match a local clip or another worker's with the same path."""
+    parts = [clip, size, mtime, start, end]
+    return hashlib.sha256(json.dumps([*parts, worker] if worker else parts).encode("utf-8")).hexdigest()
 
 
 def _path(root: str, key: str) -> str:
