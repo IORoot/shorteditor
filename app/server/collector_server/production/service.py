@@ -283,7 +283,8 @@ class ProductionService:
 
     def _first_clip_picture(self, batch: Batch, folder: str, own: dict, *, family: str, variant: str) -> str | None:
         """The picture of the first clip the scan would keep in this folder. It is cached under the folder's path, so it still
-        shows when the folder cannot be reached. A reachable folder with no clip in it is a 404, not a placeholder."""
+        shows when the folder cannot be reached. A reachable folder with no clip in it is a 404, unless a picture is cached
+        for that folder, in which case the cached picture is returned, as the spec says."""
         clip = self._first_scanned_clip(batch, folder, own)
         picture = self._pictures.picture(path=folder, family=family, variant=variant, source=clip, make=lambda target: make_thumbnail(clip, target))
         if picture is None and clip is None and os.path.isdir(folder):

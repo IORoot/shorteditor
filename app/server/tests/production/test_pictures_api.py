@@ -63,6 +63,31 @@ def test_a_folder_with_no_clips_yet_is_still_a_404(batch_app):
     assert client.get(f"/api/production/batches/{batch_id}/thumbnail").status_code == 404
 
 
+@requires_ffmpeg
+@pytest.mark.full
+def test_the_cache_folder_stays_under_its_limit_as_pictures_pile_up(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHORT_EDITOR_DB", str(tmp_path / "app.db"))
+    monkeypatch.setenv("SHORT_EDITOR_CACHE", str(tmp_path / "cache"))
+    client = TestClient(create_default_app())
+    cache = tmp_path / "cache"
+    batch_ids = []
+    for index in range(6):  # one batch per folder, so each thumbnail is a different picture
+        folder = tmp_path / f"in-{index}"
+        folder.mkdir()
+        _clip(folder / "IMG_0182.mp4", duration=3 + index)
+        batch = client.post("/api/production/batches", json={"name": f"Coach {index}", "inputFolder": str(folder), "pipelineId": 1}).json()
+        batch_ids.append(batch["id"])
+    first = client.get(f"/api/production/batches/{batch_ids[0]}/thumbnail")
+    assert first.status_code == 200
+    one_picture = max(len(first.content), 1)
+    app = client.app
+    app.state.pictures.limit_bytes = int(one_picture * 2.5)  # room for about two pictures
+    for batch_id in batch_ids:
+        assert client.get(f"/api/production/batches/{batch_id}/thumbnail").status_code == 200
+    total = sum(entry.stat().st_size for entry in cache.iterdir() if entry.name.endswith(".jpg"))
+    assert 0 < total <= app.state.pictures.limit_bytes
+
+
 def test_the_cache_limit_is_read_from_the_app_so_it_can_be_checked(tmp_path, monkeypatch):
     monkeypatch.setenv("SHORT_EDITOR_DB", str(tmp_path / "app.db"))
     app = create_default_app()
