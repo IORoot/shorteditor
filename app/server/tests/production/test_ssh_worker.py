@@ -15,15 +15,41 @@ from tests.helpers import make_ssh_key_pem as make_pem
 STAND_IN = f"""#!{sys.executable}
 import json, os, shlex, sys
 args = sys.argv[1:]
+
+
+def option(name):
+    values = [arg.split("=", 1)[1] for arg in args if arg.startswith(name + "=")]
+    return values[-1] if values else None
+
+
 key_mode = None
 if "-i" in args:
     key_mode = oct(os.stat(args[args.index("-i") + 1]).st_mode & 0o777)  # the key file must exist while ssh runs
 with open(os.environ["FAKE_SSH_LOG"], "a") as log:
     log.write(json.dumps({{"args": args, "key_mode": key_mode}}) + "\\n")
 host = args[-2].split("@", 1)[1]
-if host in os.environ.get("FAKE_SSH_DOWN", "").split(","):
+flag = os.environ.get("FAKE_SSH_DOWN_FLAG")  # a file the remote side can create to drop the connection mid-run
+if host in os.environ.get("FAKE_SSH_DOWN", "").split(",") or (flag and os.path.exists(flag)):
     print(f"ssh: connect to host {{host}} port 22: Connection refused", file=sys.stderr)
     sys.exit(255)
+if os.environ.get("FAKE_SSH_KEY_REFUSED"):
+    print("Permission denied (publickey).", file=sys.stderr)
+    sys.exit(255)
+known_file = option("UserKnownHostsFile")
+if known_file:  # the host key is recorded on first use only when accept-new is asked for, and a changed key is refused
+    current = os.environ.get("FAKE_SSH_HOST_KEY", "key-1")
+    known = {{}}
+    if os.path.exists(known_file):
+        known = dict(line.split() for line in open(known_file).read().splitlines() if line.strip())
+    if host in known and known[host] != current:
+        print("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED @@@", file=sys.stderr)
+        sys.exit(255)
+    if host not in known:
+        if option("StrictHostKeyChecking") != "accept-new":
+            print("Host key verification failed.", file=sys.stderr)
+            sys.exit(255)
+        with open(known_file, "a") as file:
+            file.write(f"{{host}} {{current}}\\n")
 argv = shlex.split(args[-1])
 os.execvp(argv[0], argv)
 """
@@ -78,12 +104,14 @@ def test_addresses_are_tried_in_order_and_the_one_that_answers_is_reported(fake_
     assert fake_ssh.hosts_tried() == ["lan.example", "tailnet.example", "tailnet.example"]  # probe LAN, probe Tailscale, run
 
 
-def test_the_batch_mode_and_known_hosts_are_passed_to_ssh_with_the_key(fake_ssh):
-    make_worker(key_text=lambda: make_pem(), known_hosts="/data/ssh_known_hosts").run([sys.executable, "-c", "pass"], lambda line: None)
+def test_the_batch_mode_and_known_hosts_are_passed_to_ssh_with_the_key(fake_ssh, tmp_path):
+    known = str(tmp_path / "ssh_known_hosts")  # the key was recorded by an earlier Test connection
+    (tmp_path / "ssh_known_hosts").write_text("up.example key-1\n")
+    make_worker(key_text=lambda: make_pem(), known_hosts=known).run([sys.executable, "-c", "pass"], lambda line: None)
     args = fake_ssh.calls()[-1]
     assert "-i" in args and "IdentitiesOnly=yes" in args
     assert "BatchMode=yes" in args
-    assert "UserKnownHostsFile=/data/ssh_known_hosts" in args
+    assert f"UserKnownHostsFile={known}" in args
     assert any(arg.startswith("ConnectTimeout=") for arg in args)
     assert any(arg.startswith("ServerAliveInterval=") for arg in args)
     assert args[-2] == "andy@up.example"
@@ -172,9 +200,22 @@ def test_every_address_refusing_is_worker_unreachable_not_an_ffmpeg_failure(fake
         FfmpegRunner(worker, lambda line: None).run(["-i", "x"])
 
 
-def test_losing_the_connection_during_a_run_is_worker_unreachable(fake_ssh):
+def test_losing_the_connection_during_a_run_is_worker_unreachable(fake_ssh, tmp_path, monkeypatch):
+    flag = tmp_path / "dropped"
+    monkeypatch.setenv("FAKE_SSH_DOWN_FLAG", str(flag))  # the remote side drops the connection, then ends
+    script = f"import sys, pathlib; pathlib.Path({str(flag)!r}).touch(); sys.exit(255)"
     with pytest.raises(WorkerUnreachable):
-        make_worker().run([sys.executable, "-c", "import sys; sys.exit(255)"], lambda line: None)
+        make_worker().run([sys.executable, "-c", script], lambda line: None)
+
+
+def test_a_remote_command_exiting_255_on_a_live_connection_is_an_ffmpeg_failure(fake_ssh, tmp_path):
+    ffmpeg = tmp_path / "remote-ffmpeg"
+    ffmpeg.write_text("#!/bin/sh\necho boom\nexit 255\n")
+    ffmpeg.chmod(0o755)
+    with pytest.raises(FfmpegError) as error:
+        FfmpegRunner(make_worker(ffmpeg_path=str(ffmpeg)), lambda line: None).run(["-i", "x"])
+    assert error.value.code == 255
+
 
 
 def test_ffmpeg_failing_on_the_worker_is_an_ffmpeg_failure_with_its_code(fake_ssh, tmp_path):

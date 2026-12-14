@@ -12,6 +12,7 @@ from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
 from collector_server.shared.worker import Worker
+from datetime import datetime, timezone
 
 LOCAL_ID = "local"  # This computer: always listed, never removed
 LOCAL_NAME = "This computer"
@@ -67,11 +68,16 @@ def _check(settings: WorkerSettings, taken: set[str]) -> None:
             raise InvalidInputError(f"The {label} path must be the full path to the program, starting with /")
 
 
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 class WorkerStore:
     """The workers in the database, in the order "any" uses them, with This computer first."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, now: Callable[[], str] = _utc_now) -> None:
         self._db = db
+        self._now = now
 
     def list(self) -> list[WorkerRecord]:
         rows = self._db.query("SELECT * FROM production_workers ORDER BY CASE kind WHEN 'local' THEN 0 ELSE 1 END, position, id")
@@ -118,9 +124,12 @@ class WorkerStore:
             self._db.execute("UPDATE production_workers SET position = ? WHERE id = ?", (position, worker_id))
         return self.list()
 
-    def record_address(self, worker_id: str, address: str) -> None:
-        """Remembers the address that answered, so the Workers page can show how the worker was reached."""
-        self._db.execute("UPDATE production_workers SET last_address = ? WHERE id = ?", (address, worker_id))
+    def record_result(self, worker_id: str, result: str, address: str | None = None) -> None:
+        """Remembers what the last check or connection found, and the address that answered (when one did), so the Workers page can show both."""
+        self._db.execute(
+            "UPDATE production_workers SET last_check_result = ?, last_checked_at = ?, last_address = COALESCE(?, last_address) WHERE id = ?",
+            (result, self._now(), address, worker_id),
+        )
 
     def _taken_names(self, own_id: str | None) -> set[str]:
         return {record.name.lower() for record in self.list() if record.id != own_id}

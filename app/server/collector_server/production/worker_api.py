@@ -8,6 +8,7 @@ from pydantic import Field
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.errors import guarded
 
+from .worker_check import WorkerCheck, WorkerChecker
 from .worker_store import WorkerRecord, WorkerSettings, WorkerStore
 
 WorkerId = Annotated[str, Path(min_length=1, max_length=80)]
@@ -17,7 +18,7 @@ class WorkerOrder(CamelModel):
     ids: list[str] = Field(max_length=50)  # every SSH worker, in the order "any" tries them
 
 
-def build_worker_router(store: WorkerStore) -> APIRouter:
+def build_worker_router(store: WorkerStore, checker: WorkerChecker) -> APIRouter:
     """The Workers API. Paths start at /workers; the production router adds /api/production."""
     router = APIRouter()
 
@@ -36,6 +37,10 @@ def build_worker_router(store: WorkerStore) -> APIRouter:
     @router.put("/workers/{worker_id}", response_model=WorkerRecord)
     def edit_worker(worker_id: WorkerId, body: WorkerSettings) -> WorkerRecord:
         return guarded(lambda: store.update(worker_id, body))
+
+    @router.post("/workers/{worker_id}/check", response_model=WorkerCheck)  # Test connection, and Check now on a waiting card
+    def check_worker(worker_id: WorkerId) -> WorkerCheck:
+        return guarded(lambda: checker.check(worker_id))
 
     @router.delete("/workers/{worker_id}", status_code=204)
     def remove_worker(worker_id: WorkerId) -> Response:
