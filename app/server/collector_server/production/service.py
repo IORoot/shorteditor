@@ -32,6 +32,7 @@ from .stages.postiz_export import post_blocker, replaceable_posts
 from .start_points import start_points
 from .validation import build_settings
 from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
+from .proxy_cache import PROXY, STRIP, ProxyCache
 from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
 from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
 from . import worker_preview
@@ -92,7 +93,7 @@ class ProductionService:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, library: StageLibrary, pipelines: PipelineSource,
                  now: Callable[[], str], default_output_root: str, worker_ids: list[str] | None = None, worker_labels: dict[str, str] | None = None,
                  runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time,
-                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None) -> None:
+                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None, proxies: ProxyCache | None = None) -> None:
         self._clock = clock  # epoch seconds, for how long a new folder has been quiet
         self._postiz = postiz  # the Postiz connection from Settings, read when a repost's confirmation is built
         self._batches, self._passes, self._logs, self._library, self._pipelines, self._now = batches, passes, logs, library, pipelines, now
@@ -102,6 +103,7 @@ class ProductionService:
         self._workers: WorkerDirectory = workers if workers is not None else ListedWorkers(worker_ids or [], worker_labels)  # the Workers page's list, or the ids given
         self._lock = threading.RLock()  # two clicks at once must not make two passes
         self._pictures = pictures
+        self._proxies = proxies  # the timeline's proxies and strips of worker clips; None where nothing is kept
 
     def exports(self) -> list[ExportRecord]:
         return self._exports.list_all()
@@ -155,10 +157,61 @@ class ProductionService:
         card = self._need_pass(pass_id)
         batch = self._need_batch(card.batch_id)
         self._scanned_clip(card, clip)
+        worker = self._preview_worker(batch)
+        if worker is not None:
+            proxy = self._worker_timeline_file(worker, card, batch, clip, PROXY)
+            if proxy is None:
+                raise NotFoundError(f"The proxy of {clip} could not be made on the worker")
+            return proxy
         source = stills.find_clip(card.folder or batch.input_folder, clip)
         if source is None:
             raise NotFoundError(f"{clip} is no longer in the card's folder")
         return source
+
+    def strip_path(self, pass_id: int, clip: str) -> str | None:
+        """The strip of frames of one clip of the card, for the timeline. A clip on this computer has no strip: None.
+        A clip on a worker has its strip made there when it is not kept yet. WorkerUnreachable when it cannot be made or found."""
+        card = self._need_pass(pass_id)
+        batch = self._need_batch(card.batch_id)
+        self._scanned_clip(card, clip)
+        worker = self._preview_worker(batch)
+        return self._worker_timeline_file(worker, card, batch, clip, STRIP) if worker is not None else None
+
+    def open_timeline(self, pass_id: int) -> list[str]:
+        """Makes the proxy and the frame strip of every clip of the card on the batch's worker, and keeps them here, so scrubbing is quick.
+        Returns the names of the clips that have both. A batch on this computer's own disk needs none: the list is empty.
+        Trims are not touched: they stay in the database and are saved whether or not the worker can be reached."""
+        card = self._need_pass(pass_id)
+        batch = self._need_batch(card.batch_id)
+        worker = self._preview_worker(batch)
+        if worker is None:
+            return []
+        scan = next((stage for stage in card.stages if stage.key == "scan_folder"), None)
+        names = [item["name"] for item in (scan.details or {}).get("clips", [])] if scan else []
+        return [name for name in names if all(self._worker_timeline_file(worker, card, batch, name, kind) for kind in (PROXY, STRIP))]
+
+    def _worker_timeline_file(self, worker: Worker, card: Pass, batch: Batch, clip: str, kind: str) -> str | None:
+        """The kept proxy or strip of a clip held on a worker, made on the worker when it is not kept for this version of the clip.
+        When the worker cannot be reached the file kept for the clip is used, or WorkerUnreachable is raised."""
+        if self._proxies is None:
+            return None
+        folder = card.folder or batch.input_folder
+        key = os.path.join(folder, clip)
+        try:
+            try:
+                found = worker_preview.find_clip_on_worker(worker, folder, clip)
+            except WorkerFolderMissing:
+                found = None
+            if found is None:
+                return self._proxies.cached(batch_id=batch.id, path=key, kind=kind)
+            make = (lambda: worker_preview.proxy_on_worker(worker, found.path)) if kind == PROXY else \
+                   (lambda: worker_preview.strip_on_worker(worker, found.path, worker_preview.clip_length_on_worker(worker, found.path)))
+            return self._proxies.fetch(batch_id=batch.id, path=key, fingerprint=found.fingerprint, kind=kind, make=make)
+        except WorkerUnreachable:
+            cached = self._proxies.cached(batch_id=batch.id, path=key, kind=kind)
+            if cached is None:
+                raise
+            return cached
 
     def save_trims(self, pass_id: int, clip: str, trims: list[TrimBody]) -> Pass:
         """Replaces this clip's own trims on the card. They are checked against the clip's length and each other."""
@@ -1054,6 +1107,8 @@ class ProductionService:
             folders = [folder for batch_id in batch_ids for folder in self._output_folders(batch_id)]
             for batch_id in batch_ids:
                 self._batches.delete(batch_id)
+                if self._proxies is not None:
+                    self._proxies.remove_batch(batch_id)
             for batch_root, output_dir in folders:  # the rows go first, so a folder problem cannot leave a half-deleted batch
                 remove_inside(batch_root, output_dir)
             return len(batch_ids)
