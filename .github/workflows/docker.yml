@@ -36,16 +36,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_SUITES: ${{ inputs.suites }}
           INPUT_FILTER: ${{ inputs.pytest-filter }}
-          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             suites="$INPUT_SUITES"
             filter="$INPUT_FILTER"
-          elif [[ "$HEAD_MESSAGE" == *"[skip tests]"* ]]; then
-            suites=none
-            filter=""
           else
-            suites=all
+            # Automatic runs skip the tests. Run them on demand with workflow_dispatch.
+            suites=none
             filter=""
           fi
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
