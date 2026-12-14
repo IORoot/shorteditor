@@ -254,6 +254,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
   }
 
   return (
+    <>
     <AppShell
       sidebar={
         <CollectorList
@@ -298,7 +299,6 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
             {undoNotice}
             {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
             <RunHistory state={runs.state} onUndo={undoRun} />
-            {newDialog}
             {dialog ? (
               <PlanDialog
                 mode={dialog.mode}
@@ -330,5 +330,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
         ) : null
       }
     />
+    {newDialog}
+    </>
   );
 }

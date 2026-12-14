@@ -77,3 +77,12 @@ describe('CollectionPage delete and undo', () => {
     expect(screen.queryByText('Deleted Coach Saturdays.')).not.toBeInTheDocument();
   });
 });
+
+describe('CollectionPage new collector', () => {
+  it('opens the New collector dialog when there are no collectors yet', async () => {
+    mockCollectors([]);
+    render(<CollectionPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New collector' }));
+    expect(await screen.findByRole('dialog', { name: 'New collector' })).toBeInTheDocument();
+  });
+});
