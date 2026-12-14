@@ -11,6 +11,8 @@ from collections.abc import Callable
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from .log_sink import LogSink
 from .models import Batch, Pass
+from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
+from .final_copy import fetch_file, final_video_path
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
 from .pieces import VideoData
 from .registry import StageRegistry
@@ -23,8 +25,10 @@ from .stage_details import describe
 from .start_points import fingerprint, output_problem, recorded_choices
 from .stages import cut_versions
 from .stages.postiz_export import cut_of
+from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
 from collector_server.shared.worker import LocalWorker, Worker, WorkerUnreachable
+from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 _FFMPEG_BATCH = 50
 _FFMPEG_LINES_KEPT = 3000
@@ -43,92 +47,89 @@ def _cut_folder(output_dir: str) -> str:
     return os.path.join(output_dir, STAGE_FILES, CUTS)
 
 
-def _read_json(path: str) -> dict | None:
+def _read_json(path: str, files: Files = LOCAL_FILES) -> dict | None:
     try:
-        with open(path) as recipe:
-            return json.load(recipe)
+        return json.loads(files.read_text(path))
     except (OSError, ValueError):
         return None
 
 
-def current_cut_id(output_dir: str) -> int | None:
+def current_cut_id(output_dir: str, files: Files = LOCAL_FILES) -> int | None:
     """The id of the cut the card uses now, or None when it was made before ids were kept."""
-    value = (_read_json(os.path.join(output_dir, STAGE_FILES, CUT_RECIPE)) or {}).get("id")
+    value = (_read_json(os.path.join(output_dir, STAGE_FILES, CUT_RECIPE), files) or {}).get("id")
     return value if isinstance(value, int) else None
 
 
-def current_cut_recipe(output_dir: str) -> dict | None:
+def current_cut_recipe(output_dir: str, files: Files = LOCAL_FILES) -> dict | None:
     """The id, trims and source of the cut the card uses now, or None when its recipe was not saved."""
-    return _read_json(os.path.join(output_dir, STAGE_FILES, CUT_RECIPE))
+    return _read_json(os.path.join(output_dir, STAGE_FILES, CUT_RECIPE), files)
 
 
-def _stored_cuts(output_dir: str) -> list[dict]:
+def _stored_cuts(output_dir: str, files: Files = LOCAL_FILES) -> list[dict]:
     folder = _cut_folder(output_dir)
-    if not os.path.isdir(folder):
+    if not files.isdir(folder):
         return []
     cuts = []
-    for name in os.listdir(folder):
+    for name in files.listdir(folder):
         found = re.fullmatch(r"cut-(\d+)\.(?!json$)[^.]+", name)  # the video, not its recipe
         if found:
             cut_id = int(found.group(1))
-            cuts.append({"id": cut_id, "path": os.path.join(folder, name), "recipe": _read_json(os.path.join(folder, f"cut-{cut_id}.json"))})
+            cuts.append({"id": cut_id, "path": os.path.join(folder, name), "recipe": _read_json(os.path.join(folder, f"cut-{cut_id}.json"), files)})
     return sorted(cuts, key=lambda cut: cut["id"], reverse=True)
 
 
-def _next_cut_id(output_dir: str) -> int:
-    return max([cut["id"] for cut in _stored_cuts(output_dir)] + [current_cut_id(output_dir) or 0]) + 1
+def _next_cut_id(output_dir: str, files: Files = LOCAL_FILES) -> int:
+    return max([cut["id"] for cut in _stored_cuts(output_dir, files)] + [current_cut_id(output_dir, files) or 0]) + 1
 
 
-def _adopt_legacy_cut(output_dir: str) -> None:
+def _adopt_legacy_cut(output_dir: str, files: Files = LOCAL_FILES) -> None:
     """Moves a cut kept under the old single-slot name into the cuts folder, so it is listed like the others."""
     folder = os.path.join(output_dir, STAGE_FILES)
-    if not os.path.isdir(folder):
+    if not files.isdir(folder):
         return
-    name = next((n for n in sorted(os.listdir(folder)) if n.startswith(PREVIOUS_CUT + ".")), None)
+    name = next((n for n in files.listdir(folder) if n.startswith(PREVIOUS_CUT + ".")), None)
     if name is None:
         return
-    _store_cut(output_dir, os.path.join(folder, name), os.path.join(folder, PREVIOUS_RECIPE), _next_cut_id(output_dir))
+    _store_cut(output_dir, os.path.join(folder, name), os.path.join(folder, PREVIOUS_RECIPE), _next_cut_id(output_dir, files), files)
 
 
-def archived_cuts(output_dir: str) -> list[dict]:
+def archived_cuts(output_dir: str, files: Files = LOCAL_FILES) -> list[dict]:
     """The earlier cuts the card keeps, newest first, each with its id, path and recipe (None when it was made before recipes were saved)."""
-    _adopt_legacy_cut(output_dir)
-    return _stored_cuts(output_dir)
+    _adopt_legacy_cut(output_dir, files)
+    return _stored_cuts(output_dir, files)
 
 
-def archived_cut(output_dir: str, cut_id: int) -> dict | None:
-    return next((cut for cut in archived_cuts(output_dir) if cut["id"] == cut_id), None)
+def archived_cut(output_dir: str, cut_id: int, files: Files = LOCAL_FILES) -> dict | None:
+    return next((cut for cut in archived_cuts(output_dir, files) if cut["id"] == cut_id), None)
 
 
-def _store_cut(output_dir: str, path: str, recipe_path: str, cut_id: int) -> None:
+def _store_cut(output_dir: str, path: str, recipe_path: str, cut_id: int, files: Files = LOCAL_FILES) -> None:
     """Moves a cut and its recipe into the cuts folder under its id, then drops the oldest cuts beyond KEPT_CUTS."""
     folder = _cut_folder(output_dir)
-    os.makedirs(folder, exist_ok=True)
-    os.replace(path, os.path.join(folder, f"cut-{cut_id}{os.path.splitext(path)[1]}"))
-    if os.path.isfile(recipe_path):
-        os.replace(recipe_path, os.path.join(folder, f"cut-{cut_id}.json"))
-    for cut in _stored_cuts(output_dir)[KEPT_CUTS:]:
-        _drop_cut(output_dir, cut["id"])
+    files.makedirs(folder)
+    files.replace(path, os.path.join(folder, f"cut-{cut_id}{os.path.splitext(path)[1]}"))
+    if files.isfile(recipe_path):
+        files.replace(recipe_path, os.path.join(folder, f"cut-{cut_id}.json"))
+    for cut in _stored_cuts(output_dir, files)[KEPT_CUTS:]:
+        _drop_cut(output_dir, cut["id"], files)
 
 
-def _drop_cut(output_dir: str, cut_id: int) -> None:
+def _drop_cut(output_dir: str, cut_id: int, files: Files = LOCAL_FILES) -> None:
     folder = _cut_folder(output_dir)
-    for name in (f"cut-{cut_id}.json",) + tuple(os.path.basename(c["path"]) for c in _stored_cuts(output_dir) if c["id"] == cut_id):
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(os.path.join(folder, name))
+    for name in (f"cut-{cut_id}.json",) + tuple(os.path.basename(c["path"]) for c in _stored_cuts(output_dir, files) if c["id"] == cut_id):
+        files.remove(os.path.join(folder, name))  # a file already gone is not an error
 
 
-def _move_recipe(src_dir: str, src_name: str, dst_name: str, dest_dir: str | None = None) -> None:
+def _move_recipe(src_dir: str, src_name: str, dst_name: str, dest_dir: str | None = None, files: Files = LOCAL_FILES) -> None:
     """Moves a cut's recipe with the cut. A cut without one leaves no recipe behind."""
     source = os.path.join(src_dir, src_name)
-    if os.path.isfile(source):
-        os.replace(source, os.path.join(dest_dir or src_dir, dst_name))
+    if files.isfile(source):
+        files.replace(source, os.path.join(dest_dir or src_dir, dst_name))
 
 
-def _read_owner(folder: str) -> str | None:
+def _read_owner(folder: str, files: Files = LOCAL_FILES) -> str | None:
     try:
-        with open(os.path.join(folder, OWNER_MARKER)) as marker:
-            return marker.read()
+        return files.read_text(os.path.join(folder, OWNER_MARKER))
     except OSError:
         return None
 
@@ -169,7 +170,9 @@ class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
                  ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL, postiz: Callable[[], PostizClient | None] = lambda: None,
-                 exports: ExportStore | None = None) -> None:
+                 exports: ExportStore | None = None, final_root: str | None = None, cleanups: CleanupLedger | None = None) -> None:
+        self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # part-written folders a disk that was away could not give up
+        self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
         self._batches, self._passes, self._logs, self._registry, self._pipelines, self._now = batches, passes, logs, registry, pipelines, now
         self._ai_key = ai_key  # read at the start of each pass, so a key saved in Settings is used by the next pass
         self._ai_model = ai_model
@@ -190,96 +193,104 @@ class PassRunner:
         pipeline = LogSink(self._logs, pass_id, "pipeline", self._now)  # every line at once: it is the live progress
         ffmpeg = LogSink(self._logs, pass_id, "ffmpeg", self._now, batch=_FFMPEG_BATCH, keep=_FFMPEG_LINES_KEPT)
         root = output_dir = work_dir = made_dir = None
+        files: Files = LOCAL_FILES  # the disk the batch's files are on: its worker's when the batch is tied to one
+        disk = LOCAL_ID  # that disk's name, for a cleanup it is owed
         try:
             batch = self._batches.get(claimed.batch_id)
             if batch is None:
                 raise StageError("The batch no longer exists")
             root = batch.output_root
+            bound = batch.run_on not in (ANY, LOCAL_ID)
+            files = RemoteFiles(worker) if bound else LOCAL_FILES
+            disk = worker.id if bound else LOCAL_ID
+            settle_owed(self._cleanups, disk, files)  # the worker is answering: what an earlier run could not remove goes now
+            if bound and not self._final_root:
+                raise StageError("The NAS folder for final videos is not set up, so this worker batch's video cannot be copied to the NAS")
             # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             output_dir, work_dir = output_paths(batch, pass_id, claimed.number)
-            held_cut = None if resume else self._hold_previous_cut(waiting, output_dir, work_dir)  # a run from the first stage clears the result folder, so the cut moves aside first
-            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", keep_output=bool(resume))
+            held_cut = None if resume else self._hold_previous_cut(waiting, output_dir, work_dir, files)  # a run from the first stage clears the result folder, so the cut moves aside first
+            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", files=files, keep_output=bool(resume))
             if held_cut:
-                self._place_previous_cut(held_cut, output_dir)
+                self._place_previous_cut(held_cut, output_dir, files)
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=FfmpegRunner(LocalWorker(), ffmpeg), cache_root=cut_versions.store_root(root), ai_key=self._ai_key(), ai_model=self._ai_model(),
+            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if bound else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if bound else None, files=files, cache_root=cut_versions.store_root(self._final_root if bound else root), cache_scope=worker.id if bound else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))
-            video = self._execute(claimed, steps, ctx, resume or 0)
+            copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if bound else None
+            video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
-                self._discard(root, made_dir)  # changed while it ran: the result is not valid, so it is not kept
+                self._discard(root, made_dir, files, disk)  # changed while it ran: the result is not valid, so it is not kept
         except _Held as held:
             pipeline(f"Ready for approval: {held.title} runs when you approve the card")
             self._finish(pass_id, "review", pipeline, output=held.video)
         except _Cancelled:
             pipeline("Stopped: the card was paused, stopped or deleted while it ran")
-            self._discard_if_deleted(pass_id, root, made_dir)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
         except BlockedError as blocked:
             pipeline(f"Blocked: {blocked.reason}")
-            self._discard_if_deleted(pass_id, root, made_dir)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "blocked", pipeline, blocked_reason=blocked.reason, blocked_choices=blocked.choices, blocked_items=blocked.items, finished_at=None)
         except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
             pipeline(f"Waiting for the worker: {away}")
-            self._discard_if_deleted(pass_id, root, made_dir)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._wait_for_worker(pass_id, worker.id)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
-            self._discard_if_deleted(pass_id, root, made_dir)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=f"FFmpeg stopped (code {error.code}). The log has the details.")
         except StageError as error:
             pipeline(f"Failed: {error}")
-            self._discard_if_deleted(pass_id, root, made_dir)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=str(error))
         except Exception as error:  # noqa: BLE001 - anything else is a bug; keep it in the log, not on screen
             for line in traceback.format_exc().splitlines():
                 pipeline(line)
-            self._discard_if_deleted(pass_id, root, made_dir)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=f"Something went wrong: {type(error).__name__}")
         finally:
             if root:
-                remove_inside(root, work_dir)
+                remove_or_owe(self._cleanups, disk, root, work_dir, files)  # a worker that went away is owed the cleanup
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
 
     @staticmethod
-    def _prepare(root: str, output_dir: str, work_dir: str, owner: str, keep_output: bool = False) -> None:
+    def _prepare(root: str, output_dir: str, work_dir: str, owner: str, files: Files = LOCAL_FILES, keep_output: bool = False) -> None:
         try:
-            claim_root(root)  # refuses a folder that holds someone else's files
+            claim_root(root, files)  # refuses a folder that holds someone else's files
             if keep_output:  # a run from a later stage uses the video already in this folder
-                if _read_owner(output_dir) != owner:
+                if _read_owner(output_dir, files) != owner:
                     raise StageError("The result folder of the earlier stages is gone. Run the whole card again")
-                os.makedirs(work_dir, exist_ok=True)
+                remove_inside(root, work_dir, files)  # the interrupted stage left part-written files here; it starts again from nothing
+                files.makedirs(work_dir)
                 return
-            if os.path.isdir(output_dir) and os.listdir(output_dir):
+            if files.isdir(output_dir) and files.listdir(output_dir):
                 # A re-run of this pass reuses its own folder and replaces what it kept. A folder that
                 # this pass did not make (for example from before a database reset started the ids again)
                 # is never wiped.
-                if _read_owner(output_dir) != owner:
+                if _read_owner(output_dir, files) != owner:
                     raise StageError(f"{output_dir} already holds files from an earlier run")
-                remove_inside(root, output_dir)  # only inside the claimed output folder
-            os.makedirs(output_dir, exist_ok=True)
-            with open(os.path.join(output_dir, OWNER_MARKER), "w") as marker:
-                marker.write(owner)
-            os.makedirs(work_dir, exist_ok=True)
+                remove_inside(root, output_dir, files)  # only inside the claimed output folder
+            files.makedirs(output_dir)
+            files.write_text(os.path.join(output_dir, OWNER_MARKER), owner)
+            files.makedirs(work_dir)
         except (OutputFolderError, OSError) as error:
             raise StageError(f"Cannot write to the output folder: {getattr(error, 'strerror', None) or error}") from error
 
-    @staticmethod
-    def _discard(root: str | None, output_dir: str | None) -> None:
-        """Remove a pass's result folder. Used only when its result is not valid."""
+    def _discard(self, root: str | None, output_dir: str | None, files: Files, disk: str) -> None:
+        """Remove a pass's result folder. Used only when its result is not valid. A worker that cannot be reached is owed the cleanup."""
         if root:
-            remove_inside(root, output_dir)
+            remove_or_owe(self._cleanups, disk, root, output_dir, files)
 
-    def _discard_if_deleted(self, pass_id: int, root: str | None, output_dir: str | None) -> None:
+    def _discard_if_deleted(self, pass_id: int, root: str | None, output_dir: str | None, files: Files, disk: str) -> None:
         """A pass that stopped keeps its result folder, so the video can be inspected and its stages need not run again.
         Only a deleted card's folder goes; the card's own delete also clears it."""
         if self._passes.get(pass_id) is None:
-            self._discard(root, output_dir)
+            self._discard(root, output_dir, files, disk)
 
     def _finish(self, pass_id: int, status: str, pipeline: LogSink, **fields) -> bool:  # noqa: ANN003
         saved = self._passes.update(pass_id, only_if_status="running", status=status, **{"finished_at": self._now(), **fields})
@@ -287,9 +298,24 @@ class PassRunner:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
 
+    def _copy_final(self, batch: Batch, card: Pass, video: VideoData, worker: Worker, files: Files, pipeline: LogSink) -> VideoData:
+        """Copies the finished video from the worker into the NAS data folder and checks it against the worker's file size.
+        The worker keeps its own copy. A copy of the wrong size is removed and fails the card, so it is not marked done."""
+        try:
+            expected = files.size(video.path)
+        except OSError as error:
+            raise StageError(f"The final video cannot be read on the worker: {getattr(error, 'strerror', None) or error}") from error
+        target = final_video_path(self._final_root or "", batch.id, card.number, os.path.basename(video.path))
+        pipeline("Copying the final video to the NAS")
+        shutil.rmtree(os.path.dirname(target), ignore_errors=True)  # an earlier run's copy, possibly under another name
+        fetch_file(worker, video.path, target, expected)
+        pipeline(f"Final video copied to the NAS ({expected} bytes)")
+        return video.model_copy(update={"nas_path": target})
+
     def _wait_for_worker(self, pass_id: int, worker_id: str) -> None:
         """Puts the card back in the queue, waiting for its worker. When the worker answers, the card starts again from the stage
-        that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full."""
+        that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full.
+        A worker lost during the final copy leaves every stage done, so only the copy is made again."""
         current = self._passes.get(pass_id)
         stages = [row.model_dump(mode="json") for row in current.stages] if current is not None else []
         if stages and stages[-1]["status"] != "done":
@@ -323,67 +349,66 @@ class PassRunner:
             return None
 
     @staticmethod
-    def _drop_stage_files(output_dir: str, from_index: int) -> None:
+    def _drop_stage_files(output_dir: str, from_index: int, files: Files = LOCAL_FILES) -> None:
         """A run from a stage replaces the in-between files of that stage and the ones after it; the files before it are kept."""
         folder = os.path.join(output_dir, STAGE_FILES)
-        if not os.path.isdir(folder):
+        if not files.isdir(folder):
             return
-        for name in os.listdir(folder):
+        for name in files.listdir(folder):
             found = re.match(r"stage-(\d+)-", name)
             if found and int(found.group(1)) - 1 >= from_index:
-                os.remove(os.path.join(folder, name))
+                files.remove(os.path.join(folder, name))
 
     @staticmethod
-    def _keep_previous_cut(current: Pass, plan: list, resume: int, output_dir: str) -> None:
+    def _keep_previous_cut(current: Pass, plan: list, resume: int, output_dir: str, files: Files = LOCAL_FILES) -> None:
         """A run from a stage at or before the cut makes a new cut, so the old one is kept in the list of earlier cuts.
         A run from after the cut leaves the cut alone."""
         cut = _cut_index(plan)
         old = current.output.path if isinstance(current.output, VideoData) else None
-        if cut is None or resume > cut or not old or not os.path.isfile(old):
+        if cut is None or resume > cut or not old or not files.isfile(old):
             return
         if not os.path.abspath(old).startswith(os.path.abspath(output_dir) + os.sep):
             return  # only a cut this card made is kept
         folder = os.path.join(output_dir, STAGE_FILES)
-        os.makedirs(folder, exist_ok=True)
-        _store_cut(output_dir, old, os.path.join(folder, CUT_RECIPE), current_cut_id(output_dir) or _next_cut_id(output_dir))
+        files.makedirs(folder)
+        _store_cut(output_dir, old, os.path.join(folder, CUT_RECIPE), current_cut_id(output_dir, files) or _next_cut_id(output_dir, files), files)
 
     @staticmethod
-    def _write_recipe(output_dir: str, cut: dict, cut_id: int | None = None) -> None:
+    def _write_recipe(output_dir: str, cut: dict, cut_id: int | None = None, files: Files = LOCAL_FILES) -> None:
         """Saves the id, trims and source the cut was made from, beside it, so a rollback can restore them.
         A rollback passes the id of the cut it restores; a new cut gets the next id."""
         folder = os.path.join(output_dir, STAGE_FILES)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, CUT_RECIPE), "w") as recipe:
-            json.dump({**cut, "id": cut_id if cut_id is not None else _next_cut_id(output_dir)}, recipe)
+        files.makedirs(folder)
+        files.write_text(os.path.join(folder, CUT_RECIPE), json.dumps({**cut, "id": cut_id if cut_id is not None else _next_cut_id(output_dir, files)}))
 
     @staticmethod
-    def _hold_previous_cut(before: Pass | None, output_dir: str, work_dir: str) -> str | None:
+    def _hold_previous_cut(before: Pass | None, output_dir: str, work_dir: str, files: Files = LOCAL_FILES) -> str | None:
         """A run from the first stage (a source change, for one) clears the result folder. The card's cut moves to the work folder
         first, and _place_previous_cut puts it back among the kept cuts once the folder is ready."""
         old = before.output.path if before is not None and isinstance(before.output, VideoData) else None
-        if not old or not os.path.isfile(old) or not os.path.abspath(old).startswith(os.path.abspath(output_dir) + os.sep):
+        if not old or not files.isfile(old) or not os.path.abspath(old).startswith(os.path.abspath(output_dir) + os.sep):
             return None
-        os.makedirs(work_dir, exist_ok=True)
+        files.makedirs(work_dir)
         held = os.path.join(work_dir, HELD_CUT + os.path.splitext(old)[1])
-        os.replace(old, held)
-        _move_recipe(os.path.join(output_dir, STAGE_FILES), CUT_RECIPE, HELD_CUT + ".json", dest_dir=work_dir)
+        files.replace(old, held)
+        _move_recipe(os.path.join(output_dir, STAGE_FILES), CUT_RECIPE, HELD_CUT + ".json", dest_dir=work_dir, files=files)
         return held
 
     @staticmethod
-    def _place_previous_cut(held: str, output_dir: str) -> None:
+    def _place_previous_cut(held: str, output_dir: str, files: Files = LOCAL_FILES) -> None:
         recipe = os.path.join(os.path.dirname(held), HELD_CUT + ".json")
-        cut_id = (_read_json(recipe) or {}).get("id")
-        _store_cut(output_dir, held, recipe, cut_id if isinstance(cut_id, int) else _next_cut_id(output_dir))
+        cut_id = (_read_json(recipe, files) or {}).get("id")
+        _store_cut(output_dir, held, recipe, cut_id if isinstance(cut_id, int) else _next_cut_id(output_dir, files), files)
 
     @staticmethod
-    def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int) -> VideoData:
+    def _keep_video(video: VideoData, work_dir: str, output_dir: str, index: int, files: Files = LOCAL_FILES) -> VideoData:
         """A video left in the work folder is moved to the hidden stage-files folder, because the work folder is removed at the end of the run."""
         if os.path.dirname(os.path.abspath(video.path)) != os.path.abspath(work_dir):
             return video  # already kept, or the stage's input passed through
         folder = os.path.join(output_dir, STAGE_FILES)
-        os.makedirs(folder, exist_ok=True)
+        files.makedirs(folder)
         target = os.path.join(folder, f"stage-{index + 1:02d}-{os.path.basename(video.path)}")
-        os.replace(video.path, target)
+        files.replace(video.path, target)
         return video.model_copy(update={"path": target})
 
     def _clear_postiz_choice(self, pass_id: int) -> None:
@@ -391,7 +416,18 @@ class PassRunner:
         overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in latest.overrides.items()}
         self._passes.update(pass_id, overrides={stage: setting for stage, setting in overrides.items() if setting})
 
-    def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0) -> VideoData:
+    def _with_nas_copy(self, data: VideoData, stages: list[dict], pass_id: int, copier: Callable[[VideoData], VideoData] | None) -> VideoData:
+        """A worker batch's video is copied to the NAS once, before an export stage reads it and before the card is done.
+        The copy is saved with the last finished stage, so a run from a later stage does not copy it again."""
+        if copier is None or (data.nas_path and os.path.isfile(data.nas_path)):
+            return data
+        data = copier(data)
+        dumped = data.model_dump(mode="json")
+        stages[-1].update(output=dumped, video=dumped)
+        self._passes.update(pass_id, stages=stages)
+        return data
+
+    def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0, copier: Callable[[VideoData], VideoData] | None = None) -> VideoData:
         errors = validate_pipeline(self._registry, steps)
         if errors:
             raise StageError(". ".join(errors))
@@ -414,22 +450,23 @@ class PassRunner:
             kept = current.stages[:resume]
             if len(kept) < resume or [row.key for row in kept] != [step.key for step, _, _ in plan[:resume]]:
                 raise StageError("The pipeline changed since the earlier stages ran. Run the whole card again")
-            problem = output_problem(kept[-1])
+            problem = output_problem(kept[-1], ctx.files)
             if problem:
                 raise StageError(problem)
             data = kept[-1].output if kept[-1].output is not None else kept[-1].video
             stages = [row.model_dump(mode="json") for row in kept]
             if restore:  # copied out before the current cut moves aside, which replaces the previous version
-                kept = archived_cut(ctx.output_dir, restore_id)
+                kept = archived_cut(ctx.output_dir, restore_id, ctx.files)
                 if kept is None:
                     raise StageError("That cut is no longer kept, so it cannot be restored")
                 restored = os.path.join(ctx.work_dir, "restored-cut" + os.path.splitext(kept["path"])[1])
-                shutil.copy2(kept["path"], restored)
-            self._keep_previous_cut(current, plan, resume, ctx.output_dir)
+                ctx.files.copy(kept["path"], restored)
+            self._keep_previous_cut(current, plan, resume, ctx.output_dir, ctx.files)
             if restore:  # the restored cut is the card's cut again, so it leaves the list of earlier cuts
-                _drop_cut(ctx.output_dir, restore_id)
-            self._drop_stage_files(ctx.output_dir, resume)
-            ctx.log(f"Running again from {plan[resume][1].title}")
+                _drop_cut(ctx.output_dir, restore_id, ctx.files)
+            self._drop_stage_files(ctx.output_dir, resume, ctx.files)
+            if resume < len(plan):  # a card that lost its worker during the final copy has no stage left to run
+                ctx.log(f"Running again from {plan[resume][1].title}")
         for index, (step, stage, settings) in enumerate(plan):  # the index counts enabled stages only
             if index < resume:
                 continue
@@ -437,6 +474,8 @@ class PassRunner:
                 raise _Cancelled()  # paused, stopped or deleted: no more stages
             if (not resume or index > resume) and isinstance(data, VideoData) and getattr(stage, "holds_for_approval", lambda _: False)(settings):  # a run from a stage holds at a later stage, not at the one it starts from
                 raise _Held(data, stage.title)
+            if getattr(stage, "export", False) and isinstance(data, VideoData):
+                data = self._with_nas_copy(data, stages, current.id, copier)  # an export stage reads the NAS copy, which the worker's path cannot give it
             stages.append({"key": step.key, "title": stage.title, "status": "running", "started_at": self._now(), "finished_at": None})
             self._passes.update(current.id, stage_index=index, stage_key=step.key, stages=stages)
             ctx.log(f"{stage.title} started")
@@ -445,7 +484,7 @@ class PassRunner:
             try:
                 if restore and index == cut:  # the rollback uses the previous cut in place of the cut stage's output
                     ctx.log("Restoring the previous cut")
-                    data = VideoData(path=restored, duration=ctx.ffmpeg.duration(restored), size_bytes=os.path.getsize(restored))  # the restored file's own length, as other stages record it
+                    data = VideoData(path=restored, duration=ctx.ffmpeg.duration(restored), size_bytes=ctx.files.size(restored))  # the restored file's own length, as other stages record it
                 else:
                     data = stage.run(data, settings, ctx)
             except BlockedError:
@@ -462,9 +501,9 @@ class PassRunner:
                 raise
             details = self._details(step.key, before, data, settings, ctx)
             if isinstance(data, VideoData):
-                data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index)
+                data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index, ctx.files)
             if index == cut and isinstance(data, VideoData):
-                self._write_recipe(ctx.output_dir, {**cut_of(ctx.overrides), "madeAt": self._now()}, restore_id if restore else None)  # the cut's id, trims and source, for a later rollback
+                self._write_recipe(ctx.output_dir, {**cut_of(ctx.overrides), "madeAt": self._now()}, restore_id if restore else None, ctx.files)  # the cut's id, trims and source, for a later rollback
             stages[-1].update(status="done", finished_at=self._now(), details=details, output=data.model_dump(mode="json") if data is not None else None,
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
                               fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))
@@ -474,4 +513,4 @@ class PassRunner:
             ctx.log(f"{stage.title} done")
         if not isinstance(data, VideoData):
             raise StageError("The pipeline did not make a video")
-        return data
+        return self._with_nas_copy(data, stages, current.id, copier)

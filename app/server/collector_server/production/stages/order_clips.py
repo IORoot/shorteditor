@@ -56,7 +56,7 @@ class OrderClips:
         if order_by == "duration":
             return lambda piece: (0, piece.clip_duration)
         if order_by == "created":
-            return lambda piece: (0, _created(piece.clip))
+            return lambda piece: (0, ctx.files.created(piece.clip))
         return lambda piece: _captured(piece, fallback, ctx)
 
 
@@ -69,15 +69,10 @@ def _captured(piece: Piece, fallback: str, ctx: StageContext) -> tuple:
     if tagged is not None:
         return (0, tagged)
     if fallback == "modified":
-        return (1, os.path.getmtime(piece.clip))
+        return (1, ctx.files.mtime(piece.clip))
     if fallback == "name":
         return (1, os.path.basename(piece.clip).lower())
     return (1, 0.0)
-
-
-def _created(path: str) -> float:
-    stat = os.stat(path)
-    return getattr(stat, "st_birthtime", stat.st_mtime)
 
 
 STAGE = OrderClips()

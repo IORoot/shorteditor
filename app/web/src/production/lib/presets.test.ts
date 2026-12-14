@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PATTERN_PRESETS, outputBeside, batchesNow, createCount, defaultManyForm, manyIsValid, toBulkRequest, wholeHint, type ManyForm } from './presets';
+import { PATTERN_PRESETS, outputBeside, runOnFor, batchesNow, createCount, defaultManyForm, manyIsValid, toBulkRequest, wholeHint, type ManyForm } from './presets';
 
 const many = (over: Partial<ManyForm> = {}): ManyForm => ({ ...defaultManyForm(), parentFolder: '/Volumes/Edit/Collected', pipelineId: 1, ...over });
 
@@ -100,5 +100,21 @@ describe('the default output folder', () => {
     expect(outputBeside('/Collected')).toBe('');
     expect(outputBeside('')).toBe('');
     expect(outputBeside('relative/x')).toBe('');
+  });
+});
+
+describe('the worker a new batch starts on', () => {
+  const workers = [{ id: 'local', label: 'This computer' }, { id: 'studio', label: 'Studio Mac' }];
+
+  it('is the first worker, not "any", once a worker is listed', () => {
+    expect(defaultManyForm(workers).runOn).toBe('local');
+    expect(defaultManyForm().runOn).toBe('any');
+  });
+
+  it('moves a copied old batch off "any" or an unknown worker, and keeps a listed one', () => {
+    expect(runOnFor('any', workers)).toBe('local');
+    expect(runOnFor('gone', workers)).toBe('local');
+    expect(runOnFor('studio', workers)).toBe('studio');
+    expect(runOnFor('any', [])).toBe('any');
   });
 });

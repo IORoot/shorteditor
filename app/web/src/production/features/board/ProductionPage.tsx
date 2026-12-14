@@ -193,7 +193,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
           busy={create.busy}
           error={create.error}
           browse={browse}
-          previewFolders={(parent, pattern, root) => api.previewFolders(parent, pattern, root)}
+          previewFolders={(...args) => api.previewFolders(...args)}
           onClose={closeNew}
           onCreateMany={async (form) => {
             let madeId: number | undefined;

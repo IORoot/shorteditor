@@ -27,7 +27,7 @@ def parts(db, tmp_path):
 
 
 def create(service, inbox, **kw):
-    args = {"name": "Coach Saturdays", "input_folder": str(inbox), "pipeline_id": 1, "run_on": "any", "output_root": None}
+    args = {"name": "Coach Saturdays", "input_folder": str(inbox), "pipeline_id": 1, "run_on": "local", "output_root": None}
     return service.create_batch(**{**args, **kw})
 
 
@@ -282,7 +282,7 @@ def test_output_folder_rules(parts):
 
 def test_a_card_waiting_for_an_away_worker_says_which_worker_it_waits_for(parts):
     service, passes, _, inbox, _ = parts
-    batch = create(service, inbox, run_on="any")
+    batch = create(service, inbox, run_on="studio")
     [card] = service.cards()
     assert card.waiting_worker is None
     passes.update(passes.for_batch(batch.id)[0].id, waiting_worker="studio")

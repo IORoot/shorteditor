@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Batch } from '../../lib/types';
 import { EditBatchDialog } from './EditBatchDialog';
@@ -24,27 +24,33 @@ describe('EditBatchDialog', () => {
     expect(screen.getByRole('dialog', { name: 'Edit batch' })).toBeInTheDocument();
     expect(screen.getByLabelText('Batch name')).toHaveValue('Coach');
     expect(screen.getByLabelText('Pipeline')).toHaveValue('1');
-    expect(screen.getByLabelText('Run on')).toHaveValue('any');
+    expect(screen.queryByLabelText('Run on')).not.toBeInTheDocument();
+    expect(screen.getByText(/A batch stays on the worker it was made on/)).toBeInTheDocument();
     expect(screen.getByLabelText('Output folder')).toHaveValue('/Volumes/Edit/output');
     expect(screen.getByLabelText('Folder name')).toHaveValue('{{name}}-{{id}}');
     expect(screen.getByRole('switch', { name: 'Auto run' })).not.toBeChecked();
     expect(screen.getByLabelText('Input folder')).toHaveValue('/Volumes/Edit/Sat');
   });
 
-  it('Run on offers Any (SSH workers), then each worker by name', () => {
+  it('shows an old batch set to Any as it is, without offering a choice', () => {
     show();
-    const options = within(screen.getByLabelText('Run on')).getAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual(['Any (SSH workers)', 'This computer', 'Studio Mac']);
+    expect(screen.getByText(/Any worker, files on the NAS disk/)).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Any/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the worker the batch is on but does not let it change', () => {
+    show({ batch: { ...batch, runOn: 'studio' } });
+    expect(screen.queryByLabelText('Run on')).not.toBeInTheDocument();
+    expect(screen.getByText(/Studio Mac/)).toBeInTheDocument();
   });
 
   it('saves only what changed', () => {
     const props = show();
     fireEvent.change(screen.getByLabelText('Batch name'), { target: { value: 'Coach Tuesdays' } });
     fireEvent.change(screen.getByLabelText('Pipeline'), { target: { value: '2' } });
-    fireEvent.change(screen.getByLabelText('Run on'), { target: { value: 'studio' } });
     fireEvent.click(screen.getByRole('switch', { name: 'Auto run' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(props.onSave).toHaveBeenCalledWith({ name: 'Coach Tuesdays', pipelineId: 2, runOn: 'studio', autoRun: true });
+    expect(props.onSave).toHaveBeenCalledWith({ name: 'Coach Tuesdays', pipelineId: 2, autoRun: true });
   });
 
   it('sends the output folder and folder name when they change', () => {

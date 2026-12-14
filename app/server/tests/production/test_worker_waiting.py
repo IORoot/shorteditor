@@ -1,5 +1,8 @@
+import os
+
 import pytest
 
+from collector_server.production.output_paths import output_paths
 from collector_server.production.pieces import VideoData
 from collector_server.shared.worker import LocalWorker, WorkerUnreachable
 from tests.production.helpers import FakeStage, requires_ffmpeg
@@ -55,3 +58,36 @@ def test_scanning_the_folder_stays_on_the_nas_when_the_worker_is_away(env):  # n
     waiting = env.passes.get(queued.id)
     assert waiting.status == "queued" and waiting.waiting_worker == "mac"
     assert [(row.key, row.status) for row in waiting.stages] == [("scan_folder", "done"), ("apply_trims", "done")]  # the join, sent to the worker, is what waits
+
+
+class Leftovers(Stage):
+    """Records what is in its work folder when it starts, to show whether an earlier, interrupted try left files there."""
+
+    def __init__(self, key, folder, seen):
+        super().__init__(key, folder)
+        self.seen = seen
+
+    def run(self, data, settings, ctx):
+        if not (self.away and self.away["on"]):
+            self.seen.append(sorted(os.listdir(ctx.work_dir)))
+        return super().run(data, settings, ctx)
+
+
+def test_the_interrupted_stage_restarts_without_its_partly_written_files(db, tmp_path):
+    away = {"on": True}
+    seen: list[list[str]] = []
+    first, second = Stage("first", tmp_path), Leftovers("second", tmp_path, seen)
+    second.away = away
+    env = env_with(db, tmp_path, first, second)
+    queued = env.queue(keys=["first", "second"])
+    env.runner.run(queued.id, LocalWorker("mac"))
+    batch = env.batches.get(env.passes.get(queued.id).batch_id)
+    _, work_dir = output_paths(batch, queued.id, queued.number)
+    os.makedirs(work_dir, exist_ok=True)  # the worker was away, so the half-made file it left could not be removed
+    with open(os.path.join(work_dir, "half-made.mp4"), "w") as partial:
+        partial.write("partial")
+
+    away["on"] = False
+    assert env.run(queued).status == "review"
+    assert seen == [[]]  # the restarted stage began with an empty work folder
+    assert first.calls == 1  # the finished stage was not run again

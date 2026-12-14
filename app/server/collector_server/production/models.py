@@ -268,6 +268,7 @@ class FolderPreviewRequest(CamelModel):
     parent_folder: str
     pattern: str
     output_root: str | None = None  # when given, a folder that would overlap the parent is refused up front
+    run_on: str = "any"  # a worker's id reads the folders on that worker; any other choice reads this computer's disk
 
 
 class PreviewItem(CamelModel):
@@ -353,6 +354,12 @@ class TrimBody(CamelModel):
 
 class StageSettingsSave(CamelModel):
     changes: dict[str, Any] = Field(default={}, max_length=50)  # the changed settings, by the schema's names
+
+
+class TimelineOpened(CamelModel):
+    """The clips of a card whose proxy and frame strip are ready."""
+
+    clips: list[str]
 
 
 class TrimsSave(CamelModel):

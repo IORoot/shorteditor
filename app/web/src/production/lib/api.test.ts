@@ -75,6 +75,9 @@ describe('ProductionApi', () => {
     const withRoot = api({ matches: [], notMatching: 0, truncated: false });
     await withRoot.client.previewFolders('/c', '^.+$', '/out');
     expect(sent(withRoot.fetchMock).body).toEqual({ parentFolder: '/c', pattern: '^.+$', outputRoot: '/out' });
+    const onWorker = api({ matches: [], notMatching: 0, truncated: false });
+    await onWorker.client.previewFolders('/c', '^.+$', undefined, 'mac');
+    expect(sent(onWorker.fetchMock).body).toEqual({ parentFolder: '/c', pattern: '^.+$', runOn: 'mac' });
     const bulk = api({ created: [], skipped: [] });
     const body = { parentFolder: '/c', pattern: '^.+$', nameTemplate: '{name}', pipelineId: 1, runOn: 'any' };
     await bulk.client.createBatches(body);

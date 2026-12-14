@@ -4,12 +4,14 @@ from collector_server.production.pieces import Piece, PiecesData
 from collector_server.production.stage_api import StageContext, StageError
 from collector_server.production.stages import detect_action as stage
 from collector_server.shared import openrouter
+from collector_server.shared.worker import LocalWorker
+from collector_server.shared.worker_files import RemoteFiles
 
 
 @pytest.fixture(autouse=True)
 def text_only_first_message(monkeypatch):
     # the tests use no real frames, so the first message is just the prompt
-    monkeypatch.setattr(stage, "first_content", lambda prompt, frames, length: [{"type": "text", "text": prompt}])
+    monkeypatch.setattr(stage, "first_content", lambda prompt, frames, length, files=None: [{"type": "text", "text": prompt}])
 
 
 def ctx_for(tmp_path, cache=None, key=None):
@@ -72,6 +74,8 @@ def one_clip(tmp_path, name="a.mp4"):
 def run(tmp_path, data, **settings):
     ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="test-key")
     ctx.card_id = settings.pop("card", 1)
+    ctx.files = settings.pop("files", ctx.files)
+    ctx.cache_scope = settings.pop("scope", "")
     ctx.ai_model = settings.pop("model", ctx.ai_model)
     result = stage.DetectAction().run(data, stage.DetectSettings(padding_before=0, padding_after=0, **settings), ctx)
     return [(p.start, p.end) for p in result.items], ctx
@@ -118,6 +122,22 @@ def test_a_clip_that_changed_or_a_different_part_has_no_stored_cut_points(monkey
     (tmp_path / "a.mp4").write_bytes(b"longer file")
     run(tmp_path, data)
     assert model.asked == 3
+
+
+def test_a_worker_clips_stored_cut_points_are_kept_apart_and_reused_only_while_the_file_is_unchanged(monkeypatch, tmp_path):
+    model = Model(monkeypatch, [answer(2, 5)])
+    data = one_clip(tmp_path)
+    disk = RemoteFiles(LocalWorker("mac"))  # the worker's disk, here the same folder
+    run(tmp_path, data)  # a local entry
+    run(tmp_path, data, files=disk, scope="mac")
+    assert model.asked == 2  # the local entry is not the worker's
+    again, ctx = run(tmp_path, data, files=disk, scope="mac")
+    assert model.asked == 2 and ctx.stage_report["clips"][0]["status"] == "stored"
+    run(tmp_path, data, files=disk, scope="other")
+    assert model.asked == 3  # another worker with the same path is not this one
+    (tmp_path / "a.mp4").write_bytes(b"longer file")
+    run(tmp_path, data, files=disk, scope="mac")
+    assert model.asked == 4  # the file changed
 
 
 def test_padding_changes_apply_to_a_stored_version_without_asking(monkeypatch, tmp_path):

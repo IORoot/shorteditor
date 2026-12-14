@@ -30,6 +30,24 @@ class FileTransfer:
         os.symlink(source, destination)
 
     @staticmethod
+    def exists(path: str) -> bool:
+        """Whether anything is at path, a broken link included."""
+        return os.path.lexists(path)
+
+    @staticmethod
+    def remove(path: str) -> None:
+        os.remove(path)
+
+    @staticmethod
+    def remove_folder(folder: str) -> None:
+        """Removes a folder once it is empty. Finder's .DS_Store doesn't count as content. A folder that still holds files raises OSError."""
+        if not os.path.isdir(folder):
+            return
+        if os.listdir(folder) == [".DS_Store"]:
+            os.remove(os.path.join(folder, ".DS_Store"))
+        os.rmdir(folder)
+
+    @staticmethod
     def checksum(path: str) -> str:
         digest = hashlib.blake2b()
         with open(path, "rb") as handle:

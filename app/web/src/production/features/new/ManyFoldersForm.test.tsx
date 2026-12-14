@@ -94,6 +94,13 @@ describe('ManyFoldersForm', () => {
     expect(screen.getByLabelText('Output folder')).toHaveAttribute('placeholder', '/out');
   });
 
+  it('offers the workers and not "any" when a worker is listed', () => {
+    show({ runOn: 'local' });
+    expect(screen.getByLabelText('Run on')).toHaveValue('local');
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).not.toContain('NAS disk');
+    expect(screen.getByRole('option', { name: 'This computer' })).toBeInTheDocument();
+  });
+
   it('shows no watch options for a one-off batch run', { tags: ['full'] }, () => {
     show();
     expect(screen.queryByRole('switch', { name: 'Keep watching this folder' })).toBeNull();

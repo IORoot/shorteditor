@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../shared/components/ui/Button';
 import type { BrowseResult } from '../../../shared/lib/types';
 import { useFolderPreview } from '../../hooks/useFolderPreview';
-import { batchesNow, defaultManyForm, folderNameOf, ignoresSubfolders, manyIsValid, type ManyForm } from '../../lib/presets';
+import { batchesNow, defaultManyForm, folderNameOf, ignoresSubfolders, manyIsValid, runOnFor, type ManyForm } from '../../lib/presets';
 import type { Defaults, FolderPreview, PipelineChoice } from '../../lib/types';
 import { ManyFoldersForm } from './ManyFoldersForm';
 
@@ -15,7 +15,7 @@ export interface NewBatchDialogProps {
   onCreateMany: (form: ManyForm) => void;
   onClose: () => void;
   browse: (path?: string) => Promise<BrowseResult>;
-  previewFolders: (parentFolder: string, pattern: string, outputRoot?: string) => Promise<FolderPreview>;
+  previewFolders: (parentFolder: string, pattern: string, outputRoot?: string, runOn?: string) => Promise<FolderPreview>;
   /** What the form starts with: a copy of a batch being duplicated. Left out for a new batch. */
   initial?: ManyForm;
   /** The name of the batch being duplicated. */
@@ -23,10 +23,10 @@ export interface NewBatchDialogProps {
 }
 
 export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, error, onCreateMany, onClose, browse, previewFolders, initial, copyOf }: NewBatchDialogProps) {
-  const [many, setMany] = useState<ManyForm>(() => initial ?? defaultManyForm());
+  const [many, setMany] = useState<ManyForm>(() => (initial ? { ...initial, runOn: runOnFor(initial.runOn, defaults.workers) } : defaultManyForm(defaults.workers))); // a copy of an old "any" batch starts on a worker
   const watchingNow = many.watching;
   const ignoring = ignoresSubfolders(many);
-  const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring);
+  const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring, many.runOn === 'any' ? '' : many.runOn);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {

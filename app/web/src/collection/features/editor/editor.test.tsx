@@ -26,23 +26,32 @@ describe('FolderField', () => {
     render(<FolderField label="Input folder" value="" onChange={() => undefined} onBrowse={() => undefined} browseDisabled />);
     expect(screen.getByRole('button', { name: 'Browse for input folder' })).toBeDisabled();
   });
+
+  it('lets a worker source browse once a worker is chosen', { tags: ['full'] }, async () => {
+    const workers = { list: vi.fn().mockResolvedValue([{ id: 'ssh-mac', name: 'Mac', kind: 'ssh' }]) };
+    render(<SourceSection config={makeConfig({ sourceType: 'worker', workerId: 'ssh-mac' })} onChange={() => undefined} onBrowseInput={() => undefined} workers={workers as never} />);
+    await screen.findByRole('option', { name: 'Mac' });
+    expect(screen.getByRole('button', { name: 'Browse for input folder' })).toBeEnabled();
+  });
 });
 
 describe('SourceSection', () => {
-  it('shows the SSH fields for ssh sources and edits them', { tags: ['full'] }, () => {
+  it('offers the Settings workers for a worker source and saves the chosen one', { tags: ['full'] }, async () => {
     const onChange = vi.fn();
-    render(<SourceSection config={makeConfig()} onChange={onChange} onBrowseInput={() => undefined} />);
-    fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'other-nas' } });
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ host: 'other-nas' }));
-    expect(screen.getByLabelText('Key path')).toHaveValue('~/.ssh/id_ed25519');
+    const workers = { list: vi.fn().mockResolvedValue([{ id: 'local', name: 'This computer', kind: 'local' }, { id: 'ssh-mac', name: 'Mac', kind: 'ssh' }, { id: 'ssh-2', name: 'Spare', kind: 'ssh' }]) };
+    render(<SourceSection config={makeConfig({ workerId: '' })} onChange={onChange} onBrowseInput={() => undefined} workers={workers as never} />);
+    await screen.findByRole('option', { name: 'Spare' });
+    expect(screen.queryByRole('option', { name: 'This computer' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Worker'), { target: { value: 'ssh-2' } });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'worker', workerId: 'ssh-2' }));
+    expect(screen.queryByLabelText('Host')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Browse for input folder' })).toBeDisabled();
-    expect(screen.getByText(/Browsing SSH folders is not available yet/)).toBeInTheDocument();
   });
 
-  it('hides the SSH fields for local sources and allows browsing', { tags: ['full'] }, () => {
+  it('hides the worker choice for local sources and allows browsing', { tags: ['full'] }, () => {
     const onBrowse = vi.fn();
     render(<SourceSection config={makeConfig({ sourceType: 'local' })} onChange={() => undefined} onBrowseInput={onBrowse} />);
-    expect(screen.queryByLabelText('Host')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Worker')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Browse for input folder' }));
     expect(onBrowse).toHaveBeenCalled();
   });
@@ -116,6 +125,8 @@ describe('PreviewPanel', () => {
 describe('EditCollectorScreen', () => {
   const collector = makeCollector();
 
+  const localCollector = makeCollector({ config: makeConfig({ sourceType: 'local', workerId: '' }) });
+
   function mockPreview() {
     return vi.spyOn(api, 'previewFolder').mockResolvedValue({ relativePath: '2026-11-14_Sat_coach', fullPath: '/x' });
   }
@@ -131,10 +142,44 @@ describe('EditCollectorScreen', () => {
   it('opens the shared folder picker for the output folder, listing through the collection api', { tags: ['full'] }, async () => {
     mockPreview();
     const browse = vi.spyOn(api, 'browse').mockResolvedValue({ path: '/Volumes/Edit/Collected', parent: '/Volumes/Edit', entries: [] });
-    render(<EditCollectorScreen onDelete={() => undefined} collector={collector} onCancel={() => undefined} onSaved={() => undefined} />);
+    render(<EditCollectorScreen onDelete={() => undefined} collector={localCollector} onCancel={() => undefined} onSaved={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: 'Browse for output folder' }));
     expect(await screen.findByRole('dialog', { name: 'Choose a folder' })).toBeInTheDocument();
     expect(browse).toHaveBeenCalledWith('/Volumes/Edit/Collected');
+  });
+
+  describe('with a worker source', () => {
+    const workerCollector = makeCollector({ config: makeConfig({ sourceType: 'worker', workerId: 'ssh-mac', inputFolder: '/volume1/clips', outputFolder: '/volume1/out' }) });
+
+    it('browses the worker for the input folder and sets it', { tags: ['full'] }, async () => {
+      mockPreview();
+      const local = vi.spyOn(api, 'browse');
+      const browse = vi.spyOn(api, 'browseWorker').mockResolvedValue({ path: '/volume1/clips/Day1', parent: '/volume1/clips', entries: [] });
+      render(<EditCollectorScreen onDelete={() => undefined} collector={workerCollector} onCancel={() => undefined} onSaved={() => undefined} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Browse for input folder' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose this folder' }));
+      expect(browse).toHaveBeenCalledWith('ssh-mac', '/volume1/clips');
+      expect(local).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('Input folder')).toHaveValue('/volume1/clips/Day1');
+    });
+
+    it('browses the worker for the output folder and sets it', { tags: ['full'] }, async () => {
+      mockPreview();
+      vi.spyOn(api, 'browseWorker').mockResolvedValue({ path: '/volume1/done', parent: '/volume1', entries: [] });
+      render(<EditCollectorScreen onDelete={() => undefined} collector={workerCollector} onCancel={() => undefined} onSaved={() => undefined} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Browse for output folder' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose this folder' }));
+      expect(screen.getByLabelText('Output folder')).toHaveValue('/volume1/done');
+    });
+
+    it('shows "worker unreachable" in the browser and cannot choose a folder', { tags: ['full'] }, async () => {
+      mockPreview();
+      vi.spyOn(api, 'browseWorker').mockRejectedValue(new Error('worker unreachable'));
+      render(<EditCollectorScreen onDelete={() => undefined} collector={workerCollector} onCancel={() => undefined} onSaved={() => undefined} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Browse for input folder' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('worker unreachable');
+      expect(screen.getByRole('button', { name: 'Choose this folder' })).toBeDisabled();
+    });
   });
 
   it('saves the edited config and reports success', async () => {
@@ -170,7 +215,7 @@ describe('EditCollectorScreen', () => {
   it('fills the output folder from the folder picker', { tags: ['full'] }, async () => {
     mockPreview();
     vi.spyOn(api, 'browse').mockResolvedValue({ path: '/Volumes/Other', parent: '/Volumes', entries: [] });
-    render(<EditCollectorScreen onDelete={() => undefined} collector={collector} onCancel={() => undefined} onSaved={() => undefined} />);
+    render(<EditCollectorScreen onDelete={() => undefined} collector={localCollector} onCancel={() => undefined} onSaved={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: 'Browse for output folder' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Choose this folder' }));
     expect(screen.getByLabelText('Output folder')).toHaveValue('/Volumes/Other');

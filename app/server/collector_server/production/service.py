@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import os
+import posixpath
 import re
+import shutil
 import threading
 import time
 from datetime import datetime, timezone
@@ -14,8 +17,9 @@ from collector_server.shared.handoff import HandoffClip, HandoffFolder, StageHan
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
 from collector_server.shared.pipeline import PipelineRef, PipelineSource
 from .catalog import StageLibrary
+from .final_copy import final_batch_dir, remove_batch_copies
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
-from .folder_scan import Candidate, scan_parent
+from .folder_scan import Candidate, ScanResult, scan_parent, scan_parent_on_worker
 from .postiz_client import PostizClient, PostizError
 from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
@@ -29,11 +33,16 @@ from .runner import ROLLBACK, archived_cut, archived_cuts, current_cut_recipe
 from .stages import cut_versions
 from .stages.scan_folder import ScanFolder, ScanSettings
 from .stages.postiz_export import post_blocker, replaceable_posts
-from .start_points import start_points
+from .start_points import ASSUME_PRESENT, start_points
 from .validation import build_settings
 from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
-from .thumbnail import clip_length, first_clip, make_thumbnail
-from .worker_store import ANY, ListedWorkers, WorkerDirectory
+from .proxy_cache import PROXY, STRIP, ProxyCache
+from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
+from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
+from . import worker_preview
+from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
+from collector_server.shared.worker_listing import WorkerFolderMissing, list_folder
 
 _WITH_STAGE = {"running", "blocked", "failed"}
 
@@ -89,7 +98,7 @@ class ProductionService:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, library: StageLibrary, pipelines: PipelineSource,
                  now: Callable[[], str], default_output_root: str, worker_ids: list[str] | None = None, worker_labels: dict[str, str] | None = None,
                  runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time,
-                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None) -> None:
+                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None, proxies: ProxyCache | None = None, final_root: str | None = None) -> None:
         self._clock = clock  # epoch seconds, for how long a new folder has been quiet
         self._postiz = postiz  # the Postiz connection from Settings, read when a repost's confirmation is built
         self._batches, self._passes, self._logs, self._library, self._pipelines, self._now = batches, passes, logs, library, pipelines, now
@@ -99,6 +108,8 @@ class ProductionService:
         self._workers: WorkerDirectory = workers if workers is not None else ListedWorkers(worker_ids or [], worker_labels)  # the Workers page's list, or the ids given
         self._lock = threading.RLock()  # two clicks at once must not make two passes
         self._pictures = pictures
+        self._final_root = final_root  # the NAS folder holding worker batches' final videos
+        self._proxies = proxies  # the timeline's proxies and strips of worker clips; None where nothing is kept
 
     def exports(self) -> list[ExportRecord]:
         return self._exports.list_all()
@@ -140,6 +151,9 @@ class ProductionService:
         if not 0 <= at < found["length"]:
             raise InvalidInputError(f"{clip} is {found['length']:.1f} s long. Pick a time inside it")
         folder = card.folder or batch.input_folder
+        worker = self._preview_worker(batch)
+        if worker is not None:
+            return self._still_from_worker(worker, folder, clip, at)
         source = stills.find_clip(folder, clip)
         return self._pictures.picture(path=os.path.join(folder, clip), spec=PictureSpec(STILL, f"{at:.3f}"), source=source,
                                       make=lambda target: stills.make_still(source, at, target))
@@ -149,10 +163,61 @@ class ProductionService:
         card = self._need_pass(pass_id)
         batch = self._need_batch(card.batch_id)
         self._scanned_clip(card, clip)
+        worker = self._preview_worker(batch)
+        if worker is not None:
+            proxy = self._worker_timeline_file(worker, card, batch, clip, PROXY)
+            if proxy is None:
+                raise NotFoundError(f"The proxy of {clip} could not be made on the worker")
+            return proxy
         source = stills.find_clip(card.folder or batch.input_folder, clip)
         if source is None:
             raise NotFoundError(f"{clip} is no longer in the card's folder")
         return source
+
+    def strip_path(self, pass_id: int, clip: str) -> str | None:
+        """The strip of frames of one clip of the card, for the timeline. A clip on this computer has no strip: None.
+        A clip on a worker has its strip made there when it is not kept yet. WorkerUnreachable when it cannot be made or found."""
+        card = self._need_pass(pass_id)
+        batch = self._need_batch(card.batch_id)
+        self._scanned_clip(card, clip)
+        worker = self._preview_worker(batch)
+        return self._worker_timeline_file(worker, card, batch, clip, STRIP) if worker is not None else None
+
+    def open_timeline(self, pass_id: int) -> list[str]:
+        """Makes the proxy and the frame strip of every clip of the card on the batch's worker, and keeps them here, so scrubbing is quick.
+        Returns the names of the clips that have both. A batch on this computer's own disk needs none: the list is empty.
+        Trims are not touched: they stay in the database and are saved whether or not the worker can be reached."""
+        card = self._need_pass(pass_id)
+        batch = self._need_batch(card.batch_id)
+        worker = self._preview_worker(batch)
+        if worker is None:
+            return []
+        scan = next((stage for stage in card.stages if stage.key == "scan_folder"), None)
+        names = [item["name"] for item in (scan.details or {}).get("clips", [])] if scan else []
+        return [name for name in names if all(self._worker_timeline_file(worker, card, batch, name, kind) for kind in (PROXY, STRIP))]
+
+    def _worker_timeline_file(self, worker: Worker, card: Pass, batch: Batch, clip: str, kind: str) -> str | None:
+        """The kept proxy or strip of a clip held on a worker, made on the worker when it is not kept for this version of the clip.
+        When the worker cannot be reached the file kept for the clip is used, or WorkerUnreachable is raised."""
+        if self._proxies is None:
+            return None
+        folder = card.folder or batch.input_folder
+        key = os.path.join(folder, clip)
+        try:
+            try:
+                found = worker_preview.find_clip_on_worker(worker, folder, clip)
+            except WorkerFolderMissing:
+                found = None
+            if found is None:
+                return self._proxies.cached(batch_id=batch.id, path=key, kind=kind)
+            make = (lambda: worker_preview.proxy_on_worker(worker, found.path)) if kind == PROXY else \
+                   (lambda: worker_preview.strip_on_worker(worker, found.path, worker_preview.clip_length_on_worker(worker, found.path)))
+            return self._proxies.fetch(batch_id=batch.id, path=key, fingerprint=found.fingerprint, kind=kind, make=make)
+        except WorkerUnreachable:
+            cached = self._proxies.cached(batch_id=batch.id, path=key, kind=kind)
+            if cached is None:
+                raise
+            return cached
 
     def save_trims(self, pass_id: int, clip: str, trims: list[TrimBody]) -> Pass:
         """Replaces this clip's own trims on the card. They are checked against the clip's length and each other."""
@@ -288,14 +353,94 @@ class ProductionService:
         """The picture of the first clip the scan would keep in this folder. It is cached under the folder's path, so it still
         shows when the folder cannot be reached. A reachable folder with no clip in it is a 404, unless a picture is cached
         for that folder, in which case the cached picture is returned, as the spec says."""
+        worker = self._preview_worker(batch)
+        if worker is not None:
+            return self._first_clip_picture_from_worker(worker, batch, folder, own, spec)
         clip = self._first_scanned_clip(batch, folder, own)
         picture = self._pictures.picture(path=folder, spec=spec, source=clip, make=lambda target: make_thumbnail(clip, target))
         if picture is None and clip is None and os.path.isdir(folder):
             raise NotFoundError("There is no clip in this folder yet")
         return picture
 
+    def _preview_worker(self, batch: Batch) -> Worker | None:
+        """The worker that holds this batch's clips, or None when they are on this computer's own disk.
+        Which worker a batch is tied to is its "Run on" choice; "any" is not one worker, so it is read locally."""
+        return self._worker_named(batch.run_on)
+
+    def _worker_named(self, run_on: str) -> Worker | None:
+        """The worker a "Run on" choice names, or None for "any", this computer, or a name that is not a worker."""
+        if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
+            return None
+        get = getattr(self._workers, "worker", None)  # a service given only worker names cannot reach one
+        return get(run_on) if get is not None else None
+
+    def _cut_root(self, batch: Batch) -> str:
+        """Where the batch's saved Detect action results live: on the NAS data folder for a batch tied to a worker (its own folders are on the worker), otherwise next to its results."""
+        bound = self._preview_worker(batch) is not None
+        return cut_versions.store_root(self._final_root if bound and self._final_root else batch.output_root)
+
+    def _files_for(self, batch: Batch) -> Files:
+        """The disk a batch's results are on: its worker's when it is tied to one, otherwise this computer's."""
+        return self._files_on(batch.run_on)
+
+    def _files_on(self, run_on: str) -> Files:
+        worker = self._worker_named(run_on)
+        return RemoteFiles(worker) if worker is not None else LOCAL_FILES
+
+    def _first_clip_picture_from_worker(self, worker: Worker, batch: Batch, folder: str, own: dict, spec: PictureSpec) -> str | None:
+        """Like _first_clip_picture, but the clip is on the worker: its frame is taken there and only the picture comes back.
+        When the worker cannot be reached the picture kept for the folder is used, or WorkerUnreachable is raised."""
+        try:
+            kept = self._scan_rule(batch, own, lambda path: worker_preview.clip_length_on_worker(worker, path))
+            try:
+                clip = worker_preview.first_clip_on_worker(worker, folder, kept)
+            except WorkerFolderMissing:
+                return self._pictures.cached(path=folder, spec=spec)
+            if clip is None:
+                cached = self._pictures.cached(path=folder, spec=spec)
+                if cached is None:
+                    raise NotFoundError("There is no clip in this folder yet")
+                return cached
+            return self._pictures.worker_picture(path=folder, spec=spec, fingerprint=clip.fingerprint, make=lambda: self._thumbnail_on_worker(worker, clip.path))
+        except WorkerUnreachable:
+            cached = self._pictures.cached(path=folder, spec=spec)
+            if cached is None:
+                raise
+            return cached
+
+    @staticmethod
+    def _thumbnail_on_worker(worker: Worker, clip: str) -> bytes | None:
+        """A second in, or the first frame when the clip is shorter than that: the same rule as the local thumbnail."""
+        for at in ("1", "0"):
+            data = worker_preview.frame_on_worker(worker, clip, at, width=THUMB_WIDTH, pixel_format="yuvj420p", output_options=("-strict", "unofficial"))
+            if data:
+                return data
+        return None
+
+    def _still_from_worker(self, worker: Worker, folder: str, clip: str, at: float) -> str | None:
+        spec, key = PictureSpec(STILL, f"{at:.3f}"), os.path.join(folder, clip)
+        try:
+            try:
+                found = worker_preview.find_clip_on_worker(worker, folder, clip)
+            except WorkerFolderMissing:
+                found = None
+            if found is None:
+                return self._pictures.cached(path=key, spec=spec)
+            return self._pictures.worker_picture(path=key, spec=spec, fingerprint=found.fingerprint,
+                                                 make=lambda: worker_preview.frame_on_worker(worker, f"file:{found.path}", f"{at:.3f}", width=stills.STILL_WIDTH))
+        except WorkerUnreachable:
+            cached = self._pictures.cached(path=key, spec=spec)
+            if cached is None:
+                raise
+            return cached
+
     def _first_scanned_clip(self, batch: Batch, folder: str, own: dict) -> str | None:
         """The first clip the scan stage would keep: the same file types, name rule, chosen source and shortest length."""
+        return first_clip(folder, self._scan_rule(batch, own, clip_length))
+
+    def _scan_rule(self, batch: Batch, own: dict, length_of: Callable[[str], float]) -> Callable[[str], bool]:
+        """Whether the scan stage would keep a clip: its file type, name rule, chosen source and shortest length.
+        `length_of` reads a clip's length, on this computer or on a worker."""
         try:
             step, stage = self._settings_stage(batch, "scan_folder")
             settings = stage.settings_model(**{**step.settings, **own})
@@ -312,10 +457,10 @@ class ProductionService:
                     return False
             elif not ScanFolder._name_matches(name, settings):
                 return False
-            length = clip_length(path)
+            length = length_of(path)
             return length > 0 and length >= settings.min_length
 
-        return first_clip(folder, kept)
+        return kept
 
     def pipelines_for_choice(self) -> list[PipelineChoice]:
         """The switched-on pipelines a new batch or watch can use."""
@@ -344,7 +489,10 @@ class ProductionService:
     def create_batch(self, name: str, input_folder: str, pipeline_id: int | None, run_on: str, output_root: str | None,
                      steps: list[StageStep] | None = None, folders: list[str] | None = None, folder_pattern: str | None = None,
                      auto_run: bool = True, folder_template: str | None = None, ignore_subfolders: bool = False,
-                     watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20) -> Batch:
+                     watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20, allow_any: bool = False) -> Batch:
+        """allow_any lets a batch made from an old watch keep "any". Every other new batch must name a worker once one exists."""
+        if not allow_any:
+            self._require_worker(run_on)
         steps, pipeline_id = self._resolve(pipeline_id, steps)
         name = name.strip()
         if not name or len(name) > 120 or any(ord(c) < 32 for c in name):
@@ -353,11 +501,12 @@ class ProductionService:
         root = self._check_settings(steps, run_on, output_root, input_folder)
         if not os.path.isabs(input_folder):
             raise InvalidInputError("The input folder must be an absolute path")
-        if not os.path.isdir(input_folder):
-            raise InvalidInputError(f"The folder {input_folder} does not exist")
-        self._check_apart(input_folder, root)
+        disk = self._files_on(run_on)  # the worker's disk for a batch tied to one: its folders are not on this computer
+        if not disk.isdir(input_folder):
+            raise InvalidInputError(f"The folder {input_folder} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
+        self._check_apart(input_folder, root, disk)
         if folders is None:
-            folders = self._card_folders(input_folder)  # the scan is slow, so it is done before the lock is taken
+            folders = self._card_folders_for(run_on, input_folder)  # the scan is slow, so it is done before the lock is taken
         with self._lock:
             stored = [] if pipeline_id is not None else steps  # a pipeline batch reads its steps from the pipeline
             batch = self._batches.create(name, input_folder, pipeline_id, stored, run_on, root, self._now(), folder_pattern, auto_run, template, ignore_subfolders,
@@ -369,13 +518,18 @@ class ProductionService:
                 raise
         return batch
 
+    def scan_folders(self, run_on: str, parent: str, pattern: re.Pattern[str]) -> ScanResult:
+        """The folders inside `parent` that match the pattern, read on the worker the batch is tied to, or on this computer."""
+        worker = self._worker_named(run_on)
+        return scan_parent(parent, pattern) if worker is None else scan_parent_on_worker(worker, parent, pattern)
+
     @staticmethod
-    def _folders_with_videos(scan) -> list[str]:  # noqa: ANN001
+    def _folders_with_videos(scan: ScanResult, disk: Files = LOCAL_FILES) -> list[str]:
         """Each folder that has videos and could be read fully, once even when two links point at it."""
         seen: set[str] = set()
         folders: list[str] = []
         for c in scan.matches:
-            real = os.path.realpath(c.path)
+            real = os.path.realpath(c.path) if disk is LOCAL_FILES else c.path  # a worker's folders are not links on this disk
             if c.clip_count == 0 or c.incomplete or c.name.startswith(".") or real in seen:
                 continue
             seen.add(real)
@@ -388,13 +542,27 @@ class ProductionService:
         folders = cls._folders_with_videos(scan_parent(input_folder, re.compile(".*")))
         return folders or [input_folder]
 
+    def _card_folders_for(self, run_on: str, input_folder: str) -> list[str]:
+        worker = self._worker_named(run_on)
+        return self._card_folders(input_folder) if worker is None else self._card_folders_on_worker(worker, input_folder)
+
+    @staticmethod
+    def _card_folders_on_worker(worker: Worker, input_folder: str) -> list[str]:
+        """Like _card_folders, for a folder on a worker: one card per sub-folder that holds videos, or the folder itself."""
+        try:
+            names = [name for name in list_folder(worker, input_folder).folders if not name.startswith(".")]
+        except WorkerFolderMissing as error:
+            raise InvalidInputError(f"The folder {input_folder} cannot be read on the worker") from error
+        folders = [posixpath.join(input_folder, name) for name in names if worker_preview.videos_on_worker(worker, posixpath.join(input_folder, name))]
+        return folders or [input_folder]
+
     def _batch_folders(self, batch: Batch) -> list[str]:
         """A batch made from many folders runs the folders its pattern matches now; any other batch runs its sub-folders."""
         if batch.ignore_subfolders:
             return [batch.input_folder]
         if batch.folder_pattern is None:
-            return self._card_folders(batch.input_folder)
-        folders = self._folders_with_videos(scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern)))
+            return self._card_folders_for(batch.run_on, batch.input_folder)
+        folders = self._folders_with_videos(self.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern)), self._files_for(batch))
         if not folders:
             raise InvalidInputError("No folder matches this batch's pattern any more, so there is nothing to run")
         return folders
@@ -419,13 +587,18 @@ class ProductionService:
             raise InvalidInputError(str(error)) from error
         return template
 
+    def _require_worker(self, run_on: str) -> None:
+        """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works."""
+        if run_on == ANY and any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
+            raise InvalidInputError("Choose a worker to run this batch on")
+
     def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str) -> str:
         """The checks every new batch needs, before anything is created. Returns the output folder to use."""
         root = output_root or (self.default_output_for(paths[0]) if paths else self._default_root)
         if max(len(root), len(run_on), *(len(p) for p in paths)) > _MAX_TEXT:
             raise InvalidInputError("A path or worker name is too long")
         try:
-            check_root(root)
+            check_root(root, self._files_on(run_on))
         except OutputFolderError as error:
             raise InvalidInputError(str(error)) from error
         if run_on != ANY and not self._workers.has(run_on):
@@ -439,8 +612,8 @@ class ProductionService:
         return os.path.join(parent, "output") if parent and parent != os.sep else self._default_root
 
     @staticmethod
-    def _check_apart(input_folder: str, root: str) -> None:
-        source, target = os.path.realpath(input_folder), os.path.realpath(root)
+    def _check_apart(input_folder: str, root: str, disk: Files = LOCAL_FILES) -> None:
+        source, target = disk.realpath(input_folder), disk.realpath(root)
         if source == os.sep:
             raise InvalidInputError("The input folder cannot be the top of the disk")
         if source == target or target.startswith(source + os.sep) or source.startswith(target + os.sep):
@@ -455,20 +628,21 @@ class ProductionService:
                               steps: list[StageStep] | None = None):  # noqa: ANN201
         """Everything a bulk create or a watch needs to be valid, checked before anything is saved. Returns the compiled pattern."""
         self._check_parent(parent)
-        if not os.path.isdir(parent):
-            raise InvalidInputError(f"The folder {parent} does not exist")
+        disk = self._files_on(run_on)  # the worker's disk for a batch tied to one: its folders are not on this computer
+        if not disk.isdir(parent):
+            raise InvalidInputError(f"The folder {parent} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
         compiled = compile_pattern(pattern)
         check_template(name_template, compiled)
         root = self._check_settings(self._resolve(pipeline_id, steps)[0], run_on, output_root, parent)
-        self._check_apart(parent, root)
+        self._check_apart(parent, root, disk)
         return compiled
 
-    def preview_folders(self, parent: str, pattern: str, output_root: str | None = None) -> FolderPreview:
+    def preview_folders(self, parent: str, pattern: str, output_root: str | None = None, run_on: str = ANY) -> FolderPreview:
         self._check_parent(parent)
         compiled = compile_pattern(pattern)
         if output_root:
-            self._check_apart(parent, output_root)
-        scan = scan_parent(parent, compiled)
+            self._check_apart(parent, output_root, self._files_on(run_on))
+        scan = self.scan_folders(run_on, parent, compiled)
         taken = self.taken_folders()
         return FolderPreview(matches=[self._item(c, taken, self._parent_batched(parent, pattern)) for c in scan.matches],
                              not_matching=scan.not_matching, truncated=scan.truncated)
@@ -484,10 +658,11 @@ class ProductionService:
         pattern = "^.+$" if request.ignore_subfolders else request.pattern
         if request.watching:
             self._check_watch(request.ignore_subfolders, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check)
+        self._require_worker(request.run_on)  # before the slow scan
         compiled = self.check_folder_settings(request.parent_folder, pattern, request.name_template, request.pipeline_id, request.run_on, request.output_root)
         check_template(request.name_template, re.compile(""))  # the batch is named once, from the parent folder, so only {name} can be used
-        scan = None if request.ignore_subfolders else scan_parent(request.parent_folder, compiled)  # the slow part, done before the lock is taken
-        folders = [request.parent_folder] if scan is None else self._folders_with_videos(scan)
+        scan = None if request.ignore_subfolders else self.scan_folders(request.run_on, request.parent_folder, compiled)  # the slow part, done before the lock is taken
+        folders = [request.parent_folder] if scan is None else self._folders_with_videos(scan, self._files_on(request.run_on))
         parent_name = os.path.basename(os.path.normpath(request.parent_folder))
         name = request.name.strip() if request.name and request.name.strip() else render_name(request.name_template, re.match("", ""), parent_name)
         with self._lock:  # the check and the creation are one step, so two requests never make the same batch
@@ -610,7 +785,7 @@ class ProductionService:
         index = card.stage_index
         if not 0 < index < len(active) or active[index].key != card.stage_key:
             return {}
-        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+        points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, self._cut_root(batch), self._files_for(batch))
         if not points.allowed[index]:
             return {}
         return {"resume_at": index, "stages": [row.model_dump(mode="json") for row in card.stages[:index]]}
@@ -643,7 +818,7 @@ class ProductionService:
             step = self._detect_step(card)
             if card.status not in self._CUTS_CHANGEABLE:
                 raise StateError(f"A {card.status} card cannot change its cut points now")
-            root = cut_versions.store_root(self._need_batch(card.batch_id).output_root)
+            root = self._cut_root(self._need_batch(card.batch_id))
             if not any(v["number"] == number for v in cut_versions.list_versions(root, clip_key)):
                 raise StateError(f"This clip has no version {number}")
             if card.status in ("review", "approved") and not confirm:
@@ -711,13 +886,15 @@ class ProductionService:
     def list_cuts(self, pass_id: int) -> list[CutEntry]:
         """The cuts a card keeps: the one it uses now, then the earlier ones, newest first. A rollback restores one of the earlier ones."""
         card = self._need_pass(pass_id)
-        folder = output_paths(self._need_batch(card.batch_id), card.id, card.number)[0]
+        batch = self._need_batch(card.batch_id)
+        folder = output_paths(batch, card.id, card.number)[0]
+        disk = self._files_for(batch)
         entries = []
         if isinstance(card.output, VideoData):
-            recipe = current_cut_recipe(folder) or {}
+            recipe = current_cut_recipe(folder, disk) or {}
             entries.append(CutEntry(id=recipe.get("id"), current=True, restorable=False, trimmed_clips=len(recipe.get("trims") or {}),
                                     source=recipe.get("source"), made_at=recipe.get("madeAt")))
-        for cut in archived_cuts(folder):
+        for cut in archived_cuts(folder, disk):
             recipe = cut["recipe"] or {}
             entries.append(CutEntry(id=cut["id"], current=False, restorable=cut["recipe"] is not None, trimmed_clips=len(recipe.get("trims") or {}),
                                     source=recipe.get("source"), made_at=recipe.get("madeAt")))
@@ -745,7 +922,7 @@ class ProductionService:
                     raise InvalidInputError(f"{source} is not a video in this card's folder")
             if not 0 <= stage_index < len(active):
                 raise InvalidInputError("Pick a stage of this card to run from")
-            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+            points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, self._cut_root(batch), self._files_for(batch))
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
             needs = self._replace_needs_confirm(card, steps, stage_index)
@@ -754,7 +931,7 @@ class ProductionService:
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
             overrides = {stage: {name: value for name, value in setting.items() if not (stage == "postiz_export" and name == "choice")} for stage, setting in card.overrides.items()}
             if cut_id is not None:
-                kept = archived_cut(output_paths(batch, card.id, card.number)[0], cut_id)
+                kept = archived_cut(output_paths(batch, card.id, card.number)[0], cut_id, self._files_for(batch))
                 if kept is None:
                     raise StateError("That cut is no longer kept, so it cannot be restored")
                 recipe = kept["recipe"]
@@ -819,8 +996,8 @@ class ProductionService:
                      folder_template: str | None = None, pipeline_id: int | None = None, run_on: str | None = None,
                      watching: bool | None = None, watch_interval_minutes: int | None = None, watch_settle_minutes: int | None = None,
                      watch_max_per_check: int | None = None, input_folder: str | None = None) -> Batch:
-        """Everything a batch is set up with changes at once. A new input folder starts the batch again on that folder, as Run again does, and needs no card to be waiting or running. The pipeline and worker change only while no card
-        is waiting or running, and take effect on the next run. The output folder and folder name can change only while no card
+        """Everything a batch is set up with changes at once. A new input folder starts the batch again on that folder, as Run again does, and needs no card to be waiting or running. The pipeline changes only while no card
+        is waiting or running, and takes effect on the next run. The worker never changes: a batch stays on the worker it was created on. The output folder and folder name can change only while no card
         has a finished video, so every video that is kept can still be served from the folder it was made in."""
         with self._lock:
             batch = self._need_batch(batch_id)
@@ -835,10 +1012,10 @@ class ProductionService:
             root_changes = output_root is not None and output_root != batch.output_root
             if root_changes:
                 try:
-                    check_root(output_root)
+                    check_root(output_root, self._files_for(batch))
                 except OutputFolderError as error:
                     raise InvalidInputError(str(error)) from error
-                self._check_apart(batch.input_folder, output_root)
+                self._check_apart(batch.input_folder, output_root, self._files_for(batch))
             if root_changes or template_changes:
                 if any(c.output is not None for c in self._passes.for_batch(batch_id)):
                     raise StateError("The output folder or folder name cannot change after a card has a finished video. Start a new batch for a new output folder")
@@ -847,21 +1024,20 @@ class ProductionService:
             if input_changes:
                 if not os.path.isabs(input_folder):
                     raise InvalidInputError("The input folder must be an absolute path")
-                if not os.path.isdir(input_folder):
-                    raise InvalidInputError(f"The folder {input_folder} does not exist")
-                self._check_apart(input_folder, output_root if output_root is not None else batch.output_root)
+                disk = self._files_for(batch)
+                if not disk.isdir(input_folder):
+                    raise InvalidInputError(f"The folder {input_folder} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
+                self._check_apart(input_folder, output_root if output_root is not None else batch.output_root, disk)
                 if any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
                     raise StateError("This batch is waiting or running. Pause or stop it before changing its input folder")
                 # worked out before anything is written, so a folder with nothing to run leaves the batch unchanged
                 folders = self._batch_folders(batch.model_copy(update={"input_folder": input_folder}))
                 fields["input_folder"] = input_folder
-            changes_how_it_runs = (pipeline_id is not None and pipeline_id != batch.pipeline_id) or (run_on is not None and run_on != batch.run_on)
+            if run_on is not None and run_on != batch.run_on:
+                raise StateError("A batch stays on the worker it was created on. Start a new batch to run on another worker")
+            changes_how_it_runs = pipeline_id is not None and pipeline_id != batch.pipeline_id
             if changes_how_it_runs and any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
-                raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline or worker")
-            if run_on is not None:
-                if run_on != ANY and not self._workers.has(run_on):
-                    raise InvalidInputError(f"There is no worker called {run_on}")
-                fields["run_on"] = run_on
+                raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline")
             if pipeline_id is not None:
                 self._usable(pipeline_id)
             if watching or any(v is not None for v in (watch_interval_minutes, watch_settle_minutes, watch_max_per_check)):
@@ -886,7 +1062,7 @@ class ProductionService:
             if folders is not None:
                 self._start_run(self._need_batch(batch_id), folders)
             if watching and not batch.watching and batch.folder_pattern is not None:  # from now on: what is there already is not the watch's to add
-                self._skip_settled(self._need_batch(batch_id), scan_parent(batch.input_folder, compile_pattern(batch.folder_pattern)))
+                self._skip_settled(self._need_batch(batch_id), self.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern)))
             if pipeline_id is not None and pipeline_id != batch.pipeline_id:
                 self._batches.set_pipeline(batch_id, pipeline_id)
             return self._need_batch(batch_id)
@@ -982,18 +1158,23 @@ class ProductionService:
                 self._need_batch(batch_id)
                 if any(p.status in ("queued", "running") for p in self._passes.for_batch(batch_id)):
                     raise StateError("A batch that is waiting or running cannot be deleted. Wait for it to finish, then delete it")
-            folders = [folder for batch_id in batch_ids for folder in self._output_folders(batch_id)]
+            folders = [folder for batch_id in batch_ids for folder in self._output_folders(batch_id)]  # with the disk each is on, read before the rows go
             for batch_id in batch_ids:
                 self._batches.delete(batch_id)
-            for batch_root, output_dir in folders:  # the rows go first, so a folder problem cannot leave a half-deleted batch
-                remove_inside(batch_root, output_dir)
+                if self._proxies is not None:
+                    self._proxies.remove_batch(batch_id)
+                remove_batch_copies(self._final_root, batch_id)  # the NAS copy of the final video goes with the batch; the worker's goes with its folder below
+            for batch_root, output_dir, disk in folders:  # the rows go first, so a folder problem cannot leave a half-deleted batch
+                with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
+                    remove_inside(batch_root, output_dir, disk)
             return len(batch_ids)
 
-    def _output_folders(self, batch_id: int) -> list[tuple[str, str]]:
+    def _output_folders(self, batch_id: int) -> list[tuple[str, str, Files]]:
         batch = self._batches.get(batch_id)
         if batch is None:
             return []
-        return [(batch.output_root, output_paths(batch, card.id, card.number)[0]) for card in self._passes.for_batch(batch_id)]
+        disk = self._files_for(batch)
+        return [(batch.output_root, output_paths(batch, card.id, card.number)[0], disk) for card in self._passes.for_batch(batch_id)]
 
     def _clear_output(self, card: Pass) -> None:
         """Removes the card's kept result folder. Only that folder, and only inside an output folder this app made."""
@@ -1001,7 +1182,20 @@ class ProductionService:
         if batch is None:
             return
         output_dir, _ = output_paths(batch, card.id, card.number)
-        remove_inside(batch.output_root, output_dir)
+        if self._final_root:
+            shutil.rmtree(os.path.join(final_batch_dir(self._final_root, batch.id), f"pass-{card.number}"), ignore_errors=True)  # the card's final video on the NAS
+        with contextlib.suppress(OSError, WorkerUnreachable):  # a worker that is away keeps its files for now
+            remove_inside(batch.output_root, output_dir, self._files_for(batch))
+
+    def _keeps_previous_cut(self, batch: Batch, card: Pass, bound: bool) -> bool:
+        """Does the card keep an earlier cut? A worker's folders are asked only for a finished card, the only one with a cut to keep, and a worker that is away says no."""
+        if not bound:
+            return bool(archived_cuts(output_paths(batch, card.id, card.number)[0]))
+        if card.status not in ("review", "approved"):
+            return False
+        with contextlib.suppress(OSError, WorkerUnreachable):
+            return bool(archived_cuts(output_paths(batch, card.id, card.number)[0], self._files_for(batch)))
+        return False
 
     def cards(self) -> list[BatchCard]:
         """Every card of every batch's newest run, for the board."""
@@ -1015,7 +1209,8 @@ class ProductionService:
             for latest in self._passes.for_run(run.id):
                 steps = latest.steps_used or (ref.steps if ref else batch.steps)
                 active = [s for s in steps if s.enabled]
-                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, cut_versions.store_root(batch.output_root))
+                bound = self._preview_worker(batch) is not None  # the board does not call a worker for every card: a run checks the files itself
+                points = start_points(latest.status, latest.id, latest.overrides, latest.stages, steps, self._library, self._cut_root(batch), ASSUME_PRESENT if bound else LOCAL_FILES)
                 titles = [self._library.registry.get(s.key).title if self._library.known(s.key) else s.key for s in active]
                 at_stage = latest.status in _WITH_STAGE and bool(latest.stage_key)
                 cards.append(BatchCard(
@@ -1028,7 +1223,7 @@ class ProductionService:
                     waiting_worker=latest.waiting_worker,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
-                    has_previous_cut=bool(archived_cuts(output_paths(batch, latest.id, latest.number)[0])),
+                    has_previous_cut=self._keeps_previous_cut(batch, latest, bound),
                 ))
         return cards
 

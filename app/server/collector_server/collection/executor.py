@@ -5,10 +5,11 @@ from collections.abc import Callable
 from .file_transfer import FileTransfer, TransferError
 from .move_repository import MoveRepository
 from .transfer_plan import TransferPlan
+from .worker_transfer import WorkerTransfer
 
 
 class TransferExecutor:
-    def __init__(self, files: FileTransfer, moves: MoveRepository) -> None:
+    def __init__(self, files: FileTransfer | WorkerTransfer, moves: MoveRepository) -> None:
         self._files = files
         self._moves = moves
 

@@ -72,16 +72,15 @@ class JoinPieces:
             segments.append(segment)
             ctx.log(f"Prepared piece {number}/{len(data.items)}")
         listing = os.path.join(ctx.work_dir, "segments.txt")
-        with open(listing, "w", encoding="utf-8") as handle:
-            handle.writelines("file '" + path.replace("'", "'\\''") + "'\n" for path in segments)
+        ctx.files.write_text(listing, "".join("file '" + path.replace("'", "'\\''") + "'\n" for path in segments))
         joined = os.path.join(ctx.work_dir, "joined.mp4")
         join = ["-f", "concat", "-safe", "0", "-i", listing, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
         if settings.loudness:
             join += ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]
         ctx.ffmpeg.run([*join, joined])
         for path in [*segments, listing]:
-            os.remove(path)
-        return VideoData(path=joined, duration=ctx.ffmpeg.duration(joined), size_bytes=os.path.getsize(joined))
+            ctx.files.remove(path)
+        return VideoData(path=joined, duration=ctx.ffmpeg.duration(joined), size_bytes=ctx.files.size(joined))
 
     @staticmethod
     def _cut(piece: Piece, out: str, settings: JoinSettings, ctx: StageContext) -> None:

@@ -24,34 +24,46 @@ def parts(db, tmp_path):
     pipelines = FakePipelines({1: PipelineRef(id=1, name="Join", enabled=True, steps=STEPS), 2: PipelineRef(id=2, name="Other", enabled=True, steps=STEPS), 3: PipelineRef(id=3, name="Off", enabled=False, steps=STEPS)})
     passes = PassRepository(db)
     service = ProductionService(BatchRepository(db), passes, LogRepository(db), StageLibrary(build_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local", "studio"], pictures=PictureCache(str(tmp_path / "cache")))
-    batch = service.create_batch("Coach", str(inbox), 1, "any", None)
+    batch = service.create_batch("Coach", str(inbox), 1, "local", None)
     return service, passes, batch
 
 
-def test_the_pipeline_and_the_worker_of_a_batch_can_be_changed(parts):
+def test_the_pipeline_of_a_batch_can_be_changed(parts):
     service, passes, batch = parts
     for card in passes.for_batch(batch.id):
         passes.update(card.id, status="review")  # nothing waiting or running
-    changed = service.update_batch(batch.id, None, None, pipeline_id=2, run_on="studio")
-    assert (changed.pipeline_id, changed.run_on) == (2, "studio")
+    changed = service.update_batch(batch.id, None, None, pipeline_id=2)
+    assert (changed.pipeline_id, changed.run_on) == (2, "local")
 
 
-def test_a_pipeline_that_is_off_or_missing_and_a_worker_that_does_not_exist_are_refused(parts):
+def test_a_batch_cannot_be_moved_to_another_worker_but_naming_its_own_is_fine(parts):
     service, passes, batch = parts
     for card in passes.for_batch(batch.id):
         passes.update(card.id, status="review")
-    for bad in ({"pipeline_id": 3}, {"pipeline_id": 99}, {"run_on": "ghost"}):
+    bound = service.create_batch("Bound", batch.input_folder, 1, "studio", None)
+    for card in passes.for_batch(bound.id):
+        passes.update(card.id, status="review")
+    for other in ("local", "any", "studio2"):
+        with pytest.raises(StateError, match="stays on the worker"):
+            service.update_batch(bound.id, None, None, run_on=other)
+    assert service.update_batch(bound.id, "Renamed", None, run_on="studio").run_on == "studio"
+    assert service.update_batch(bound.id, None, None).run_on == "studio"
+
+
+def test_a_pipeline_that_is_off_or_missing_is_refused(parts):
+    service, passes, batch = parts
+    for card in passes.for_batch(batch.id):
+        passes.update(card.id, status="review")
+    for bad in ({"pipeline_id": 3}, {"pipeline_id": 99}):
         with pytest.raises(InvalidInputError):
             service.update_batch(batch.id, None, None, **bad)
     assert service.update_batch(batch.id, None, None).pipeline_id == 1
 
 
-def test_the_pipeline_and_worker_cannot_change_while_a_card_is_waiting_or_running_but_the_name_can(parts):
+def test_the_pipeline_cannot_change_while_a_card_is_waiting_or_running_but_the_name_can(parts):
     service, passes, batch = parts  # its card starts queued
     with pytest.raises(StateError, match="waiting or running"):
         service.update_batch(batch.id, None, None, pipeline_id=2)
-    with pytest.raises(StateError, match="waiting or running"):
-        service.update_batch(batch.id, None, None, run_on="studio")
     assert service.update_batch(batch.id, "Renamed", None).name == "Renamed"
 
 

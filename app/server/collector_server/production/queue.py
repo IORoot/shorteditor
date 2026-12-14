@@ -6,10 +6,12 @@ from datetime import datetime
 from typing import Protocol
 
 from collector_server.shared.worker import Worker
+from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
+from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .models import Pass
-from .output_paths import output_paths, remove_inside
+from .output_paths import output_paths
 from .repositories import BatchRepository, PassRepository
-from .worker_store import ANY, FixedWorkers, WorkerRoster
+from .worker_store import ANY, LOCAL_ID, FixedWorkers, WorkerRoster
 
 RECHECK_SECONDS = 60  # while a card waits for a worker that is away, that worker is checked this often
 NO_WORKER_LEFT = "Needs a new worker: the worker this batch was set to run on has been removed. Choose a worker under Run on, then run the card again"
@@ -27,7 +29,8 @@ class JobQueue:
     """Starts waiting passes in the order they were queued, one job per worker. A card whose worker is away waits
     for it, and the worker is checked every RECHECK_SECONDS while a card waits."""
 
-    def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str]) -> None:
+    def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str], cleanups: CleanupLedger | None = None) -> None:
+        self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # folders to remove once their worker answers
         self._passes, self._batches, self._runner, self._now = passes, batches, runner, now
         self._workers: WorkerRoster = FixedWorkers(workers) if isinstance(workers, dict) else workers
         self._lock = threading.Lock()
@@ -39,6 +42,7 @@ class JobQueue:
         with self._lock:
             self._forget_finished()
             self._recheck_away_workers()
+            self._settle_owed_cleanups()
             if len(self._busy) >= len(self._workers.ids()):
                 return started  # every worker is busy, so there is nothing to look for
             active = {pass_id for pass_id, _ in self._busy.values()}
@@ -73,11 +77,26 @@ class JobQueue:
         for running in stale:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
-            if batch is not None:  # the dead run's half-made files
+            if batch is not None:  # the dead run's half-made files, on the disk the batch uses
                 output_dir, work_dir = output_paths(batch, running.id, running.number)
-                remove_inside(batch.output_root, work_dir)
-                remove_inside(batch.output_root, output_dir)
+                disk = self._disk_of(batch.run_on)
+                for folder in (work_dir, output_dir):  # a worker that is away is owed the cleanup, done when it answers
+                    remove_or_owe(self._cleanups, disk, batch.output_root, folder, self._files_on(disk))
         return len(stale)
+
+    def _disk_of(self, run_on: str) -> str:
+        """The name of the disk a batch's files are on: its worker's when it is tied to one, otherwise this computer's."""
+        return LOCAL_ID if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on) else run_on
+
+    def _files_on(self, disk: str) -> Files:
+        return LOCAL_FILES if disk == LOCAL_ID else RemoteFiles(self._workers.worker(disk))
+
+    def _settle_owed_cleanups(self) -> None:
+        """Removes what an earlier run could not, on each disk that is answering and has no card running on it."""
+        for disk in self._cleanups.disks():
+            if disk != LOCAL_ID and (disk in self._busy or not self._workers.has(disk) or not self._workers.available(disk)):
+                continue
+            settle_owed(self._cleanups, disk, self._files_on(disk))
 
     def _free_worker(self, candidates: list[str]) -> str | None:
         return next((worker_id for worker_id in candidates if worker_id not in self._busy and self._workers.available(worker_id)), None)
@@ -94,7 +113,7 @@ class JobQueue:
     def _recheck_away_workers(self) -> None:
         """Checks each away worker that a card waits for, once every RECHECK_SECONDS. Nothing is checked while nothing waits."""
         now = self._now()
-        waited_for = {waiting.waiting_worker for waiting in self._passes.queued() if waiting.waiting_worker}
+        waited_for = {waiting.waiting_worker for waiting in self._passes.queued() if waiting.waiting_worker} | set(self._cleanups.disks())
         for worker_id in sorted(waited_for):
             if worker_id in self._busy or not self._workers.has(worker_id) or self._workers.available(worker_id):
                 continue

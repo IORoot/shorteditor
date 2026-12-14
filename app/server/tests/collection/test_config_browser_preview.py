@@ -27,7 +27,7 @@ def test_valid_config_passes():
         ({"name": "  "}, "Name"),
         ({"input_folder": ""}, "Input folder"),
         ({"output_folder": ""}, "Output folder"),
-        ({"source_type": "ssh", "host": ""}, "host"),
+        ({"source_type": "worker", "worker_id": " "}, "worker"),
         ({"folder_template": "{bogus}"}, "Unknown token"),
         ({"folder_template": "{window:name}"}, "aren't supported"),
     ],
@@ -39,8 +39,8 @@ def test_invalid_configs_raise(overrides, message):
 
 @pytest.mark.full
 @pytest.mark.full
-def test_ssh_with_host_and_window_with_window_grouping_are_valid():
-    validate_config(config(source_type="ssh", host="nas"))
+def test_a_worker_source_with_a_worker_is_valid():
+    validate_config(config(source_type="worker", worker_id="ssh-mac"))
     with pytest.raises(ValueError, match="aren't supported"):
         validate_config(config(folder_template="{window:name}"))
 

@@ -3,10 +3,8 @@ import type { Collector, CollectorConfig } from '../lib/types';
 export function makeConfig(overrides: Partial<CollectorConfig> = {}): CollectorConfig {
   return {
     name: 'Coach Saturdays',
-    sourceType: 'ssh',
-    host: 'coach-nas',
-    user: 'andy',
-    keyPath: '~/.ssh/id_ed25519',
+    sourceType: 'worker',
+    workerId: 'ssh-mac',
     inputFolder: '/volume1/clips',
     outputFolder: '/Volumes/Edit/Collected',
     folderTemplate: '{date:YYYY-MM-DD}_{weekday}_{suffix}',
@@ -25,7 +23,7 @@ export function makeCollector(overrides: Partial<Collector> = {}): Collector {
     id: 1,
     name: 'Coach Saturdays',
     active: true,
-    source: 'ssh://coach-nas/volume1/clips',
+    source: 'worker://Mac/volume1/clips',
     transfer: 'move',
     config: makeConfig(),
     schedule: {

@@ -86,6 +86,11 @@ def channel_defaults(identifier: str) -> dict:
     return {}
 
 
+def _file(data: VideoData) -> str:
+    """The file Postiz gets: a worker batch's copy on the NAS, which this computer can read, else the video itself."""
+    return data.nas_path or data.path
+
+
 def _sha256(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as video:
@@ -155,7 +160,7 @@ class PostizExport:
         postiz, exports = ctx.postiz(), ctx.exports
         if postiz is None or exports is None:
             raise StageError("Postiz is not set up. Add the address and key in Settings")
-        sha = _sha256(data.path)
+        sha = _sha256(_file(data))
         earlier = exports.for_card(ctx.card_id)  # the newest record decides the path
         if earlier and earlier.status == "unclear":
             raise BlockedError("Postiz may already have this video. Check Postiz first", [TRY_AGAIN])  # choosing try again marks it checked
@@ -176,7 +181,7 @@ class PostizExport:
         record = exports.start(ctx.card_id, sha, caption)
         try:
             ctx.log("Uploading the video to Postiz")
-            media = postiz.upload(data.path)
+            media = postiz.upload(_file(data))
             upload_only = earlier is not None and earlier.status == "uploaded" and earlier.kind == "upload"  # an upload-only record stays upload-only, whatever the mode is now
             queue = not upload_only and settings.mode == "upload_and_queue"
             queues = queue and bool(settings.pipeline_id and settings.channels)
@@ -253,7 +258,7 @@ class PostizExport:
                        post_type=earlier.post_type, post_ids=post_ids, post_states=_states(wanted, done), **_cut(ctx))
         try:
             ctx.log("Uploading the video to Postiz")
-            media: Media = postiz.upload(data.path)
+            media: Media = postiz.upload(_file(data))
             exports.update(record, media_id=media.id)
             ctx.log(f"Uploaded as media {media.id}")
             if settings.folder_id:
