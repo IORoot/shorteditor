@@ -37,6 +37,7 @@ from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage
 from .production.picture_cache import PictureCache
+from .production.proxy_cache import ProxyCache
 from .production.worker_store import WorkerStore
 from .shared.errors import NotFoundError
 
@@ -97,7 +98,7 @@ def create_default_app() -> FastAPI:
 
     pictures = PictureCache(cache_dir)
     ssh_keys = SshKeySources(app_settings, data_dir)
-    production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir, ssh_key=ssh_keys.active_text)
+    production = build_production(db, output_root, library, pipeline.service, pictures, proxies=ProxyCache(os.path.join(cache_dir, "proxies")), ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir, ssh_key=ssh_keys.active_text)
 
     migrate_ssh_collectors(db, worker_store)  # the workers table exists now that production is built
 

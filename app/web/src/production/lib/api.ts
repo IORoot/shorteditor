@@ -149,6 +149,16 @@ export class ProductionApi extends HttpClient {
     return `${BASE}/passes/${passId}/clip?clip=${encodeURIComponent(clip)}`;
   }
 
+  /** Asks the card's worker to make the proxy and frame strip of every clip, so the timeline scrubs quickly. Answers the clips that are ready. */
+  openTimeline(passId: number): Promise<{ clips: string[] }> {
+    return this.send<{ clips: string[] }>(`${BASE}/passes/${passId}/timeline`, 'POST', {});
+  }
+
+  /** The strip of frames of one clip, one picture. */
+  stripUrl(passId: number, clip: string): string {
+    return `${BASE}/passes/${passId}/strip?clip=${encodeURIComponent(clip)}`;
+  }
+
   /** Replaces this clip's own trims on the card. An empty list keeps none. Answers the updated pass. */
   saveTrims(passId: number, clip: string, trims: { start: number; end: number }[]): Promise<Pass> {
     return this.send<Pass>(`${BASE}/passes/${passId}/trims`, 'PUT', { clip, trims });

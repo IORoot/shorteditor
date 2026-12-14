@@ -355,6 +355,12 @@ class StageSettingsSave(CamelModel):
     changes: dict[str, Any] = Field(default={}, max_length=50)  # the changed settings, by the schema's names
 
 
+class TimelineOpened(CamelModel):
+    """The clips of a card whose proxy and frame strip are ready."""
+
+    clips: list[str]
+
+
 class TrimsSave(CamelModel):
     clip: str = Field(min_length=1, max_length=260)
     trims: list[TrimBody] = Field(max_length=200)
