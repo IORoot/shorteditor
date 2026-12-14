@@ -35,6 +35,11 @@ export interface PostizTest {
   folders: number;
 }
 
+export interface BackupImport {
+  /** The copy of the database from before the import, in the backups folder. */
+  backupName: string;
+}
+
 export class SettingsApi extends HttpClient {
   aiKey(): Promise<AiKeyState> {
     return this.request<AiKeyState>(`${BASE}/ai`);
@@ -69,6 +74,20 @@ export class SettingsApi extends HttpClient {
 
   postizFolders(): Promise<PostizFolder[]> {
     return this.request<PostizFolder[]>(`${BASE}/postiz/folders`);
+  }
+
+  /** The database with the secret settings removed. */
+  exportBackup(): Promise<Blob> {
+    return this.file(`${BASE}/backup/export`);
+  }
+
+  /** Replaces the database with the file. The secret settings from before stay. */
+  importBackup(file: Blob): Promise<BackupImport> {
+    return this.request<BackupImport>(`${BASE}/backup/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
   }
 }
 

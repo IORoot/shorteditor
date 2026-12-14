@@ -41,6 +41,15 @@ export class HttpClient {
     }
   }
 
+  /** A file to download, such as a backup. */
+  protected async file(url: string): Promise<Blob> {
+    const response = await this.fetchImpl(url);
+    if (!response.ok) {
+      throw new ApiError(response.status, await this.errorMessage(response, url));
+    }
+    return response.blob();
+  }
+
   private async errorMessage(response: Response, url: string): Promise<string> {
     try {
       const body = (await response.json()) as { detail?: unknown };

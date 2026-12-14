@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
 
 const DEFAULT = 'nvidia/nemotron-3.5-super-vl';
@@ -12,6 +12,8 @@ function api(over: Record<string, unknown> = {}) {
     postiz: vi.fn().mockResolvedValue({ url: null, localUrl: null, keySet: false, keyHint: null }),
     savePostiz: vi.fn().mockResolvedValue({ url: 'https://postiz.example/api', localUrl: null, keySet: true, keyHint: '...9876' }),
     testPostiz: vi.fn().mockResolvedValue({ channels: [{ id: 'c1', name: 'London Parkour', identifier: 'instagram' }], folders: 4 }),
+    exportBackup: vi.fn().mockResolvedValue(new Blob(['database'])),
+    importBackup: vi.fn().mockResolvedValue({ backupName: 'short_editor-import-2026-12-14_101500000000.db' }),
     ...over,
   };
 }
@@ -109,6 +111,66 @@ describe('SettingsPage', () => {
       render(<SettingsPage api={a} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Postiz said 401');
+    });
+  });
+
+  describe('Backup', () => {
+    const file = () => new File(['SQLite format 3'], 'backup.db', { type: 'application/x-sqlite3' });
+
+    beforeEach(() => {
+      URL.createObjectURL = vi.fn(() => 'blob:backup');
+      URL.revokeObjectURL = vi.fn();
+    });
+
+    it('Export backup downloads the database copy the API returns', async () => {
+      const a = api();
+      const downloads: string[] = [];
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+      render(<SettingsPage api={a} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Export backup' }));
+      await waitFor(() => expect(a.exportBackup).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(downloads).toEqual(['short_editor-export.db']));
+      click.mockRestore();
+    });
+
+    it('Import backup asks first, and sends nothing when the user says no', async () => {
+      const a = api();
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      render(<SettingsPage api={a} />);
+      fireEvent.change(screen.getByLabelText('Backup file'), { target: { files: [file()] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Import backup' }));
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(a.importBackup).not.toHaveBeenCalled();
+      ask.mockRestore();
+    });
+
+    it('Import backup sends the chosen file once the user confirms, and names the copy kept from before', async () => {
+      const a = api();
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      render(<SettingsPage api={a} />);
+      const chosen = file();
+      fireEvent.change(screen.getByLabelText('Backup file'), { target: { files: [chosen] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Import backup' }));
+      await waitFor(() => expect(a.importBackup).toHaveBeenCalledWith(chosen));
+      expect(await screen.findByText(/short_editor-import-2026-12-14_101500000000\.db/)).toBeInTheDocument();
+      ask.mockRestore();
+    });
+
+    it('Import backup shows the refusal', async () => {
+      const a = api({ importBackup: vi.fn().mockRejectedValue(new Error('That file is not a database')) });
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      render(<SettingsPage api={a} />);
+      fireEvent.change(screen.getByLabelText('Backup file'), { target: { files: [file()] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Import backup' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That file is not a database');
+      ask.mockRestore();
+    });
+
+    it('Import backup is disabled until a file is chosen', async () => {
+      render(<SettingsPage api={api()} />);
+      expect(screen.getByRole('button', { name: 'Import backup' })).toBeDisabled();
     });
   });
 });

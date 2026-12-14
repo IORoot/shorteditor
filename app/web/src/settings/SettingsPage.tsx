@@ -3,10 +3,11 @@ import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type AiKeyState, type SettingsApi } from './lib/api';
+import { BackupSection } from './BackupSection';
 import { PostizSection } from './PostizSection';
 
 export interface SettingsPageProps {
-  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'postiz' | 'savePostiz' | 'testPostiz'>;
+  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'postiz' | 'savePostiz' | 'testPostiz' | 'exportBackup' | 'importBackup'>;
 }
 
 const DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl';
@@ -62,6 +63,7 @@ export function SettingsPage({ api }: SettingsPageProps) {
         </div>
       </SectionCard>
       <PostizSection api={api} />
+      <BackupSection api={api} />
     </main>
   );
 }

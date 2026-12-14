@@ -96,6 +96,24 @@ class Database:
         with self._lock:
             return self._conn.execute(sql, tuple(params)).fetchall()
 
+    def copy_to(self, path: str) -> None:
+        """Write a consistent copy of the whole database to a new file (SQLite's online backup)."""
+        with self._lock:
+            target = sqlite3.connect(path)
+            try:
+                self._conn.backup(target)
+            finally:
+                target.close()
+
+    def restore_from(self, path: str) -> None:
+        """Replace everything in this database with the contents of another SQLite file. The open connection stays valid."""
+        with self._lock:
+            source = sqlite3.connect(path)
+            try:
+                source.backup(self._conn)
+            finally:
+                source.close()
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

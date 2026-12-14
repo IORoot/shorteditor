@@ -14,6 +14,11 @@ def backup_name(now: datetime, image_sha: str) -> str:
     return f"short_editor-{now.strftime(_TIMESTAMP)}-{image_sha}.db"
 
 
+def import_backup_name(now: datetime) -> str:
+    """The copy kept before an import. Its name does not match the automatic pattern, so pruning ignores it."""
+    return f"short_editor-import-{now.strftime(_TIMESTAMP)}.db"
+
+
 def is_automatic(name: str) -> bool:
     return _AUTOMATIC.match(name) is not None
 

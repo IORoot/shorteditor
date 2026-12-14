@@ -28,6 +28,8 @@ from .collection.source_checker import LocalSourceChecker
 from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
 from .settings.app_settings import OPENROUTER_KEY, OPENROUTER_MODEL, AppSettings, build_settings_router
+from .settings.backup import build_backup_router
+from .production.repositories import PassRepository
 from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
@@ -110,6 +112,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
+    app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running())))
     ui_folder = os.environ.get("SHORT_EDITOR_UI")  # set in the image; unset in development, where Vite serves the UI
     if ui_folder:
         mount_ui(app, ui_folder)  # last, so API routes always win
