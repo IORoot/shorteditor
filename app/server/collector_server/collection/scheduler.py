@@ -83,6 +83,10 @@ class Scheduler:
         results.extend(self._poll(now))
         return results
 
+    def forget_watches(self) -> None:
+        """Drop what was seen of each source. Used after an import, when the collectors' ids may now mean other collectors."""
+        self._watching.clear()
+
     def watch_info(self, collector_id: int) -> WatchInfo | None:
         return self._watching.get(collector_id)
 

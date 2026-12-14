@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import os
 
 import pytest
@@ -54,7 +55,7 @@ def env(db, tmp_path, monkeypatch):
         registry.register(stage)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     runner = PassRunner(batches, passes, logs, registry, FakePipelines(), lambda: NOW, ai_key=lambda: "k")
-    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(registry), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     inbox = tmp_path / "in"
     inbox.mkdir()
     steps = [StageStep(key="scan"), StageStep(key="detect_action", settings={"paddingBefore": 0, "paddingAfter": 0}), StageStep(key="make")]

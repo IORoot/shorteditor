@@ -5,6 +5,8 @@ import re
 import sqlite3
 from datetime import datetime
 
+from .cleanup import remove_oldest
+
 KEEP_AUTOMATIC = 10
 _AUTOMATIC = re.compile(r"^short_editor-\d{4}-\d{2}-\d{2}_\d{12}-[A-Za-z0-9]+\.db$")
 _TIMESTAMP = "%Y-%m-%d_%H%M%S%f"  # fixed width, so names sort oldest to newest
@@ -41,6 +43,5 @@ def back_up_database(db_path: str, backups_dir: str, *, now: datetime, image_sha
 
 
 def _keep_newest_automatic(backups_dir: str) -> None:
-    automatic = sorted(name for name in os.listdir(backups_dir) if is_automatic(name))
-    for name in automatic[:-KEEP_AUTOMATIC]:
-        os.remove(os.path.join(backups_dir, name))
+    automatic = [os.path.join(backups_dir, name) for name in os.listdir(backups_dir) if is_automatic(name)]
+    remove_oldest(automatic, oldest_first=os.path.basename, keep_count=KEEP_AUTOMATIC)

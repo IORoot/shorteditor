@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,7 +23,7 @@ def card(db, tmp_path):
     inbox = tmp_path / "in"
     inbox.mkdir()
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
-    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     batch = service.create_batch(name="Coach", input_folder=str(inbox), pipeline_id=1, run_on="any", output_root=None)
     [pass_] = passes.for_batch(batch.id)
     scan = StageRun(key="scan_folder", title="Scan folder", status="done", started_at=NOW, finished_at=NOW, details={

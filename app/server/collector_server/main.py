@@ -43,7 +43,9 @@ OUTPUT_ENV = "SHORT_EDITOR_OUTPUT"
 SEED_DEMO_ENV = "SHORT_EDITOR_SEED_DEMO"  # on unless set to an off value; the container sets it off
 CACHE_ENV = "SHORT_EDITOR_CACHE"
 BACKUPS_ENV = "SHORT_EDITOR_BACKUPS"
-IMAGE_SHA_ENV = "SHORT_EDITOR_IMAGE_SHA"  # baked into the image at build time; development uses `dev`
+IMAGE_SHA_ENV = "SHORT_EDITOR_IMAGE_SHA"  # baked into the image at build time
+UI_ENV = "SHORT_EDITOR_UI"  # the built web app's folder; set in the image, unset in development where Vite serves the UI
+DEV_IMAGE_SHA = "dev"  # marks a development build with no image. Never a real commit sha: backups made here name it so
 _OFF_VALUES = {"0", "false", "no", "off"}
 
 
@@ -54,7 +56,7 @@ def create_default_app() -> FastAPI:
     backups_dir = os.environ.get(BACKUPS_ENV) or os.path.join(data_dir, "backups")
     seed_demo_on = os.environ.get(SEED_DEMO_ENV, "1").strip().lower() not in _OFF_VALUES
     clock = SystemClock()
-    back_up_database(db_path, backups_dir, now=clock.now(), image_sha=os.environ.get(IMAGE_SHA_ENV) or "dev")  # before the database is opened
+    back_up_database(db_path, backups_dir, now=clock.now(), image_sha=os.environ.get(IMAGE_SHA_ENV) or DEV_IMAGE_SHA)  # before the database is opened
     db = Database(db_path)
     collectors = CollectorRepository(db)
     runs = RunRepository(db)
@@ -81,6 +83,12 @@ def create_default_app() -> FastAPI:
     pictures = PictureCache(cache_dir)
     production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client)
 
+    def reload_state() -> None:
+        """What start-up sets up, run again after an import replaces the database."""
+        db.prepare()
+        production.prepare()
+        scheduler.forget_watches()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         production.queue.recover()  # nothing can still be running now; one server process only
@@ -104,16 +112,13 @@ def create_default_app() -> FastAPI:
             task.cancel()
 
     app = FastAPI(title="Short Editor", lifespan=lifespan)
-    app.state.cache_dir = cache_dir
-    app.state.pictures = pictures
-    app.state.backups_dir = backups_dir
     app.include_router(build_router(service, FolderBrowser(), run_service))
     app.include_router(pipeline.router)
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running())))
-    ui_folder = os.environ.get("SHORT_EDITOR_UI")  # set in the image; unset in development, where Vite serves the UI
+    app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running()), reload=reload_state))
+    ui_folder = os.environ.get(UI_ENV)
     if ui_folder:
         mount_ui(app, ui_folder)  # last, so API routes always win
     return app

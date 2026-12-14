@@ -35,6 +35,7 @@ class Production:
     router: APIRouter
     queue: JobQueue
     batch_watcher: BatchWatcher | None = None
+    prepare: Callable[[], None] = lambda: None  # brings the database up to date for production; run at start-up and after an import
 
     def tick(self) -> None:
         """Check the watches and start whatever can start."""
@@ -84,8 +85,12 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     labels = {"local": "This computer"}
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz, pictures=pictures)
-    converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
-    if converted:
-        logging.getLogger(__name__).info("converted %s watches into watching batches", converted)
+    def prepare() -> None:
+        ensure_schema(db)
+        converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
+        if converted:
+            logging.getLogger(__name__).info("converted %s watches into watching batches", converted)
+
+    prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
-    return Production(build_router(service, watcher.check), queue, watcher)
+    return Production(build_router(service, watcher.check), queue, watcher, prepare)

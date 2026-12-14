@@ -60,6 +60,7 @@ def build_backup_router(
     backups_dir: str,
     now: Callable[[], datetime],
     has_running_card: Callable[[], bool],
+    reload: Callable[[], None],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/settings/backup", tags=["settings"])
 
@@ -89,6 +90,7 @@ def build_backup_router(
             os.makedirs(backups_dir, exist_ok=True)
             db.copy_to(os.path.join(backups_dir, copy_name))
             db.restore_from(staged)
+            reload()  # the imported file may be from an older install: bring it up to date and reset what was seen before
             for key, value in kept.items():
                 settings.put(key, value)  # the secrets from before the import win; None removes one the file brought in
         return ImportResult(backup_name=copy_name)

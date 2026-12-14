@@ -70,6 +70,10 @@ class Database:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self.prepare()
+
+    def prepare(self) -> None:
+        """Create any missing table and add any missing column. Run at start-up and again after an import brings in older data."""
         with self._lock:
             self._conn.executescript(_SCHEMA)
             self._migrate()

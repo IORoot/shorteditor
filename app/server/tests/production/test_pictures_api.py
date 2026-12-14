@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from collector_server.main import create_default_app
+from collector_server.production import picture_cache
 from collector_server.shared.ffmpeg import _binary
 from tests.production.helpers import requires_ffmpeg
 
@@ -80,15 +81,9 @@ def test_the_cache_folder_stays_under_its_limit_as_pictures_pile_up(tmp_path, mo
     first = client.get(f"/api/production/batches/{batch_ids[0]}/thumbnail")
     assert first.status_code == 200
     one_picture = max(len(first.content), 1)
-    app = client.app
-    app.state.pictures.limit_bytes = int(one_picture * 2.5)  # room for about two pictures
+    monkeypatch.setattr(picture_cache, "CACHE_LIMIT_BYTES", int(one_picture * 2.5))  # room for about two pictures
+    client = TestClient(create_default_app())  # a restart reads the smaller limit
     for batch_id in batch_ids:
         assert client.get(f"/api/production/batches/{batch_id}/thumbnail").status_code == 200
     total = sum(entry.stat().st_size for entry in cache.iterdir() if entry.name.endswith(".jpg"))
-    assert 0 < total <= app.state.pictures.limit_bytes
-
-
-def test_the_cache_limit_is_read_from_the_app_so_it_can_be_checked(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHORT_EDITOR_DB", str(tmp_path / "app.db"))
-    app = create_default_app()
-    assert app.state.pictures.limit_bytes > 0
+    assert 0 < total <= int(one_picture * 2.5)

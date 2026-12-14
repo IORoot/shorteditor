@@ -31,8 +31,8 @@ from .stages.scan_folder import ScanFolder, ScanSettings
 from .stages.postiz_export import post_blocker, replaceable_posts
 from .start_points import start_points
 from .validation import build_settings
+from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
 from .thumbnail import clip_length, first_clip, make_thumbnail
-from .picture_cache import PictureCache
 
 _WITH_STAGE = {"running", "blocked", "failed"}
 
@@ -88,7 +88,7 @@ class ProductionService:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, library: StageLibrary, pipelines: PipelineSource,
                  now: Callable[[], str], default_output_root: str, worker_ids: list[str], worker_labels: dict[str, str] | None = None,
                  runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time,
-                 postiz: Callable[[], PostizClient | None] = lambda: None, pictures: PictureCache | None = None) -> None:
+                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache) -> None:
         self._clock = clock  # epoch seconds, for how long a new folder has been quiet
         self._postiz = postiz  # the Postiz connection from Settings, read when a repost's confirmation is built
         self._batches, self._passes, self._logs, self._library, self._pipelines, self._now = batches, passes, logs, library, pipelines, now
@@ -96,7 +96,7 @@ class ProductionService:
         self._exports = exports or ExportRepository(passes.db, now)
         self._default_root, self._workers, self._labels = default_output_root, worker_ids, worker_labels or {}
         self._lock = threading.RLock()  # two clicks at once must not make two passes
-        self._pictures = pictures if pictures is not None else PictureCache(os.path.join(default_output_root, ".cache"))
+        self._pictures = pictures
 
     def exports(self) -> list[ExportRecord]:
         return self._exports.list_all()
@@ -126,11 +126,12 @@ class ProductionService:
     def thumbnail_path(self, batch_id: int) -> str | None:
         """A still from the first clip of a batch, from the picture cache. None when the clip cannot be read: the caller shows the placeholder."""
         batch = self._need_batch(batch_id)
-        return self._first_clip_picture(batch, batch.input_folder, {}, family="batch", variant=str(batch.id))
+        return self._first_clip_picture(batch, batch.input_folder, {}, PictureSpec(BATCH, str(batch.id)))
 
     def still_path(self, pass_id: int, clip: str, at: float) -> str | None:
         """A picture of one clip of the card at a time in it, from the picture cache. Only clips the scan found are allowed.
-        None when the clip cannot be read: the caller shows the placeholder."""
+        A clip that is no longer in the card's folder (moved, renamed or off the share) gets the newest still cached for it,
+        or None when there is none: the caller then shows the placeholder. Deliberate: a missing clip is not an error."""
         card = self._need_pass(pass_id)
         batch = self._need_batch(card.batch_id)
         found = self._scanned_clip(card, clip)
@@ -138,7 +139,7 @@ class ProductionService:
             raise InvalidInputError(f"{clip} is {found['length']:.1f} s long. Pick a time inside it")
         folder = card.folder or batch.input_folder
         source = stills.find_clip(folder, clip)
-        return self._pictures.picture(path=os.path.join(folder, clip), family="still", variant=f"{at:.3f}", source=source,
+        return self._pictures.picture(path=os.path.join(folder, clip), spec=PictureSpec(STILL, f"{at:.3f}"), source=source,
                                       make=lambda target: stills.make_still(source, at, target))
 
     def clip_path(self, pass_id: int, clip: str) -> str:
@@ -279,14 +280,14 @@ class ProductionService:
         """A still from the first clip in the card's own folder, from the picture cache. None when the clip cannot be read."""
         card = self._need_pass(pass_id)
         batch = self._need_batch(card.batch_id)
-        return self._first_clip_picture(batch, card.folder or batch.input_folder, card.overrides.get("scan_folder", {}), family="card", variant=str(card.id))
+        return self._first_clip_picture(batch, card.folder or batch.input_folder, card.overrides.get("scan_folder", {}), PictureSpec(CARD, str(card.id)))
 
-    def _first_clip_picture(self, batch: Batch, folder: str, own: dict, *, family: str, variant: str) -> str | None:
+    def _first_clip_picture(self, batch: Batch, folder: str, own: dict, spec: PictureSpec) -> str | None:
         """The picture of the first clip the scan would keep in this folder. It is cached under the folder's path, so it still
         shows when the folder cannot be reached. A reachable folder with no clip in it is a 404, unless a picture is cached
         for that folder, in which case the cached picture is returned, as the spec says."""
         clip = self._first_scanned_clip(batch, folder, own)
-        picture = self._pictures.picture(path=folder, family=family, variant=variant, source=clip, make=lambda target: make_thumbnail(clip, target))
+        picture = self._pictures.picture(path=folder, spec=spec, source=clip, make=lambda target: make_thumbnail(clip, target))
         if picture is None and clip is None and os.path.isdir(folder):
             raise NotFoundError("There is no clip in this folder yet")
         return picture

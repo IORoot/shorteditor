@@ -146,3 +146,20 @@ def test_import_is_refused_while_a_card_is_running(tmp_path, monkeypatch):
     assert response.status_code == 409
     assert collector_names(client) == before
     assert copies_from_imports(tmp_path / "here") == []
+
+
+def an_export_from_before_the_newer_columns(monkeypatch, folder) -> bytes:
+    """An export from an older install, whose collectors table lacks columns added since."""
+    path = write(folder / "older.db", export_from(start(monkeypatch, folder, seed=True)))
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("ALTER TABLE collectors DROP COLUMN ssh_host")
+        conn.execute("ALTER TABLE collectors DROP COLUMN group_by")
+        conn.commit()
+    return path.read_bytes()
+
+
+def test_an_import_from_an_older_install_works_without_a_restart(tmp_path, monkeypatch):
+    older = an_export_from_before_the_newer_columns(monkeypatch, tmp_path / "older")
+    client = start(monkeypatch, tmp_path / "here", seed=False)
+    assert client.post(IMPORT, content=older, headers=OCTET).status_code == 200
+    assert "Coach Saturdays" in collector_names(client)

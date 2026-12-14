@@ -1,6 +1,6 @@
 import os
 
-from collector_server.production.picture_cache import PictureCache
+from collector_server.production.picture_cache import STILL, PictureCache, PictureSpec
 
 
 def _writes(size: int):
@@ -14,7 +14,7 @@ def _writes(size: int):
 
 
 def _picture(cache, clip, make, *, source="readable"):
-    return cache.picture(path=str(clip), family="still", variant="1.000", source=str(clip) if source == "readable" else None, make=make)
+    return cache.picture(path=str(clip), spec=PictureSpec(STILL, "1.000"), source=str(clip) if source == "readable" else None, make=make)
 
 
 def test_the_same_clip_gives_the_same_picture_and_a_changed_clip_gives_a_new_one(tmp_path):
@@ -47,8 +47,7 @@ def test_an_unreadable_clip_gets_the_cached_picture_for_its_path_or_nothing(tmp_
 
 
 def test_the_cache_is_trimmed_by_age_to_stay_under_its_limit(tmp_path):
-    cache = PictureCache(str(tmp_path / "cache"))
-    cache.limit_bytes = 2500
+    cache = PictureCache(str(tmp_path / "cache"), limit_bytes=2500)
     newest = None
     for index in range(4):
         clip = tmp_path / f"clip-{index}.mp4"

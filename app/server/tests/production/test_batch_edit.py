@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import pytest
 
 from collector_server.production.builtin import build_registry
@@ -22,7 +23,7 @@ def parts(db, tmp_path):
     ((inbox / "class-1") / "a.mp4").write_bytes(b"x")
     pipelines = FakePipelines({1: PipelineRef(id=1, name="Join", enabled=True, steps=STEPS), 2: PipelineRef(id=2, name="Other", enabled=True, steps=STEPS), 3: PipelineRef(id=3, name="Off", enabled=False, steps=STEPS)})
     passes = PassRepository(db)
-    service = ProductionService(BatchRepository(db), passes, LogRepository(db), StageLibrary(build_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local", "studio"])
+    service = ProductionService(BatchRepository(db), passes, LogRepository(db), StageLibrary(build_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local", "studio"], pictures=PictureCache(str(tmp_path / "cache")))
     batch = service.create_batch("Coach", str(inbox), 1, "any", None)
     return service, passes, batch
 

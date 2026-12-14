@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -32,7 +33,7 @@ def world(db, tmp_path):
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     pipelines = FakePipelines()
     put(pipelines, 1)
-    service = ProductionService(batches, passes, logs, StageLibrary(fake_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local"])
+    service = ProductionService(batches, passes, logs, StageLibrary(fake_registry()), pipelines, lambda: NOW, str(tmp_path / "out"), ["local"], pictures=PictureCache(str(tmp_path / "cache")))
     runner = PassRunner(batches, passes, logs, fake_registry(), pipelines, lambda: NOW)
     return {"service": service, "passes": passes, "batches": batches, "pipelines": pipelines, "runner": runner,
             "inbox": inbox, "parent": parent, "usage": ProductionUsage(batches, passes)}

@@ -1,3 +1,4 @@
+from collector_server.production.picture_cache import PictureCache
 import os
 import threading
 
@@ -25,7 +26,7 @@ DATE = r"^\d{4}-\d{2}-\d{2}_.+$"
 def world(db, tmp_path):
     ensure_schema(db)
     batches, passes = BatchRepository(db), PassRepository(db)
-    service = ProductionService(batches, passes, LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local", "studio"])
+    service = ProductionService(batches, passes, LogRepository(db), StageLibrary(build_registry()), FakePipelines(), lambda: NOW, str(tmp_path / "out"), ["local", "studio"], pictures=PictureCache(str(tmp_path / "cache")))
     parent = tmp_path / "collected"
     parent.mkdir()
 
