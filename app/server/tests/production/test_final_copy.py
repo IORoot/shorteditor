@@ -6,6 +6,8 @@ from collector_server.production.final_copy import final_video_path, remove_batc
 from collector_server.production.runner import PassRunner
 from collector_server.production.stage_api import StageStep
 from collector_server.shared.worker import LocalWorker, WorkerUnreachable
+from collector_server.production.pieces import VideoData
+from tests.production.helpers import FakeStage
 from tests.production.test_runner import NOW, env_with
 from tests.production.test_worker_waiting import Stage
 
@@ -64,6 +66,51 @@ def test_a_worker_lost_during_the_copy_waits_and_the_copy_is_made_when_it_return
     env.runner.run(queued.id, MacWorker())
     done = env.passes.get(queued.id)
     assert done.status == "review" and open(done.output.nas_path).read() == "video"
+
+
+def test_a_worker_lost_during_the_copy_does_not_render_again(db, tmp_path):
+    env, queued, batch = bound_env(db, tmp_path)
+    stage = env.runner._registry.get("first")
+    env.runner.run(queued.id, MacWorker(away_for_copy=True))
+    waiting = env.passes.get(queued.id)
+    assert [(row.key, row.status) for row in waiting.stages] == [("first", "done")]  # the finished render is kept
+    env.runner.run(queued.id, MacWorker())
+    assert stage.calls == 1
+    assert env.passes.get(queued.id).status == "review"
+
+
+class SeesNas(FakeStage):
+    """An export stage that records the copy on the NAS it is handed."""
+
+    export = True
+
+    def __init__(self):
+        super().__init__("export", "Export", {"video": "video"}, "last")
+        self.seen = None
+
+    def run(self, data, settings, ctx):
+        self.seen = (data.nas_path, data.nas_path is not None and os.path.exists(data.nas_path))
+        return data
+
+
+def test_the_copy_is_on_the_nas_before_an_export_stage_runs(db, tmp_path):
+    env = env_with(db, tmp_path, Stage("first", tmp_path), SeesNas())
+    env.nas = tmp_path / "nas"
+    env.runner = PassRunner(env.batches, env.passes, env.logs, env.runner._registry, env.runner._pipelines, lambda: NOW, final_root=str(env.nas))
+    batch = env.batches.create("Coach", str(env.inbox), None, [StageStep(key="first", settings={}), StageStep(key="export", settings={})], "mac", str(tmp_path / "out"), NOW)
+    queued = env.passes.create(batch.id, NOW)
+    env.runner.run(queued.id, MacWorker())
+    export = env.runner._registry.get("export")
+    assert export.seen == (final_video_path(str(env.nas), batch.id, queued.number, "first.mp4"), True)
+    assert env.passes.get(queued.id).status == "approved"
+
+
+def test_a_worker_batch_without_a_nas_folder_fails_instead_of_finishing(db, tmp_path):
+    env, queued, batch = bound_env(db, tmp_path)
+    env.runner._final_root = None
+    env.runner.run(queued.id, MacWorker())
+    failed = env.passes.get(queued.id)
+    assert failed.status == "failed" and "NAS" in failed.error
 
 
 def test_the_nas_copy_goes_when_the_batch_is_deleted(tmp_path):

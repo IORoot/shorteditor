@@ -15,7 +15,7 @@ export interface NewBatchDialogProps {
   onCreateMany: (form: ManyForm) => void;
   onClose: () => void;
   browse: (path?: string) => Promise<BrowseResult>;
-  previewFolders: (parentFolder: string, pattern: string, outputRoot?: string) => Promise<FolderPreview>;
+  previewFolders: (parentFolder: string, pattern: string, outputRoot?: string, runOn?: string) => Promise<FolderPreview>;
   /** What the form starts with: a copy of a batch being duplicated. Left out for a new batch. */
   initial?: ManyForm;
   /** The name of the batch being duplicated. */
@@ -26,7 +26,7 @@ export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, e
   const [many, setMany] = useState<ManyForm>(() => initial ?? defaultManyForm());
   const watchingNow = many.watching;
   const ignoring = ignoresSubfolders(many);
-  const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring);
+  const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring, many.runOn === 'any' ? '' : many.runOn);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {

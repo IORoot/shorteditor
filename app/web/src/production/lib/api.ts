@@ -103,8 +103,9 @@ export class ProductionApi extends HttpClient {
     return this.request<PipelineChoice[]>(`${BASE}/pipelines`);
   }
 
-  previewFolders(parentFolder: string, pattern: string, outputRoot?: string): Promise<FolderPreview> {
-    return this.send<FolderPreview>(`${BASE}/folders/preview`, 'POST', outputRoot ? { parentFolder, pattern, outputRoot } : { parentFolder, pattern });
+  /** `runOn` names the worker whose disk holds the folders; leave it out for this computer's disk. */
+  previewFolders(parentFolder: string, pattern: string, outputRoot?: string, runOn?: string): Promise<FolderPreview> {
+    return this.send<FolderPreview>(`${BASE}/folders/preview`, 'POST', { parentFolder, pattern, ...(outputRoot ? { outputRoot } : {}), ...(runOn ? { runOn } : {}) });
   }
 
   createBatches(body: BulkCreate): Promise<BulkResult> {
