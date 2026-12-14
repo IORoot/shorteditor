@@ -98,6 +98,7 @@ The CI checks can be skipped or narrowed when the user wants a quick image.
 
 **Start-up backup**
 - Before the database is opened, if it exists, it is copied into the backups folder as `short_editor-<date>-<image sha>.db`. Only the newest 10 automatic backups are kept. The image sha comes from a build argument baked into the image; development uses `dev`.
+- The date part is a timestamp with microseconds, not just the day, so several starts on one day do not overwrite each other. This is a deliberate deviation from the day-only name in the user stories.
 - The copy uses SQLite's online backup so it is consistent.
 
 **Backup export and import**
@@ -152,5 +153,6 @@ The CI checks can be skipped or narrowed when the user wants a quick image.
 ## Further Notes
 
 - The untracked empty `short_editor.db` at the repo root is left alone; the user can delete it.
+- The push trigger that issue #97 gave `checks.yml` was removed on purpose. `checks.yml` now runs on pull requests and when the Docker workflow calls it, so a push to `master` runs the checks only through the Docker workflow, which gates the build on them.
 - Containers often can't resolve `.local` names; anything that needs to reach the Mac uses a LAN IP or Tailscale address.
 - Postiz has a LAN URL setting today. From the NAS, the LAN URL should still be right, but the setup guide reminds the user to press Test in Settings after the move.

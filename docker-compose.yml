@@ -5,6 +5,10 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    environment:
+      # The database and output folder live in the data folder, so an update never touches them.
+      SHORT_EDITOR_DB: /data/short_editor.db
+      SHORT_EDITOR_OUTPUT: /data/production_output
     volumes:
       # NAS folder holding the database, output, cache and backups.
       - type: bind

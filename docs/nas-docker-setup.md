@@ -66,7 +66,7 @@ SHORT_EDITOR_DATA_DIR=<nas-data-folder>
 SHORT_EDITOR_CLIPS_DIR=<nas-clips-folder>
 ```
 
-These are the only two values to set. The container paths (`/data`, `/Volumes/Data`) and the app's own settings (database, output, cache, backups, demo seed) are already set in the image, so they don't go in `.env`.
+These are the only two values to set. The container paths (`/data`, `/Volumes/Data`), the database and output paths, and the app's own settings (cache, backups, demo seed) are already set in the compose file or the image, so they don't go in `.env`.
 
 Copy `docker-compose.yml` from the repo into `<compose-folder>`.
 
