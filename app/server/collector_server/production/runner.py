@@ -4,12 +4,14 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import traceback
 from collections.abc import Callable
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from .log_sink import LogSink
 from .models import Batch, Pass
+from .final_copy import fetch_file, final_video_path
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
 from .pieces import VideoData
 from .registry import StageRegistry
@@ -167,7 +169,8 @@ class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
                  ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL, postiz: Callable[[], PostizClient | None] = lambda: None,
-                 exports: ExportStore | None = None) -> None:
+                 exports: ExportStore | None = None, final_root: str | None = None) -> None:
+        self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
         self._batches, self._passes, self._logs, self._registry, self._pipelines, self._now = batches, passes, logs, registry, pipelines, now
         self._ai_key = ai_key  # read at the start of each pass, so a key saved in Settings is used by the next pass
         self._ai_model = ai_model
@@ -189,6 +192,7 @@ class PassRunner:
         ffmpeg = LogSink(self._logs, pass_id, "ffmpeg", self._now, batch=_FFMPEG_BATCH, keep=_FFMPEG_LINES_KEPT)
         root = output_dir = work_dir = made_dir = None
         files: Files = LOCAL_FILES  # the disk the batch's files are on: its worker's when the batch is tied to one
+        copying = False  # true while the final video is copied to the NAS
         try:
             batch = self._batches.get(claimed.batch_id)
             if batch is None:
@@ -210,6 +214,10 @@ class PassRunner:
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))
             video = self._execute(claimed, steps, ctx, resume or 0)
+            if bound and self._final_root:
+                copying = True
+                video = self._copy_final(batch, claimed, video, worker, files, pipeline)
+                copying = False
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
                 self._discard(root, made_dir, files)  # changed while it ran: the result is not valid, so it is not kept
@@ -226,7 +234,7 @@ class PassRunner:
         except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
             pipeline(f"Waiting for the worker: {away}")
             self._discard_if_deleted(pass_id, root, made_dir, files)
-            self._wait_for_worker(pass_id, worker.id)
+            self._wait_for_worker(pass_id, worker.id, redo_last=copying)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
             self._discard_if_deleted(pass_id, root, made_dir, files)
@@ -290,12 +298,26 @@ class PassRunner:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
 
-    def _wait_for_worker(self, pass_id: int, worker_id: str) -> None:
+    def _copy_final(self, batch: Batch, card: Pass, video: VideoData, worker: Worker, files: Files, pipeline: LogSink) -> VideoData:
+        """Copies the finished video from the worker into the NAS data folder and checks it against the worker's file size.
+        The worker keeps its own copy. A copy of the wrong size is removed and fails the card, so it is not marked done."""
+        try:
+            expected = files.size(video.path)
+        except OSError as error:
+            raise StageError(f"The final video cannot be read on the worker: {getattr(error, 'strerror', None) or error}") from error
+        target = final_video_path(self._final_root or "", batch.id, card.number, os.path.basename(video.path))
+        pipeline("Copying the final video to the NAS")
+        shutil.rmtree(os.path.dirname(target), ignore_errors=True)  # an earlier run's copy, possibly under another name
+        fetch_file(worker, video.path, target, expected)
+        pipeline(f"Final video copied to the NAS ({expected} bytes)")
+        return video.model_copy(update={"nas_path": target})
+
+    def _wait_for_worker(self, pass_id: int, worker_id: str, redo_last: bool = False) -> None:
         """Puts the card back in the queue, waiting for its worker. When the worker answers, the card starts again from the stage
         that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full."""
         current = self._passes.get(pass_id)
         stages = [row.model_dump(mode="json") for row in current.stages] if current is not None else []
-        if stages and stages[-1]["status"] != "done":
+        if stages and (redo_last or stages[-1]["status"] != "done"):  # a lost copy runs the last stage again, which makes the video it copies
             stages = stages[:-1]
         self._passes.update(pass_id, only_if_status="running", status="queued", stages=stages, resume_at=len(stages), waiting_worker=worker_id, error=None, finished_at=None)
 
