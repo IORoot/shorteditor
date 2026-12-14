@@ -24,6 +24,7 @@ export interface SourceSectionProps {
 export function SourceSection({ config, onChange, onBrowseInput, workers = workersApi }: SourceSectionProps) {
   const set = (patch: Partial<CollectorConfig>) => onChange({ ...config, ...patch });
   const isWorker = config.sourceType === 'worker';
+  const needsWorker = isWorker && config.workerId === NO_WORKER;
   const [list, setList] = useState<WorkerRecord[]>([]);
   useEffect(() => {
     if (!isWorker) return;
@@ -47,8 +48,8 @@ export function SourceSection({ config, onChange, onBrowseInput, workers = worke
         value={config.inputFolder}
         onChange={(inputFolder) => set({ inputFolder })}
         onBrowse={onBrowseInput}
-        browseDisabled={isWorker}
-        helper={isWorker ? 'Browsing a worker’s folders is not available yet. Type the path on the worker.' : undefined}
+        browseDisabled={needsWorker}
+        helper={needsWorker ? 'Choose a worker to browse its folders, or type the path on the worker.' : undefined}
       />
       <p className="text-caption text-text-3">Checked before every run. If the folder is unreachable, the run fails and nothing is touched.</p>
     </SectionCard>

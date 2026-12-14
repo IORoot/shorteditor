@@ -68,6 +68,13 @@ describe('ApiClient', () => {
     expect(fetchImpl.mock.calls[1][0]).toBe('/api/fs/browse');
   });
 
+  it('browses a worker by its id, with an encoded path', { tags: ['full'] }, async () => {
+    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({ path: '/', parent: null, entries: [] })));
+    const client = new ApiClient(fetchImpl);
+    await client.browseWorker('ssh-mac', '/My Clips');
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/workers/ssh-mac/fs/browse?path=%2FMy%20Clips');
+  });
+
   it('falls back to a generic message when the error body is not JSON', { tags: ['full'] }, async () => {
     const client = new ApiClient(vi.fn().mockResolvedValue(new Response('oops', { status: 500 })));
     await expect(client.listCollectors()).rejects.toThrow('failed with 500');

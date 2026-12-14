@@ -25,6 +25,7 @@ from .collection.source_probe import PlannerProbe
 from .collection.seed import seed_demo
 from .collection.ssh_migration import migrate_ssh_collectors
 from .collection.service import CollectorService
+from .collection.worker_browser import WorkerFolderBrowser
 from .collection.source_checker import LocalSourceChecker
 from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
@@ -35,7 +36,7 @@ from .production.repositories import PassRepository
 from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
-from .production.wiring import build_library, build_production, build_usage
+from .production.wiring import build_library, build_production, build_usage, build_worker_for
 from .production.picture_cache import PictureCache
 from .production.worker_store import WorkerStore
 from .shared.errors import NotFoundError
@@ -131,7 +132,8 @@ def create_default_app() -> FastAPI:
             task.cancel()
 
     app = FastAPI(title="Short Editor", lifespan=lifespan)
-    app.include_router(build_router(service, FolderBrowser(), run_service))
+    build_worker = build_worker_for(worker_store, known_hosts=os.path.join(data_dir, "ssh_known_hosts"), ssh_key=ssh_keys.active_text)  # the same connection the production queue uses
+    app.include_router(build_router(service, FolderBrowser(), run_service, WorkerFolderBrowser(lambda worker_id: build_worker(worker_store.get(worker_id)))))
     app.include_router(pipeline.router)
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
