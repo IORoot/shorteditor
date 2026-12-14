@@ -59,8 +59,9 @@ jobs:
 
   build:
     needs: [decide, checks]
-    # Runs when checks passed, or were skipped on purpose ([skip tests] or suites set to none).
-    if: ${{ always() && contains(fromJSON('["success","skipped"]'), needs.checks.result) }}
+    # Runs only when decide succeeded and checks passed, or were skipped on purpose ([skip tests] or suites set to none).
+    # No always(): a failed or skipped decide must not let the build run unchecked.
+    if: ${{ needs.decide.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.checks.result) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
