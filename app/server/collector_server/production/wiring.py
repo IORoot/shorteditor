@@ -102,8 +102,8 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     exports = ExportRepository(db, _now)
     store = WorkerStore(db, now=_now)
     known_hosts = os.path.join(data_dir, "ssh_known_hosts") if data_dir else None
-    workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key))
     checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda: ssh_key() is not None)
+    workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers)
     def prepare() -> None:

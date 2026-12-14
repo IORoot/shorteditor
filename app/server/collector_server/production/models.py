@@ -76,6 +76,7 @@ class Pass(CamelModel):
     stages: list[StageRun] = []  # each stage this pass has reached, with its start and end
     pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
+    waiting_worker: str | None = None  # the SSH worker a queued card is waiting for, while that worker cannot be reached
     error: str | None = None
     output: VideoData | None = None
     created_at: str

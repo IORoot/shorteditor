@@ -124,11 +124,11 @@ def test_a_worker_added_while_the_queue_runs_is_used_without_a_restart(env):
     queue.wait_idle()
 
 
-def test_a_removed_worker_is_not_used_and_its_pinned_batch_keeps_waiting(env):
+def test_a_removed_worker_is_not_used_and_its_pinned_card_says_it_needs_a_new_worker(env):
     store, queue_for, add, _, passes = env
     mac_id = store.add(mac("Going")).id
     store.remove(mac_id)
     queue = queue_for()
     pinned = add(run_on=mac_id)
     assert queue.tick() == []
-    assert passes.get(pinned).status == "queued"
+    assert passes.get(pinned).status == "blocked" and "removed" in passes.get(pinned).blocked_reason

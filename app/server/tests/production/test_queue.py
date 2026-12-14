@@ -123,12 +123,12 @@ def test_a_batch_pinned_to_a_worker_waits_for_that_worker(env):
 
 @pytest.mark.full
 @pytest.mark.full
-def test_pass_for_an_unknown_worker_stays_queued(env):
+def test_pass_for_an_unknown_worker_is_blocked_and_says_so(env):
     build, add, _, passes = env
     queue = build("local")
     ghost = add(run_on="ghost")
     assert queue.tick() == []
-    assert passes.get(ghost).status == "queued"
+    assert passes.get(ghost).status == "blocked" and "removed" in passes.get(ghost).blocked_reason
 
 
 @pytest.mark.full

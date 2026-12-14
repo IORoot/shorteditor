@@ -11,7 +11,7 @@ from pydantic import Field
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
-from collector_server.shared.worker import Worker
+from collector_server.shared.worker import CHECK_OK, Worker
 from datetime import datetime, timezone
 
 LOCAL_ID = "local"  # This computer: always listed, never removed
@@ -152,17 +152,24 @@ class WorkerDirectory(Protocol):
 
 
 class WorkerRoster(WorkerDirectory, Protocol):
-    """What the queue needs: which workers a "Run on" choice may use, in order, and the worker to run on."""
+    """What the queue needs: which workers a "Run on" choice may use, in order, the worker to run on, and whether it is there."""
 
     def candidates(self, run_on: str) -> list[str]: ...
     def worker(self, worker_id: str) -> Worker: ...
+    def available(self, worker_id: str) -> bool: ...  # False while its last check or connection failed
+    def checked_at(self, worker_id: str) -> str | None: ...
+    def check(self, worker_id: str) -> None: ...  # one check now; available() then reports what it found
+
+
+class _Checker(Protocol):
+    def check(self, worker_id: str) -> object: ...
 
 
 class StoredWorkers:
     """The workers in the store, read on every call, so an edit applies at once without a restart."""
 
-    def __init__(self, store: WorkerStore, build: Callable[[WorkerRecord], Worker]) -> None:
-        self._store, self._build = store, build
+    def __init__(self, store: WorkerStore, build: Callable[[WorkerRecord], Worker], checker: _Checker | None = None) -> None:
+        self._store, self._build, self._checker = store, build, checker
 
     def ids(self) -> list[str]:
         return [record.id for record in self._store.list()]
@@ -181,6 +188,17 @@ class StoredWorkers:
 
     def worker(self, worker_id: str) -> Worker:
         return self._build(self._store.get(worker_id))
+
+    def available(self, worker_id: str) -> bool:
+        """False while the last check or connection to the worker failed. A worker never checked is tried."""
+        return self._store.get(worker_id).last_check_result in (None, CHECK_OK)
+
+    def checked_at(self, worker_id: str) -> str | None:
+        return self._store.get(worker_id).last_checked_at
+
+    def check(self, worker_id: str) -> None:
+        if self._checker is not None:
+            self._checker.check(worker_id)
 
 
 class FixedWorkers:
@@ -205,6 +223,15 @@ class FixedWorkers:
 
     def worker(self, worker_id: str) -> Worker:
         return self._workers[worker_id]
+
+    def available(self, worker_id: str) -> bool:
+        return True
+
+    def checked_at(self, worker_id: str) -> str | None:
+        return None
+
+    def check(self, worker_id: str) -> None:
+        return None
 
 
 class ListedWorkers:
