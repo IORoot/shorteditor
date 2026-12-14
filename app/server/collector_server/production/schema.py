@@ -66,6 +66,20 @@ CREATE TABLE IF NOT EXISTS production_exports (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS production_workers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    addresses TEXT NOT NULL DEFAULT '[]',
+    ssh_user TEXT NOT NULL DEFAULT '',
+    port INTEGER NOT NULL DEFAULT 22,
+    ffmpeg_path TEXT NOT NULL DEFAULT '',
+    ffprobe_path TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    last_address TEXT,
+    last_checked_at TEXT,
+    last_check_result TEXT
+);
 CREATE TABLE IF NOT EXISTS production_batch_seen (
     batch_id INTEGER NOT NULL REFERENCES production_batches(id) ON DELETE CASCADE,
     folder TEXT NOT NULL,
@@ -109,6 +123,7 @@ def ensure_schema(db: Database) -> None:
         if statement.strip():
             db.execute(statement)
     ensure_watch_schema(db)
+    db.execute("INSERT OR IGNORE INTO production_workers (id, name, kind) VALUES ('local', 'This computer', 'local')")  # This computer is always there
     for table, columns in _NEW_COLUMNS.items():
         present = _columns(db, table)
         for name, ddl in columns.items():

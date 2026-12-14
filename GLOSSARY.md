@@ -39,3 +39,5 @@
 **Placeholder**: the "Clip not available" image shown when a picture cannot be made or found in the picture cache because the clip cannot be read. Sent with no-store so it is not cached.
 
 **Data folder**: the one folder that holds everything that must survive an update: the database, the output folder, the picture cache and the backups. In the container it is mounted at `/data`.
+
+**Worker**: a machine that runs a batch's FFmpeg work. *This computer* is the worker on the NAS, always listed and never removed. An *SSH worker* is another machine reached over SSH (the Mac). "Run on: any" means the SSH workers in the order the user lists them, and never This computer by itself. Not the same as the worker process in the Python code, which runs one command.

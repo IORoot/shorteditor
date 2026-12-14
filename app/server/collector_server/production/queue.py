@@ -7,6 +7,7 @@ from typing import Protocol
 from .output_paths import output_paths, remove_inside
 from .repositories import BatchRepository, PassRepository
 from collector_server.shared.worker import Worker
+from .worker_store import FixedWorkers, WorkerRoster
 
 
 class _Runner(Protocol):
@@ -16,8 +17,9 @@ class _Runner(Protocol):
 class JobQueue:
     """Starts waiting passes in the order they were queued, one job per worker."""
 
-    def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: dict[str, Worker], now: Callable[[], str]) -> None:
-        self._passes, self._batches, self._runner, self._workers, self._now = passes, batches, runner, workers, now
+    def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str]) -> None:
+        self._passes, self._batches, self._runner, self._now = passes, batches, runner, now
+        self._workers: WorkerRoster = FixedWorkers(workers) if isinstance(workers, dict) else workers
         self._lock = threading.Lock()
         self._busy: dict[str, tuple[int, threading.Thread]] = {}  # worker id -> (pass id, its thread)
 
@@ -26,7 +28,7 @@ class JobQueue:
         started: list[int] = []
         with self._lock:
             self._forget_finished()
-            if len(self._busy) >= len(self._workers):
+            if len(self._busy) >= len(self._workers.ids()):
                 return started  # every worker is busy, so there is nothing to look for
             active = {pass_id for pass_id, _ in self._busy.values()}
             for waiting in self._passes.queued():
@@ -35,7 +37,7 @@ class JobQueue:
                 worker_id = self._free_worker(self._batches.get(waiting.batch_id).run_on)
                 if worker_id is None:
                     continue
-                thread = threading.Thread(target=self._run, args=(waiting.id, self._workers[worker_id]), daemon=True)
+                thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(worker_id)), daemon=True)
                 self._busy[worker_id] = (waiting.id, thread)
                 thread.start()
                 started.append(waiting.id)
@@ -60,8 +62,7 @@ class JobQueue:
         return len(stale)
 
     def _free_worker(self, run_on: str) -> str | None:
-        candidates = list(self._workers) if run_on == "any" else [run_on] if run_on in self._workers else []
-        return next((worker_id for worker_id in candidates if worker_id not in self._busy), None)
+        return next((worker_id for worker_id in self._workers.candidates(run_on) if worker_id not in self._busy), None)
 
     def _forget_finished(self) -> None:
         self._busy = {worker_id: item for worker_id, item in self._busy.items() if item[1].is_alive()}

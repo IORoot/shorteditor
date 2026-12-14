@@ -33,6 +33,7 @@ from .start_points import start_points
 from .validation import build_settings
 from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
 from .thumbnail import clip_length, first_clip, make_thumbnail
+from .worker_store import ANY, ListedWorkers, WorkerDirectory
 
 _WITH_STAGE = {"running", "blocked", "failed"}
 
@@ -86,15 +87,16 @@ def _inherited(overrides: dict[str, dict]) -> dict[str, dict]:
 
 class ProductionService:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, library: StageLibrary, pipelines: PipelineSource,
-                 now: Callable[[], str], default_output_root: str, worker_ids: list[str], worker_labels: dict[str, str] | None = None,
+                 now: Callable[[], str], default_output_root: str, worker_ids: list[str] | None = None, worker_labels: dict[str, str] | None = None,
                  runs: RunRepository | None = None, exports: ExportRepository | None = None, clock: Callable[[], float] = time.time,
-                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache) -> None:
+                 postiz: Callable[[], PostizClient | None] = lambda: None, *, pictures: PictureCache, workers: WorkerDirectory | None = None) -> None:
         self._clock = clock  # epoch seconds, for how long a new folder has been quiet
         self._postiz = postiz  # the Postiz connection from Settings, read when a repost's confirmation is built
         self._batches, self._passes, self._logs, self._library, self._pipelines, self._now = batches, passes, logs, library, pipelines, now
         self._runs = runs or RunRepository(passes.db)
         self._exports = exports or ExportRepository(passes.db, now)
-        self._default_root, self._workers, self._labels = default_output_root, worker_ids, worker_labels or {}
+        self._default_root = default_output_root
+        self._workers: WorkerDirectory = workers if workers is not None else ListedWorkers(worker_ids or [], worker_labels)  # the Workers page's list, or the ids given
         self._lock = threading.RLock()  # two clicks at once must not make two passes
         self._pictures = pictures
 
@@ -112,7 +114,7 @@ class ProductionService:
         return self._exports.for_card(pass_id, queued=True)
 
     def defaults(self) -> Defaults:
-        return Defaults(output_root=self._default_root, workers=[WorkerInfo(id=w, label=self._labels.get(w, w)) for w in self._workers])
+        return Defaults(output_root=self._default_root, workers=[WorkerInfo(id=w, label=self._workers.label(w)) for w in self._workers.ids()])
 
     def output_path(self, pass_id: int) -> str:
         """The finished video of a pass, but only a real file inside that batch's output folder."""
@@ -426,7 +428,7 @@ class ProductionService:
             check_root(root)
         except OutputFolderError as error:
             raise InvalidInputError(str(error)) from error
-        if run_on != "any" and run_on not in self._workers:
+        if run_on != ANY and not self._workers.has(run_on):
             raise InvalidInputError(f"There is no worker called {run_on}")
         self._require_valid(steps)
         return root
@@ -857,7 +859,7 @@ class ProductionService:
             if changes_how_it_runs and any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
                 raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline or worker")
             if run_on is not None:
-                if run_on != "any" and run_on not in self._workers:
+                if run_on != ANY and not self._workers.has(run_on):
                     raise InvalidInputError(f"There is no worker called {run_on}")
                 fields["run_on"] = run_on
             if pipeline_id is not None:

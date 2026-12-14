@@ -27,7 +27,9 @@ from .service import ProductionService
 from .watch_repository import WatchRepository
 from .batch_watch import BatchWatcher
 from .watch_conversion import convert_watches
-from collector_server.shared.worker import LocalWorker
+from .worker_api import build_worker_router
+from .worker_store import StoredWorkers, WorkerRecord, WorkerStore
+from collector_server.shared.worker import LocalWorker, Worker
 
 
 @dataclass
@@ -74,17 +76,31 @@ def build_usage(db: Database) -> ProductionUsage:
     return ProductionUsage(BatchRepository(db), PassRepository(db))
 
 
+class _SshNotReady:
+    """Stands in for an SSH worker until the SSH worker type is connected: a card on it fails with a clear message."""
+
+    def __init__(self, worker_id: str) -> None:
+        self.id = worker_id
+
+    def run(self, argv: list[str], on_line: Callable[[str], None]) -> int:
+        raise RuntimeError("SSH workers are not connected yet")
+
+
+def _build_worker(record: WorkerRecord) -> Worker:
+    return LocalWorker(record.id) if record.kind == "local" else _SshNotReady(record.id)
+
+
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
                      postiz: Callable[[], PostizClient | None] = lambda: None) -> Production:
-    """Everything production needs, connected. Starts with one worker: this computer."""
+    """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     batches, passes, logs = BatchRepository(db), PassRepository(db), LogRepository(db)
     exports = ExportRepository(db, _now)
-    workers = {"local": LocalWorker("local")}
-    labels = {"local": "This computer"}
+    store = WorkerStore(db)
+    workers = StoredWorkers(store, build=_build_worker)
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
-    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz, pictures=pictures)
+    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers)
     def prepare() -> None:
         ensure_schema(db)
         converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
@@ -93,4 +109,6 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
 
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
-    return Production(build_router(service, watcher.check), queue, watcher, prepare)
+    router = build_router(service, watcher.check)
+    router.include_router(build_worker_router(store))
+    return Production(router, queue, watcher, prepare)
