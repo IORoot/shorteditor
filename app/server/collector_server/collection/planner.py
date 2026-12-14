@@ -36,8 +36,8 @@ class TransferPlanner:
         self._clock = clock
 
     def validate(self, collector: CollectorRecord) -> None:
-        if collector.source_type == "ssh":
-            raise ValueError("SSH sources can't be scanned yet")
+        if collector.source_type == "worker":
+            raise ValueError("Worker sources can't be scanned yet")
         if not collector.output_folder.strip():
             raise ValueError("Output folder is required")
         if FolderTemplate(collector.folder_template).uses_window():

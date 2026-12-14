@@ -12,7 +12,7 @@ from collector_server.collection.service import CollectorService
 
 @pytest.fixture
 def client(collectors, runs, clock, tmp_path):
-    service = CollectorService(collectors, runs, clock)
+    service = CollectorService(collectors, runs, clock, worker_exists=lambda worker_id: worker_id == "ssh-mac", worker_label=lambda worker_id: "Mac")
     seed_demo(collectors, service.save_schedule)
     (tmp_path / "clips").mkdir()
     return TestClient(create_app(service, FolderBrowser(default=str(tmp_path))))
@@ -21,10 +21,8 @@ def client(collectors, runs, clock, tmp_path):
 def payload(**overrides):
     base = {
         "name": "Coach Saturdays",
-        "sourceType": "ssh",
-        "host": "coach-nas",
-        "user": "andy",
-        "keyPath": "~/.ssh/id_ed25519",
+        "sourceType": "worker",
+        "workerId": "ssh-mac",
         "inputFolder": "/volume1/clips",
         "outputFolder": "/Volumes/Edit/Collected",
         "folderTemplate": "{date:YYYY-MM-DD}_{weekday}_{suffix}",
@@ -40,9 +38,9 @@ def payload(**overrides):
 @pytest.mark.full
 def test_collectors_expose_their_config(client):
     coach = client.get("/api/collectors/1").json()
-    assert coach["config"]["host"] == "coach-nas"
+    assert coach["config"]["sourceType"] == "local"
     assert coach["config"]["folderTemplate"] == "{date:YYYY-MM-DD}_{weekday}_{suffix}"
-    assert coach["source"] == "ssh://coach-nas/volume1/clips"
+    assert coach["source"] == "/volume1/clips"
 
 
 @pytest.mark.full
@@ -60,6 +58,29 @@ def test_put_config_updates_everything_and_keeps_the_schedule(client):
     assert body["config"]["groupBy"] == "week"
     assert body["schedule"]["summary"] == "Every Sunday at 02:00"
     assert client.get("/api/collectors/1").json()["config"]["suffix"] == "c2"
+
+
+def test_a_collector_can_be_saved_with_a_worker_source_and_a_folder_on_that_worker(client):
+    response = client.put("/api/collectors/1", json=payload())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["config"]["sourceType"] == "worker" and body["config"]["workerId"] == "ssh-mac"
+    assert body["config"]["inputFolder"] == "/volume1/clips"
+    assert body["source"] == "worker://Mac/volume1/clips"
+    assert client.get("/api/collectors/1").json()["config"]["workerId"] == "ssh-mac"
+
+
+def test_a_worker_source_needs_a_worker_that_is_in_settings(client):
+    missing = client.put("/api/collectors/1", json=payload(workerId=""))
+    assert missing.status_code == 422 and "worker" in missing.json()["detail"]
+    unknown = client.put("/api/collectors/1", json=payload(workerId="ssh-gone"))
+    assert unknown.status_code == 422 and "Settings" in unknown.json()["detail"]
+
+
+def test_a_local_source_is_saved_as_before(client):
+    response = client.put("/api/collectors/1", json=payload(sourceType="local", workerId="", inputFolder="/Volumes/CamA"))
+    assert response.status_code == 200
+    assert response.json()["config"]["sourceType"] == "local" and response.json()["source"] == "/Volumes/CamA"
 
 
 def test_put_config_validation_errors_are_422_with_a_message(client):

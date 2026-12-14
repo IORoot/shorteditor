@@ -17,7 +17,10 @@ from .scheduler import WatchInfo
 
 
 class CollectorService:
-    def __init__(self, collectors: CollectorRepository, runs: RunRepository, clock: Clock, watch_info: Callable[[int], WatchInfo | None] = lambda collector_id: None) -> None:
+    def __init__(self, collectors: CollectorRepository, runs: RunRepository, clock: Clock, watch_info: Callable[[int], WatchInfo | None] = lambda collector_id: None,
+                 worker_exists: Callable[[str], bool] = lambda worker_id: True, worker_label: Callable[[str], str] = lambda worker_id: worker_id) -> None:
+        """worker_exists says whether a worker is defined in Settings; worker_label is the name shown for it."""
+        self._worker_exists, self._worker_label = worker_exists, worker_label
         self._watch_info = watch_info
         self._collectors = collectors
         self._runs = runs
@@ -72,6 +75,8 @@ class CollectorService:
 
     def update_config(self, collector_id: int, config: CollectorConfig) -> Collector | None:
         validate_config(config)
+        if config.source_type == "worker" and not self._worker_exists(config.worker_id):
+            raise ValueError("That worker is not in Settings")
         record = self._collectors.update_config(collector_id, config)
         return self._present(record) if record else None
 
@@ -102,7 +107,7 @@ class CollectorService:
         schedule = Schedule(**draft.model_dump(), summary=summary, next_run=next_run, last_checked=watching.last_checked.isoformat() if watching else None)
         note = StatusNote(tone="warn", text="Source unreachable: Auto-collect is waiting for it") if watching and watching.unreachable else None
         config = record.config()
-        source = f"ssh://{record.ssh_host}{record.source}" if record.source_type == "ssh" else record.source
+        source = f"worker://{self._worker_label(record.worker_id)}{record.source}" if record.source_type == "worker" else record.source
         return Collector(
             id=record.id,
             name=record.name,

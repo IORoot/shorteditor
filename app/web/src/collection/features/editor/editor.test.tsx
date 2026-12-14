@@ -29,20 +29,22 @@ describe('FolderField', () => {
 });
 
 describe('SourceSection', () => {
-  it('shows the SSH fields for ssh sources and edits them', { tags: ['full'] }, () => {
+  it('offers the Settings workers for a worker source and saves the chosen one', { tags: ['full'] }, async () => {
     const onChange = vi.fn();
-    render(<SourceSection config={makeConfig()} onChange={onChange} onBrowseInput={() => undefined} />);
-    fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'other-nas' } });
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ host: 'other-nas' }));
-    expect(screen.getByLabelText('Key path')).toHaveValue('~/.ssh/id_ed25519');
+    const workers = { list: vi.fn().mockResolvedValue([{ id: 'local', name: 'This computer', kind: 'local' }, { id: 'ssh-mac', name: 'Mac', kind: 'ssh' }, { id: 'ssh-2', name: 'Spare', kind: 'ssh' }]) };
+    render(<SourceSection config={makeConfig({ workerId: '' })} onChange={onChange} onBrowseInput={() => undefined} workers={workers as never} />);
+    await screen.findByRole('option', { name: 'Spare' });
+    expect(screen.queryByRole('option', { name: 'This computer' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Worker'), { target: { value: 'ssh-2' } });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'worker', workerId: 'ssh-2' }));
+    expect(screen.queryByLabelText('Host')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Browse for input folder' })).toBeDisabled();
-    expect(screen.getByText(/Browsing SSH folders is not available yet/)).toBeInTheDocument();
   });
 
-  it('hides the SSH fields for local sources and allows browsing', { tags: ['full'] }, () => {
+  it('hides the worker choice for local sources and allows browsing', { tags: ['full'] }, () => {
     const onBrowse = vi.fn();
     render(<SourceSection config={makeConfig({ sourceType: 'local' })} onChange={() => undefined} onBrowseInput={onBrowse} />);
-    expect(screen.queryByLabelText('Host')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Worker')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Browse for input folder' }));
     expect(onBrowse).toHaveBeenCalled();
   });
