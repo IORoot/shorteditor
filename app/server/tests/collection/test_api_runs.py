@@ -94,10 +94,10 @@ def test_run_with_no_clips_is_done_and_not_undoable(stack):
 @pytest.mark.full
 def test_errors_are_reported_with_messages(stack, collectors, tmp_path):
     client, record, _, _ = stack
-    ssh = collectors.add_with_config(config_for(tmp_path / "in", tmp_path / "out", name="Remote", source_type="ssh", host="nas"))
+    ssh = collectors.add_with_config(config_for(tmp_path / "in", tmp_path / "out", name="Remote", source_type="worker", worker_id="ssh-mac"))
     for path in ("dry-run", "run"):
         response = client.post(f"/api/collectors/{ssh.id}/{path}")
-        assert response.status_code == 422 and "SSH" in response.json()["detail"]
+        assert response.status_code == 422 and "Worker sources" in response.json()["detail"]
     missing = collectors.add_with_config(config_for(tmp_path / "nope", tmp_path / "out", name="Missing"))
     assert "Input folder not found" in client.post(f"/api/collectors/{missing.id}/dry-run").json()["detail"]
     assert client.post("/api/collectors/99/dry-run").status_code == 404

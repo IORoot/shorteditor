@@ -21,9 +21,7 @@ class CollectorRecord:
     last_slot: datetime | None
     active: bool = True
     source_type: str = "local"
-    ssh_host: str = ""
-    ssh_user: str = ""
-    ssh_key_path: str = ""
+    worker_id: str = ""
     output_folder: str = ""
     folder_template: str = "{date:YYYY-MM-DD}_{weekday}"
     group_by: str = "day"
@@ -42,7 +40,7 @@ class CollectorRecord:
         return cls(
             id=0, name=config.name, source=config.input_folder, transfer=config.transfer, enabled=False, kind="daily",
             time="00:00", weekdays=[], day_of_month=1, cron="", last_slot=None, source_type=config.source_type,
-            ssh_host=config.host, ssh_user=config.user, ssh_key_path=config.key_path, output_folder=config.output_folder,
+            worker_id=config.worker_id, output_folder=config.output_folder,
             folder_template=config.folder_template, group_by=config.group_by, suffix=config.suffix, filters=config.filters,
             date_source=config.date_source, filename_pattern=config.filename_pattern,
         )
@@ -51,9 +49,7 @@ class CollectorRecord:
         return CollectorConfig(
             name=self.name,
             source_type=self.source_type,  # type: ignore[arg-type]
-            host=self.ssh_host,
-            user=self.ssh_user,
-            key_path=self.ssh_key_path,
+            worker_id=self.worker_id,
             input_folder=self.source,
             output_folder=self.output_folder,
             folder_template=self.folder_template,

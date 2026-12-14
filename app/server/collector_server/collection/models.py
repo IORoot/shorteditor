@@ -40,7 +40,7 @@ class StatusNote(CamelModel):
     text: str
 
 
-SourceType = Literal["local", "ssh"]
+SourceType = Literal["local", "worker"]
 GroupBy = Literal["none", "day", "week", "month"]
 Transfer = Literal["move", "copy", "link"]
 
@@ -79,9 +79,7 @@ class FilterGroup(CamelModel):
 class CollectorConfig(CamelModel):
     name: str
     source_type: SourceType = "local"
-    host: str = ""
-    user: str = ""
-    key_path: str = ""
+    worker_id: str = ""  # a worker from Settings, for a worker source; the folders are then paths on that worker
     input_folder: str
     output_folder: str = ""
     folder_template: str = "{date:YYYY-MM-DD}_{weekday}"
