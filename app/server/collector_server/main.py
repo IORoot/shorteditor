@@ -35,10 +35,11 @@ from .production.repositories import PassRepository
 from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
-from .production.wiring import build_library, build_production, build_usage
+from .production.wiring import build_library, build_production, build_usage, build_worker_for
 from .production.picture_cache import PictureCache
 from .production.worker_store import WorkerStore
 from .shared.errors import NotFoundError
+from .shared.worker import Worker
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
@@ -66,12 +67,22 @@ def create_default_app() -> FastAPI:
     runs = RunRepository(db)
     moves = MoveRepository(db)
     files = FileTransfer()
-    planner = TransferPlanner(clock)
+    worker_store = WorkerStore(db)
+    app_settings = AppSettings(db)
+    ssh_keys = SshKeySources(app_settings, data_dir)
+    build_worker = build_worker_for(worker_store, known_hosts=os.path.join(data_dir, "ssh_known_hosts"), ssh_key=ssh_keys.active_text)
+
+    def worker_for(worker_id: str) -> Worker:
+        try:
+            return build_worker(worker_store.get(worker_id))
+        except NotFoundError as error:
+            raise ValueError("That worker is not in Settings") from error
+
+    planner = TransferPlanner(clock, worker_for)
     mover = LocalMover(planner, TransferExecutor(files, moves))
     scheduler = Scheduler(
         collectors, runs, LocalSourceChecker(), mover, clock, undoable=lambda run_id: moves.count(run_id) > 0, probe=PlannerProbe(planner)
     )
-    worker_store = WorkerStore(db)
 
     def worker_name(worker_id: str) -> str:
         try:
@@ -82,21 +93,19 @@ def create_default_app() -> FastAPI:
     def worker_exists(worker_id: str) -> bool:
         return any(record.id == worker_id for record in worker_store.list())
 
-    service = CollectorService(collectors, runs, clock, scheduler.watch_info, worker_exists=worker_exists, worker_label=worker_name)
+    service = CollectorService(collectors, runs, clock, scheduler.watch_info, worker_exists=worker_exists, worker_label=worker_name, planner=planner)
     run_service = RunService(collectors, planner, scheduler, UndoService(moves, runs, files))
     if seed_demo_on:
         seed_demo(collectors, service.save_schedule)
     output_root = os.environ.get(OUTPUT_ENV) or os.path.join(data_dir, "production_output")
     library = build_library()
     pipeline = build_pipeline(db, library, build_usage(db))  # Pipeline reads production's usage and stage library
-    app_settings = AppSettings(db)
 
     def postiz_client() -> PostizClient | None:
         url, key = active_url(app_settings), app_settings.get(POSTIZ_KEY)
         return PostizClient(url, key) if url and key else None  # read when a card starts, so a saved change applies to the next card
 
     pictures = PictureCache(cache_dir)
-    ssh_keys = SshKeySources(app_settings, data_dir)
     production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir, ssh_key=ssh_keys.active_text)
 
     migrate_ssh_collectors(db, worker_store)  # the workers table exists now that production is built

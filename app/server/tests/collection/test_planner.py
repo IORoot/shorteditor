@@ -103,7 +103,6 @@ def test_empty_source_has_a_note(collectors, clock, dirs):
 @pytest.mark.parametrize(
     "overrides,error,message",
     [
-        ({"source_type": "worker", "worker_id": "ssh-mac"}, ValueError, "Worker sources"),
         ({"output_folder": ""}, ValueError, "Output folder"),
         ({"folder_template": "{window:name}"}, ValueError, "window"),
         ({"folder_template": "{suffix}", "suffix": ""}, ValueError, "empty name"),
