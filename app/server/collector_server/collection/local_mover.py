@@ -19,6 +19,8 @@ class LocalMover:
         self._executor = executor
 
     def move(self, collector: CollectorRecord, run_id: int, progress: Callable[[str], None]) -> str:
+        if collector.source_type == "worker":
+            raise ValueError("Moving clips on a worker isn't built yet")  # the plan names paths on the worker; this mover only touches this computer's disk
         plan = self._planner.plan(collector)
         if plan.total_files == 0:
             return "No new clips found"

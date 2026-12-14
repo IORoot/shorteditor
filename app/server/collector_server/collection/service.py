@@ -18,14 +18,14 @@ from .scheduler import WatchInfo
 
 class CollectorService:
     def __init__(self, collectors: CollectorRepository, runs: RunRepository, clock: Clock, watch_info: Callable[[int], WatchInfo | None] = lambda collector_id: None,
-                 worker_exists: Callable[[str], bool] = lambda worker_id: True, worker_label: Callable[[str], str] = lambda worker_id: worker_id) -> None:
+                 worker_exists: Callable[[str], bool] = lambda worker_id: True, worker_label: Callable[[str], str] = lambda worker_id: worker_id, planner: TransferPlanner | None = None) -> None:
         """worker_exists says whether a worker is defined in Settings; worker_label is the name shown for it."""
         self._worker_exists, self._worker_label = worker_exists, worker_label
         self._watch_info = watch_info
         self._collectors = collectors
         self._runs = runs
         self._clock = clock
-        self._filter_previewer = FilterPreviewer(TransferPlanner(clock), clock)
+        self._filter_previewer = FilterPreviewer(planner or TransferPlanner(clock), clock)
 
     def list_collectors(self) -> list[Collector]:
         return [self._present(record) for record in self._collectors.list()]

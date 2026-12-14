@@ -161,7 +161,6 @@ def test_long_folders_are_capped_but_counted(previewer, tmp_path, monkeypatch):
     [
         ({"input_folder": ""}, ValueError, "Pick an input folder"),
         ({"input_folder": "/nowhere/at/all"}, FileNotFoundError, "not found"),
-        ({"source_type": "worker", "worker_id": "ssh-mac"}, ValueError, "Worker sources"),
     ],
 )
 def test_unusable_sources_raise(previewer, tmp_path, overrides, error, message):
