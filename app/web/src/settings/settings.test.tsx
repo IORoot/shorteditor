@@ -17,6 +17,9 @@ function api(over: Record<string, unknown> = {}) {
     sshKey: vi.fn().mockResolvedValue({ source: 'none', keyType: null, fingerprint: null, error: null, pasteBlocked: null }),
     pasteSshKey: vi.fn(),
     removeSshKey: vi.fn(),
+    workerKeys: vi.fn().mockResolvedValue([]),
+    pasteWorkerKey: vi.fn(),
+    removeWorkerKey: vi.fn(),
     ...over,
   };
 }

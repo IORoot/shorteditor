@@ -3,12 +3,13 @@ import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
-import { type SettingsApi } from './lib/api';
+import { type SettingsApi, type WorkerKeyState } from './lib/api';
+import { WorkerKeyEditor } from './WorkerKeyEditor';
 import { SshKeyPanel } from './SshKeyPanel';
 
 export interface WorkersSectionProps {
   workers: Pick<WorkersApi, 'list' | 'add' | 'update' | 'reorder' | 'removeWorker' | 'check'>;
-  keys: Pick<SettingsApi, 'sshKey' | 'pasteSshKey' | 'removeSshKey'>;
+  keys: Pick<SettingsApi, 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey'>;
 }
 
 const DEFAULT_FFMPEG = '/opt/homebrew/bin/ffmpeg';
@@ -49,6 +50,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
   const [checks, setChecks] = useState<Record<string, WorkerCheck>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ownKeys, setOwnKeys] = useState<Record<string, WorkerKeyState>>({});
 
   const reload = () =>
     workers
@@ -63,6 +65,13 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workers]);
+
+  useEffect(() => {
+    keys
+      .workerKeys()
+      .then((loaded) => setOwnKeys(Object.fromEntries(loaded.map((state) => [state.workerId, state]))))
+      .catch(() => setOwnKeys({}));  // without them, every worker reads as using the shared key
+  }, [keys]);
 
   const run = async (action: () => Promise<unknown>, onDone?: () => void) => {
     setBusy(true);
@@ -155,6 +164,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
                     <>
                       <p className="text-caption text-text-2">Tried: {worker.addresses.join(' → ')}</p>
                       {worker.lastAddress ? <p className="text-caption text-text-2">Last worked at {worker.lastAddress}</p> : null}
+                      <WorkerKeyEditor workerName={worker.name} workerId={worker.id} state={ownKeys[worker.id]} keys={keys} onChange={(state) => setOwnKeys((current) => ({ ...current, [state.workerId]: state }))} />
                     </>
                   ) : null}
                   {check ? (

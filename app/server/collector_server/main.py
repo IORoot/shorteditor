@@ -149,7 +149,7 @@ def create_default_app() -> FastAPI:
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_postiz_router(app_settings))
-    app.include_router(build_ssh_key_router(ssh_keys))
+    app.include_router(build_ssh_key_router(ssh_keys, ssh_worker_ids=lambda: [w.id for w in worker_store.list() if w.kind == "ssh"]))
     app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running()), reload=reload_state))
     ui_folder = os.environ.get(UI_ENV)
     if ui_folder:

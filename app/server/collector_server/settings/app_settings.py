@@ -23,6 +23,10 @@ class AppSettings:
         rows = self._db.query("SELECT value FROM app_settings WHERE key = ?", (name,))
         return rows[0]["value"] if rows else None
 
+    def names_starting(self, prefix: str) -> list[str]:
+        rows = self._db.query("SELECT key FROM app_settings WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+        return [row["key"] for row in rows]
+
     def put(self, name: str, value: str | None) -> None:
         if value is None:
             self._db.execute("DELETE FROM app_settings WHERE key = ?", (name,))
