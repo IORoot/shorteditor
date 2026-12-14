@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, HttpClient, type FetchLike } from './http';
+import { ApiError, HttpClient, fileNameFrom, type FetchLike } from './http';
 
 class TestClient extends HttpClient {
   del(url: string) {
@@ -32,5 +32,16 @@ describe('HttpClient error messages', () => {
     expect((await failing(422, { detail: [] }).del('/x').catch((e) => e)).message).toBe('Request to /x failed with 422');
     const html = new TestClient(async () => new Response('<h1>oops</h1>', { status: 500 }));
     expect((await html.del('/x').catch((e) => e)).message).toBe('Request to /x failed with 500');
+  });
+});
+
+describe('fileNameFrom', () => {
+  it('reads the quoted file name from a Content-Disposition header', () => {
+    expect(fileNameFrom('attachment; filename="short_editor-export-2026-12-14_101500.db"')).toBe('short_editor-export-2026-12-14_101500.db');
+  });
+
+  it('is null when the header is missing or has no file name', () => {
+    expect(fileNameFrom(null)).toBeNull();
+    expect(fileNameFrom('inline')).toBeNull();
   });
 });

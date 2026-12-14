@@ -12,7 +12,7 @@ function api(over: Record<string, unknown> = {}) {
     postiz: vi.fn().mockResolvedValue({ url: null, localUrl: null, keySet: false, keyHint: null }),
     savePostiz: vi.fn().mockResolvedValue({ url: 'https://postiz.example/api', localUrl: null, keySet: true, keyHint: '...9876' }),
     testPostiz: vi.fn().mockResolvedValue({ channels: [{ id: 'c1', name: 'London Parkour', identifier: 'instagram' }], folders: 4 }),
-    exportBackup: vi.fn().mockResolvedValue(new Blob(['database'])),
+    exportBackup: vi.fn().mockResolvedValue({ blob: new Blob(['database']), fileName: 'short_editor-export-2026-12-14_101500.db' }),
     importBackup: vi.fn().mockResolvedValue({ backupName: 'short_editor-import-2026-12-14_101500000000.db' }),
     ...over,
   };
@@ -131,6 +131,18 @@ describe('SettingsPage', () => {
       render(<SettingsPage api={a} />);
       fireEvent.click(screen.getByRole('button', { name: 'Export backup' }));
       await waitFor(() => expect(a.exportBackup).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(downloads).toEqual(['short_editor-export-2026-12-14_101500.db']));
+      click.mockRestore();
+    });
+
+    it('Export backup uses the fixed name only when the server sends no file name', async () => {
+      const a = api({ exportBackup: vi.fn().mockResolvedValue({ blob: new Blob(['database']), fileName: null }) });
+      const downloads: string[] = [];
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+      render(<SettingsPage api={a} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Export backup' }));
       await waitFor(() => expect(downloads).toEqual(['short_editor-export.db']));
       click.mockRestore();
     });

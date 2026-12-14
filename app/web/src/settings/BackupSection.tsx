@@ -7,7 +7,8 @@ export interface BackupSectionProps {
   api: Pick<SettingsApi, 'exportBackup' | 'importBackup'>;
 }
 
-const EXPORT_NAME = 'short_editor-export.db';
+// Used only when the server sends no file name. The server's Content-Disposition name is the one rule for the name.
+const FALLBACK_EXPORT_NAME = 'short_editor-export.db';
 const IMPORT_ASK = 'Importing replaces the database on this computer with the file you chose. The current data is kept as a copy in the backups folder, and the saved keys stay. Continue?';
 
 export function BackupSection({ api }: BackupSectionProps) {
@@ -31,10 +32,10 @@ export function BackupSection({ api }: BackupSectionProps) {
   const exportCopy = () =>
     run(async () => {
       const copy = await api.exportBackup();
-      const url = URL.createObjectURL(copy);
+      const url = URL.createObjectURL(copy.blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = EXPORT_NAME;
+      link.download = copy.fileName ?? FALLBACK_EXPORT_NAME;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     });

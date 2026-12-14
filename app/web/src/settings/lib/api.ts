@@ -1,4 +1,4 @@
-import { HttpClient } from '../../shared/lib/http';
+import { type DownloadedFile, HttpClient } from '../../shared/lib/http';
 
 const BASE = '/api/settings';
 
@@ -77,7 +77,8 @@ export class SettingsApi extends HttpClient {
   }
 
   /** The database with the secret settings removed. */
-  exportBackup(): Promise<Blob> {
+  /** A copy of the database without the secret settings, with the name the server gave it. */
+  exportBackup(): Promise<DownloadedFile> {
     return this.file(`${BASE}/backup/export`);
   }
 

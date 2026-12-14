@@ -8,6 +8,17 @@ export class ApiError extends Error {
   }
 }
 
+export interface DownloadedFile {
+  blob: Blob;
+  fileName: string | null;
+}
+
+/** The file name in a Content-Disposition header, such as `attachment; filename="a.db"`, or null when there is none. */
+export function fileNameFrom(disposition: string | null): string | null {
+  const match = disposition?.match(/filename="?([^";]+)"?/);
+  return match ? match[1] : null;
+}
+
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export class HttpClient {
@@ -41,13 +52,13 @@ export class HttpClient {
     }
   }
 
-  /** A file to download, such as a backup. */
-  protected async file(url: string): Promise<Blob> {
+  /** A file to download, such as a backup. The name is the one the server sends, or null when it sends none. */
+  protected async file(url: string): Promise<DownloadedFile> {
     const response = await this.fetchImpl(url);
     if (!response.ok) {
       throw new ApiError(response.status, await this.errorMessage(response, url));
     }
-    return response.blob();
+    return { blob: await response.blob(), fileName: fileNameFrom(response.headers.get('Content-Disposition')) };
   }
 
   private async errorMessage(response: Response, url: string): Promise<string> {
