@@ -16,6 +16,7 @@ from .builtin import build_registry
 from .catalog import StageLibrary
 from .export_repository import ExportRepository
 from .postiz_client import PostizClient
+from .picture_cache import PictureCache
 from .pipeline_usage import ProductionUsage
 from .queue import JobQueue
 from .repositories import BatchRepository, LogRepository, PassRepository
@@ -72,7 +73,7 @@ def build_usage(db: Database) -> ProductionUsage:
     return ProductionUsage(BatchRepository(db), PassRepository(db))
 
 
-def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, ai_key: Callable[[], str | None] = lambda: None,
+def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
                      postiz: Callable[[], PostizClient | None] = lambda: None) -> Production:
     """Everything production needs, connected. Starts with one worker: this computer."""
@@ -82,7 +83,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     workers = {"local": LocalWorker("local")}
     labels = {"local": "This computer"}
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports), workers, _now)
-    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz)
+    service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, list(workers), labels, exports=exports, postiz=postiz, pictures=pictures)
     converted = convert_watches(WatchRepository(db), service, batches)  # separate watches from before batches could watch become watching batches
     if converted:
         logging.getLogger(__name__).info("converted %s watches into watching batches", converted)

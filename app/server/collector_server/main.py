@@ -32,6 +32,7 @@ from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage
+from .production.picture_cache import PictureCache
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
@@ -75,7 +76,8 @@ def create_default_app() -> FastAPI:
         url, key = active_url(app_settings), app_settings.get(POSTIZ_KEY)
         return PostizClient(url, key) if url and key else None  # read when a card starts, so a saved change applies to the next card
 
-    production = build_production(db, output_root, library, pipeline.service, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client)
+    pictures = PictureCache(cache_dir)
+    production = build_production(db, output_root, library, pipeline.service, pictures, ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -101,6 +103,7 @@ def create_default_app() -> FastAPI:
 
     app = FastAPI(title="Short Editor", lifespan=lifespan)
     app.state.cache_dir = cache_dir
+    app.state.pictures = pictures
     app.state.backups_dir = backups_dir
     app.include_router(build_router(service, FolderBrowser(), run_service))
     app.include_router(pipeline.router)

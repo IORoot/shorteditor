@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from collector_server.shared.handoff import StageHandoff
 
@@ -12,11 +12,19 @@ from .models import WatchCheckResult, Approval, CutEntry, CutResend, CutVersionC
 from collector_server.shared.errors import guarded
 
 from .batch_watch import WatchCheck
+from .picture_cache import PLACEHOLDER, PLACEHOLDER_MEDIA_TYPE
 from .service import ProductionService
 
 
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
 StageKey = Annotated[str, Path(min_length=1, max_length=80)]
+
+
+def _picture(path: str | None) -> Response:
+    """The picture file, or the placeholder when the clip cannot be read. The placeholder is not cached by the browser."""
+    if path is None:
+        return Response(PLACEHOLDER, media_type=PLACEHOLDER_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
+    return FileResponse(path, media_type="image/jpeg")
 
 
 def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None) -> APIRouter:
@@ -27,8 +35,8 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
         return service.defaults()
 
     @router.get("/passes/{pass_id}/still")
-    def still(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)], at: Annotated[float, Query(ge=0, allow_inf_nan=False)]) -> FileResponse:
-        return FileResponse(guarded(lambda: service.still_path(pass_id, clip, at)), media_type="image/jpeg")
+    def still(pass_id: Id, clip: Annotated[str, Query(min_length=1, max_length=260)], at: Annotated[float, Query(ge=0, allow_inf_nan=False)]) -> Response:
+        return _picture(guarded(lambda: service.still_path(pass_id, clip, at)))
 
     @router.post("/passes/{pass_id}/cut-versions", response_model=Pass)
     def choose_cut_version(pass_id: Id, body: CutVersionChoice) -> Pass:
@@ -71,12 +79,12 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
         return FileResponse(guarded(lambda: service.output_path(pass_id)), media_type="video/mp4")
 
     @router.get("/passes/{pass_id}/thumbnail")
-    def card_thumbnail(pass_id: Id) -> FileResponse:
-        return FileResponse(guarded(lambda: service.card_thumbnail_path(pass_id)), media_type="image/jpeg")
+    def card_thumbnail(pass_id: Id) -> Response:
+        return _picture(guarded(lambda: service.card_thumbnail_path(pass_id)))
 
     @router.get("/batches/{batch_id}/thumbnail")
-    def thumbnail(batch_id: Id) -> FileResponse:
-        return FileResponse(guarded(lambda: service.thumbnail_path(batch_id)), media_type="image/jpeg")
+    def thumbnail(batch_id: Id) -> Response:
+        return _picture(guarded(lambda: service.thumbnail_path(batch_id)))
 
     @router.get("/exports", response_model=list[ExportRecord])
     def exports() -> list[ExportRecord]:

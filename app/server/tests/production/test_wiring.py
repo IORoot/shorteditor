@@ -52,9 +52,10 @@ def test_a_failing_watch_check_does_not_stop_the_queue_tick(caplog):
 
 
 def test_build_production_takes_the_library_and_a_pipeline_source(db, tmp_path):
+    from collector_server.production.picture_cache import PictureCache
     from collector_server.production.wiring import build_library, build_production
     from collector_server.shared.pipeline import StageCatalog
     from tests.production.helpers import FakePipelines
 
     assert isinstance(build_library(), StageCatalog)
-    assert build_production(db, str(tmp_path), build_library(), FakePipelines()).router is not None
+    assert build_production(db, str(tmp_path), build_library(), FakePipelines(), PictureCache(str(tmp_path / "cache"))).router is not None

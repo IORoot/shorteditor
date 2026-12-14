@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.builtin import build_registry
 from collector_server.production.stage_api import StageStep
+from collector_server.production.picture_cache import PictureCache
 from collector_server.production.wiring import build_production
 from collector_server.shared.pipeline import PipelineRef
 from tests.production.helpers import FakePipelines
@@ -25,7 +26,7 @@ def steps(limit=60):
 @pytest.fixture
 def system(db, tmp_path):
     pipelines = FakePipelines({1: PipelineRef(id=1, name="Join", enabled=True, steps=[StageStep(**s) for s in steps()]), 2: PipelineRef(id=2, name="Short", enabled=True, steps=[StageStep(**s) for s in steps(limit=3)])})
-    production = build_production(db, str(tmp_path / "out"), StageLibrary(build_registry()), pipelines)
+    production = build_production(db, str(tmp_path / "out"), StageLibrary(build_registry()), pipelines, PictureCache(str(tmp_path / "cache")))
     app = FastAPI()
     app.include_router(production.router)
     inbox = tmp_path / "in"
