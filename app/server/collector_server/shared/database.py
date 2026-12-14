@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS deleted_collectors (
 _NEW_COLUMNS = {
     "active": "INTEGER NOT NULL DEFAULT 1",
     "source_type": "TEXT NOT NULL DEFAULT 'local'",
+    "worker_id": "TEXT NOT NULL DEFAULT ''",
     "ssh_host": "TEXT NOT NULL DEFAULT ''",
     "ssh_user": "TEXT NOT NULL DEFAULT ''",
     "ssh_key_path": "TEXT NOT NULL DEFAULT ''",

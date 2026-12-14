@@ -3,7 +3,7 @@ export type Transfer = 'move' | 'copy' | 'link';
 export type RunStatus = 'running' | 'done' | 'skipped' | 'failed';
 export type RunTrigger = 'scheduled' | 'manual' | 'caught_up' | 'watched';
 export type ScheduleMode = 'schedule' | 'auto';
-export type SourceType = 'local' | 'ssh';
+export type SourceType = 'local' | 'worker';
 export type GroupBy = 'none' | 'day' | 'week' | 'month';
 export type RuleKind = 'name' | 'glob' | 'regex' | 'date_range' | 'weekday' | 'window' | 'random';
 export type DateSourceKind = 'modified' | 'created' | 'filename';
@@ -64,9 +64,8 @@ export interface RandomSelection {
 export interface CollectorConfig {
   name: string;
   sourceType: SourceType;
-  host: string;
-  user: string;
-  keyPath: string;
+  /** The worker from Settings a worker source reads from; empty for a local source. */
+  workerId: string;
   inputFolder: string;
   outputFolder: string;
   folderTemplate: string;

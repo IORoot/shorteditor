@@ -99,6 +99,19 @@ class WorkerStore:
         )
         return self.get(worker_id)
 
+    def worker_for_ssh(self, host: str, user: str) -> str | None:
+        """The id of the SSH worker for this host and user: the one already listed, or a new one named after the host.
+        None when the host or user could not be a worker (an empty user, say)."""
+        for record in self.list():
+            if record.kind == "ssh" and record.addresses == [host] and record.ssh_user == user:
+                return record.id
+        taken = self._taken_names(own_id=None)
+        name = next((candidate for candidate in (host, f"{host} ({user})", *(f"{host} ({user}) {n}" for n in range(2, 100))) if candidate.lower() not in taken), host)
+        try:
+            return self.add(WorkerSettings(name=name, addresses=[host], ssh_user=user)).id
+        except InvalidInputError:
+            return None
+
     def update(self, worker_id: str, settings: WorkerSettings) -> WorkerRecord:
         record = self.get(worker_id)
         if record.kind == "local":

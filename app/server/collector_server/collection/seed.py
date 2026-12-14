@@ -9,10 +9,6 @@ _DEMO = [
     (
         CollectorConfig(
             name="Coach Saturdays",
-            source_type="ssh",
-            host="coach-nas",
-            user="andy",
-            key_path="~/.ssh/id_ed25519",
             input_folder="/volume1/clips",
             output_folder="/Volumes/Edit/Collected",
             folder_template="{date:YYYY-MM-DD}_{weekday}_{suffix}",

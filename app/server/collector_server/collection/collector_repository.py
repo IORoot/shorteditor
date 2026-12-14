@@ -26,9 +26,7 @@ def _to_record(row: sqlite3.Row) -> CollectorRecord:
         cron=row["cron"],
         last_slot=last_slot,
         source_type=_stored_source_type(row["source_type"]),
-        ssh_host=row["ssh_host"],
-        ssh_user=row["ssh_user"],
-        ssh_key_path=row["ssh_key_path"],
+        worker_id=row["worker_id"],
         output_folder=row["output_folder"],
         folder_template=row["folder_template"],
         group_by="none" if row["group_by"] == "window" else row["group_by"],
@@ -107,7 +105,7 @@ class CollectorRepository:
 
     def update_config(self, collector_id: int, config: CollectorConfig) -> CollectorRecord | None:
         self._db.execute(
-            "UPDATE collectors SET name=?, source=?, transfer=?, source_type=?, ssh_host=?, ssh_user=?, ssh_key_path=?, "
+            "UPDATE collectors SET name=?, source=?, transfer=?, source_type=?, worker_id=?, "
             "output_folder=?, folder_template=?, group_by=?, suffix=?, filters=?, date_sources=?, "
             "filename_pattern=? WHERE id=?",
             (
@@ -115,9 +113,7 @@ class CollectorRepository:
                 config.input_folder,
                 config.transfer,
                 config.source_type,
-                config.host,
-                config.user,
-                config.key_path,
+                config.worker_id,
                 config.output_folder,
                 config.folder_template,
                 config.group_by,
@@ -167,8 +163,11 @@ class CollectorRepository:
 
 
 def _stored_source_type(raw: str) -> str:
-    """Collectors saved with the removed Mount source are read back as local folders."""
-    return "local" if raw == "mount" else raw
+    """Collectors saved with the removed Mount source are read back as local folders. One still typed as SSH (restored from the
+    trash, or imported before the move to workers) reads as a worker source with no worker chosen, which saving asks the user to fix."""
+    if raw == "mount":
+        return "local"
+    return "worker" if raw == "ssh" else raw
 
 
 def _stored_source(raw: str) -> str:

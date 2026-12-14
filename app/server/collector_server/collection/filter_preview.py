@@ -22,8 +22,8 @@ class FilterPreviewer:
 
     def preview(self, config: CollectorConfig) -> FilterPreviewResult:
         record = CollectorRecord.from_config(config)
-        if record.source_type == "ssh":
-            raise ValueError("SSH sources can't be previewed yet")
+        if record.source_type == "worker":
+            raise ValueError("Worker sources can't be previewed yet")
         if not record.source.strip():
             raise ValueError("Pick an input folder to see its files")
         if not os.path.isdir(record.source):
