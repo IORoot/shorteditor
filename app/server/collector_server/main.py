@@ -26,6 +26,7 @@ from .collection.seed import seed_demo
 from .collection.ssh_migration import migrate_ssh_collectors
 from .collection.service import CollectorService
 from .collection.worker_browser import WorkerFolderBrowser
+from .collection.worker_transfer import WorkerTransfer
 from .collection.source_checker import LocalSourceChecker
 from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
@@ -81,7 +82,7 @@ def create_default_app() -> FastAPI:
             raise ValueError("That worker is not in Settings") from error
 
     planner = TransferPlanner(clock, worker_for)
-    mover = LocalMover(planner, TransferExecutor(files, moves))
+    mover = LocalMover(planner, TransferExecutor(files, moves), lambda worker_id: TransferExecutor(WorkerTransfer(worker_for(worker_id)), moves))
     scheduler = Scheduler(
         collectors, runs, LocalSourceChecker(), mover, clock, undoable=lambda run_id: moves.count(run_id) > 0, probe=PlannerProbe(planner)
     )
