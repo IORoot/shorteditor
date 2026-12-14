@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, ChevronLeft, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
+import { browseLabel } from '../../lib/browseLabel';
+import { workersApi } from '../../../shared/lib/workersApi';
 import type { Collector, CollectorConfig } from '../../lib/types';
 import { useFilterPreview } from '../../hooks/useFilterPreview';
 import { useFolderPreview } from '../../hooks/useFolderPreview';
@@ -47,6 +49,13 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
   const isWorker = config.sourceType === 'worker';
   // A worker source's folders, input and output, are paths on the worker, so both pickers browse it.
   const browse = (path?: string) => (isWorker ? api.browseWorker(config.workerId, path) : api.browse(path));
+  const [workerName, setWorkerName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isWorker) return;
+    workersApi.list().then((all) => setWorkerName(all.find((worker) => worker.id === config.workerId)?.name ?? null), () => setWorkerName(null));
+  }, [isWorker, config.workerId]);
+  // Until the name arrives, the worker's id still says it is a remote machine.
+  const location = browseLabel(isWorker ? (workerName ?? config.workerId) : null);
   const choose = (path: string) => {
     setConfig(picker === 'input' ? { ...config, inputFolder: path } : { ...config, outputFolder: path });
     setPicker(null);
@@ -87,6 +96,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
         <FolderPicker
           startPath={picker === 'input' ? config.inputFolder : config.outputFolder}
           browse={browse}
+          location={location}
           onChoose={choose}
           onClose={() => setPicker(null)}
         />
