@@ -1,3 +1,7 @@
+## Git
+
+Branch from `origin/master` after `git fetch`. The local `master` can lag behind it and give stale code.
+
 ## Agent skills
 
 ### Issue tracker

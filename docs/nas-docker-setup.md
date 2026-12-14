@@ -139,11 +139,36 @@ The sha is in the backup file name, so you can match a backup to the build it wa
 
 The Postiz connection has a LAN URL setting. From the NAS it should still work, but after the move, open the app's Settings, go to the Postiz section, and press Test. Fix the URL if the test fails.
 
-## 11. Mac as an SSH worker (coming in a later change)
+## 11. Mac as an SSH worker, and the clips over SSH
 
-A later change lets the Mac run pipeline stages over SSH. Setting it up will need:
+The NAS can run FFmpeg on the Mac over SSH, and it can read the Mac's clips over the same connection with `sshfs`. This needs no Mac password, which is why it replaces the SMB mount in section 2 for the running setup. The SMB steps stay here only as a fallback.
 
-- Remote Login turned on in the Mac's Sharing settings;
-- FFmpeg installed on the Mac, under `/opt/homebrew/bin`.
+**On the Mac**
 
-Nothing in this step is needed for the NAS setup above.
+1. Turn on Remote Login in System Settings, under General, then Sharing.
+2. Check that FFmpeg is at `/opt/homebrew/bin/ffmpeg` and `/opt/homebrew/bin/ffprobe`.
+
+**On the NAS**
+
+3. Create a worker key with no passphrase: `ssh-keygen -t ed25519 -N "" -C shorteditor-nas-worker -f ~/.ssh/shorteditor_mac`
+4. Add the public key to the Mac's `~/.ssh/authorized_keys`, limited to the NAS's address: `from="<nas-ip>",no-agent-forwarding,no-port-forwarding,no-X11-forwarding <public key>`
+5. Test the login, which also records the Mac's host key: `ssh -i ~/.ssh/shorteditor_mac <mac-user>@<mac-ip> ffmpeg -version`
+
+**Clips over sshfs**
+
+The helper container is privileged, so it has root on the NAS. Run it only once you're happy with that. The key must be owned by root inside the container, because ssh refuses keys owned by another user. The container copies it.
+
+```bash
+docker run -d --name sshfs-clips --privileged --restart unless-stopped --device /dev/fuse \
+  -v <nas-clips-folder>:/mnt/clips:rshared \
+  -v <nas-home>/.ssh/shorteditor_mac:/run/worker_key:ro \
+  -v <nas-home>/.ssh/known_hosts:/run/known_hosts:ro \
+  alpine:3 sh -c "apk add --no-cache sshfs openssh-client >/dev/null && install -m 600 /run/worker_key /root/worker_key && install -m 600 /run/known_hosts /root/known_hosts && exec sshfs -f -o IdentityFile=/root/worker_key,UserKnownHostsFile=/root/known_hosts,StrictHostKeyChecking=yes,allow_other,reconnect,ServerAliveInterval=15,ServerAliveCountMax=3 <mac-user>@<mac-ip>:/Volumes/<share-name> /mnt/clips"
+```
+
+Check that the app container sees the clips at `/Volumes/Data`. Then give the clip folder's path inside `/Volumes/Data` to the collector as a Local source.
+
+**In the app**
+
+6. Set `SHORT_EDITOR_SECRET` in the NAS `.env` before you paste a key. Generate it with `openssl rand -hex 32`. Changing it later makes the pasted key unreadable, so paste the key again if you do.
+7. In Settings, then Workers, add the Mac with its address, user, and the two FFmpeg paths. Paste the contents of `~/.ssh/shorteditor_mac`, then click Test connection.
