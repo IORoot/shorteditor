@@ -32,8 +32,11 @@ from .stages.postiz_export import post_blocker, replaceable_posts
 from .start_points import start_points
 from .validation import build_settings
 from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
-from .thumbnail import clip_length, first_clip, make_thumbnail
-from .worker_store import ANY, ListedWorkers, WorkerDirectory
+from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
+from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
+from . import worker_preview
+from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker_listing import WorkerFolderMissing
 
 _WITH_STAGE = {"running", "blocked", "failed"}
 
@@ -140,6 +143,9 @@ class ProductionService:
         if not 0 <= at < found["length"]:
             raise InvalidInputError(f"{clip} is {found['length']:.1f} s long. Pick a time inside it")
         folder = card.folder or batch.input_folder
+        worker = self._preview_worker(batch)
+        if worker is not None:
+            return self._still_from_worker(worker, folder, clip, at)
         source = stills.find_clip(folder, clip)
         return self._pictures.picture(path=os.path.join(folder, clip), spec=PictureSpec(STILL, f"{at:.3f}"), source=source,
                                       make=lambda target: stills.make_still(source, at, target))
@@ -288,14 +294,77 @@ class ProductionService:
         """The picture of the first clip the scan would keep in this folder. It is cached under the folder's path, so it still
         shows when the folder cannot be reached. A reachable folder with no clip in it is a 404, unless a picture is cached
         for that folder, in which case the cached picture is returned, as the spec says."""
+        worker = self._preview_worker(batch)
+        if worker is not None:
+            return self._first_clip_picture_from_worker(worker, batch, folder, own, spec)
         clip = self._first_scanned_clip(batch, folder, own)
         picture = self._pictures.picture(path=folder, spec=spec, source=clip, make=lambda target: make_thumbnail(clip, target))
         if picture is None and clip is None and os.path.isdir(folder):
             raise NotFoundError("There is no clip in this folder yet")
         return picture
 
+    def _preview_worker(self, batch: Batch) -> Worker | None:
+        """The worker that holds this batch's clips, or None when they are on this computer's own disk.
+        Which worker a batch is tied to is its "Run on" choice; "any" is not one worker, so it is read locally."""
+        if batch.run_on in (ANY, LOCAL_ID) or not self._workers.has(batch.run_on):
+            return None
+        get = getattr(self._workers, "worker", None)  # a service given only worker names cannot reach one
+        return get(batch.run_on) if get is not None else None
+
+    def _first_clip_picture_from_worker(self, worker: Worker, batch: Batch, folder: str, own: dict, spec: PictureSpec) -> str | None:
+        """Like _first_clip_picture, but the clip is on the worker: its frame is taken there and only the picture comes back.
+        When the worker cannot be reached the picture kept for the folder is used, or WorkerUnreachable is raised."""
+        try:
+            kept = self._scan_rule(batch, own, lambda path: worker_preview.clip_length_on_worker(worker, path))
+            try:
+                clip = worker_preview.first_clip_on_worker(worker, folder, kept)
+            except WorkerFolderMissing:
+                return self._pictures.cached(path=folder, spec=spec)
+            if clip is None:
+                cached = self._pictures.cached(path=folder, spec=spec)
+                if cached is None:
+                    raise NotFoundError("There is no clip in this folder yet")
+                return cached
+            return self._pictures.worker_picture(path=folder, spec=spec, fingerprint=clip.fingerprint, make=lambda: self._thumbnail_on_worker(worker, clip.path))
+        except WorkerUnreachable:
+            cached = self._pictures.cached(path=folder, spec=spec)
+            if cached is None:
+                raise
+            return cached
+
+    @staticmethod
+    def _thumbnail_on_worker(worker: Worker, clip: str) -> bytes | None:
+        """A second in, or the first frame when the clip is shorter than that: the same rule as the local thumbnail."""
+        for at in ("1", "0"):
+            data = worker_preview.frame_on_worker(worker, clip, at, width=THUMB_WIDTH, pixel_format="yuvj420p", output_options=("-strict", "unofficial"))
+            if data:
+                return data
+        return None
+
+    def _still_from_worker(self, worker: Worker, folder: str, clip: str, at: float) -> str | None:
+        spec, key = PictureSpec(STILL, f"{at:.3f}"), os.path.join(folder, clip)
+        try:
+            try:
+                found = worker_preview.find_clip_on_worker(worker, folder, clip)
+            except WorkerFolderMissing:
+                found = None
+            if found is None:
+                return self._pictures.cached(path=key, spec=spec)
+            return self._pictures.worker_picture(path=key, spec=spec, fingerprint=found.fingerprint,
+                                                 make=lambda: worker_preview.frame_on_worker(worker, f"file:{found.path}", f"{at:.3f}", width=stills.STILL_WIDTH))
+        except WorkerUnreachable:
+            cached = self._pictures.cached(path=key, spec=spec)
+            if cached is None:
+                raise
+            return cached
+
     def _first_scanned_clip(self, batch: Batch, folder: str, own: dict) -> str | None:
         """The first clip the scan stage would keep: the same file types, name rule, chosen source and shortest length."""
+        return first_clip(folder, self._scan_rule(batch, own, clip_length))
+
+    def _scan_rule(self, batch: Batch, own: dict, length_of: Callable[[str], float]) -> Callable[[str], bool]:
+        """Whether the scan stage would keep a clip: its file type, name rule, chosen source and shortest length.
+        `length_of` reads a clip's length, on this computer or on a worker."""
         try:
             step, stage = self._settings_stage(batch, "scan_folder")
             settings = stage.settings_model(**{**step.settings, **own})
@@ -312,10 +381,10 @@ class ProductionService:
                     return False
             elif not ScanFolder._name_matches(name, settings):
                 return False
-            length = clip_length(path)
+            length = length_of(path)
             return length > 0 and length >= settings.min_length
 
-        return first_clip(folder, kept)
+        return kept
 
     def pipelines_for_choice(self) -> list[PipelineChoice]:
         """The switched-on pipelines a new batch or watch can use."""
