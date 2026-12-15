@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '../../../shared/components/shell/AppShell';
+import { PageTitle } from '../../../shared/components/shell/PageTitle';
 import { Button } from '../../../shared/components/ui/Button';
 import { useAction } from '../../../shared/hooks/useAction';
 import { useLoad } from '../../../shared/hooks/useLoad';
@@ -30,6 +31,9 @@ export interface ProductionPageProps {
   onManagePipelines?: () => void;
 }
 
+const PAGE_TITLE = 'Production';
+const PAGE_DESCRIPTION = 'Production turns a folder of clips into a batch of cards, and each card goes through the pipeline’s stages and waits for you in Review.';
+
 // Without the server's defaults the form still works: an empty output folder means "use the server's".
 const NO_DEFAULTS: Defaults = { outputRoot: '', workers: [] };
 const NO_PIPELINES: PipelineChoice[] = [];
@@ -42,8 +46,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
   const pipelines = useLoad(() => api.pipelines(), []);  // reloaded each time Production opens, so a new pipeline shows up
   const [newOpen, setNewOpen] = useState(false);
   const [copying, setCopying] = useState<Batch | null>(null);  // the batch the New batch form was filled from
-  // the header above the sidebar is laid out here; the open batch puts its title and buttons into it
-  const [titleHost, setTitleHost] = useState<HTMLElement | null>(null);
+  // the header above the sidebar is laid out here; the open batch puts its buttons into it
   const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const items: BatchListItem[] = useMemo(() => (list.state.status === 'ready' ? list.state.data : []), [list.state]);
@@ -143,7 +146,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
 
   let main;
   if (selectedId !== null) {
-    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} header={{ title: titleHost, actions: actionsHost }} />;
+    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} actionsHost={actionsHost} />;
   } else if (list.state.status === 'ready') {
     main = (
       <div className="flex flex-col items-start gap-3 px-2">
@@ -159,7 +162,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
     <>
       <AppShell
         sidebarLabel="Batches"
-        title={<div ref={setTitleHost} />}
+        title={<PageTitle title={PAGE_TITLE} description={PAGE_DESCRIPTION} />}
         actions={<div ref={setActionsHost} className="contents" />}
         sidebar={
           <BatchSidebar

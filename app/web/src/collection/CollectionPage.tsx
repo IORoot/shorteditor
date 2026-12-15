@@ -3,6 +3,7 @@ import { api } from './lib/api';
 import type { Collector, PlanResult, Run, ScheduleDraft } from './lib/types';
 import { useLoad } from '../shared/hooks/useLoad';
 import { AppShell } from '../shared/components/shell/AppShell';
+import { PageTitle } from '../shared/components/shell/PageTitle';
 import { Button } from '../shared/components/ui/Button';
 import { CollectorList } from './features/collectors/CollectorList';
 import { RunHistory } from './features/runs/RunHistory';
@@ -17,6 +18,9 @@ function draftFrom(collector: Collector): ScheduleDraft {
   const { enabled, kind, time, weekdays, dayOfMonth, cron, mode, pollSeconds, settleSeconds, maxFiles } = collector.schedule;
   return { enabled, kind, time, weekdays, dayOfMonth, cron, mode, pollSeconds, settleSeconds, maxFiles };
 }
+
+const PAGE_TITLE = 'Collectors';
+const PAGE_DESCRIPTION = 'A collector takes clips from a source folder, on a schedule or as they appear, and moves, copies or links them into the folders you set.';
 
 export interface CollectionPageProps {
   /** False while another section is on screen: the page stays mounted but stops refreshing. */
@@ -272,16 +276,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
           }}
         />
       }
-      title={
-        selected ? (
-          <div className="flex flex-col gap-1">
-            <h1 className="text-h1 font-bold tracking-[-0.6px]">{selected.name}</h1>
-            <p className="text-small text-text-2">{selected.source} · {selected.transfer}</p>
-          </div>
-        ) : (
-          <p className="text-body text-text-3">{collectors.state.status === 'error' ? 'Select a collector once the backend is reachable.' : 'Select a collector.'}</p>
-        )
-      }
+      title={<PageTitle title={PAGE_TITLE} description={PAGE_DESCRIPTION} />}
       actions={
         selected ? (
           <CollectorActions
@@ -297,6 +292,10 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
         selected ? (
           <div className="flex flex-1 flex-col gap-3">
             {undoNotice}
+            <div className="flex flex-col gap-1">
+              <h2 className="text-h2 font-bold">{selected.name}</h2>
+              <p className="text-small text-text-2">{selected.source} · {selected.transfer}</p>
+            </div>
             {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
             <RunHistory state={runs.state} onUndo={undoRun} />
             {dialog ? (
@@ -312,7 +311,10 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
             ) : null}
           </div>
         ) : (
-          undoNotice
+          <div className="flex flex-col gap-3">
+            {undoNotice}
+            <p className="text-body text-text-3">{collectors.state.status === 'error' ? 'Select a collector once the backend is reachable.' : 'Select a collector.'}</p>
+          </div>
         )
       }
       panel={

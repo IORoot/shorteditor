@@ -45,14 +45,25 @@ afterEach(() => {
 });
 
 describe('CollectionPage layout', () => {
-  it('puts the collector name above the sidebar, in the header across the page', async () => {
+  it('puts the page title above the sidebar, in the header across the page', async () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' })]);
     render(<CollectionPage />);
-    const heading = await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays' });
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Collectors' });
     const side = screen.getByRole('complementary', { name: 'Collectors' });
     expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(side).not.toContainElement(heading);
     expect(screen.getByRole('main')).not.toContainElement(heading);
+  });
+
+  it('keeps the title "Collectors" whichever collector is selected, and shows that collector inside the page', async () => {
+    mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })]);
+    render(<CollectionPage />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Collectors' })).toBeInTheDocument();
+    expect(await within(screen.getByRole('main')).findByRole('heading', { level: 2, name: 'Coach Saturdays' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Class Tuesdays/ }));
+    expect(await within(screen.getByRole('main')).findByRole('heading', { level: 2, name: 'Class Tuesdays' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Collectors' })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 });
 
@@ -60,10 +71,10 @@ describe('CollectionPage duplicate', () => {
   it('switches to the new copy, not the first collector', async () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })]);
     render(<CollectionPage />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Coach Saturdays' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays copy' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Coach Saturdays copy' })).toBeInTheDocument());
+    expect(await screen.findByRole('heading', { level: 2, name: 'Coach Saturdays copy' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Coach Saturdays copy' })).toBeInTheDocument());
   });
 });
 
@@ -72,7 +83,7 @@ describe('CollectionPage delete and undo', () => {
     const trash: ReturnType<typeof makeCollector>[] = [];
     const fetchMock = mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })], trash);
     render(<CollectionPage />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Coach Saturdays' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
@@ -80,11 +91,11 @@ describe('CollectionPage delete and undo', () => {
 
     const notice = await screen.findByRole('status');
     expect(notice).toHaveTextContent('Deleted Coach Saturdays.');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Class Tuesdays' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1, name: 'Coach Saturdays' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Class Tuesdays' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Coach Saturdays' })).not.toBeInTheDocument();
 
     fireEvent.click(within(notice).getByRole('button', { name: 'Undo' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Coach Saturdays' })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/collectors/1/restore', expect.objectContaining({ method: 'POST' }));
     expect(screen.queryByText('Deleted Coach Saturdays.')).not.toBeInTheDocument();
   });

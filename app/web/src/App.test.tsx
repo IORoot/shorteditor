@@ -40,18 +40,18 @@ describe('App sections', () => {
   it('switches to the Production board and back to Collection from the tabs', async () => {
     mockBoth();
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
     expect(await screen.findByRole('complementary', { name: 'Batches' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
   });
 
   it('keeps one header that does not remount on a tab click', { tags: ['full'] }, async () => {
     mockBoth();
     render(<App />);
-    await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 });
+    await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 });
     expect(screen.getAllByRole('banner')).toHaveLength(1);
     const tab = screen.getByRole('button', { name: 'Production' });
     tab.focus();
@@ -65,11 +65,11 @@ describe('App sections', () => {
     mockBoth();
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /Class Tuesdays/ }));
-    expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 2 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
     await screen.findByRole('complementary', { name: 'Batches' });
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 2 })).toBeInTheDocument();
   });
 
   it('does not lose an unsaved collector edit when the user clicks another tab', { tags: ['full'] }, async () => {
@@ -103,7 +103,7 @@ describe('App sections', () => {
         '/api/production/batches': () => jsonResponse([]),
       });
       render(<App />);
-      await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 });
+      await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 });
       fireEvent.click(screen.getByRole('button', { name: 'Production' }));
       await screen.findByRole('complementary', { name: 'Batches' });
       const seen = calls.runs;
@@ -146,7 +146,7 @@ describe('App', () => {
       '/api/collectors/1/runs': () => jsonResponse([]),
     });
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
   });
@@ -187,7 +187,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(await screen.findByRole('heading', { name: 'Edit Collector' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
   });
 
   const plan = {
