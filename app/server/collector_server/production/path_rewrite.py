@@ -31,10 +31,14 @@ PATH_COLUMNS: dict[str, str] = {
     "production_exports.trims": "json",
     "production_cleanups.root": "path",
     "production_cleanups.path": "path",
-    "production_watches.parent_folder": "path",
-    "production_watches.output_root": "path",
-    "production_watches.waiting": "json",
-    "production_watch_seen.folder_path": "path",
+}
+
+# Path columns that belong to a watch, not to the batch being moved. A move never rewrites them, even when they sit under a moved root.
+UNMOVED_PATH_COLUMNS: dict[str, str] = {
+    "production_watches.parent_folder": "a watch's folder, not the moved batch's",
+    "production_watches.output_root": "a watch's output folder, not the moved batch's",
+    "production_watches.waiting": "folders a watch has yet to make batches from",
+    "production_watch_seen.folder_path": "a folder a watch has already seen",
 }
 
 NOT_PATH_COLUMNS: dict[str, str] = {
@@ -144,6 +148,16 @@ NOT_PATH_COLUMNS: dict[str, str] = {
 }
 
 
+def _owned_by(table: str, batch_id: int, output_roots: Sequence[str]) -> tuple[str, tuple]:
+    """The WHERE clause and parameters that pick the rows of `table` belonging to the moved batch. A cleanup has no batch id: it
+    belongs to the batch when it sits in one of the batch's own output folders, given as `output_roots`."""
+    if table == "production_batches":
+        return "id = ?", (batch_id,)
+    if table == "production_cleanups":
+        return f"root IN ({', '.join('?' for _ in output_roots)})", tuple(output_roots)
+    return "batch_id = ?", (batch_id,)
+
+
 def rewrite_path(path: str, old_root: str, new_root: str) -> str:
     """Maps a path under old_root to the same path under new_root. A path outside old_root is returned as it is.
 
@@ -177,21 +191,34 @@ def _walk(value, moves: Sequence[Move]):
     return value
 
 
-def rewrite_stored_paths(db: Database, moves: Sequence[Move]) -> None:
-    """Rewrites every stored path in every column listed in PATH_COLUMNS, under the given moves. A row that does not change is not written."""
-    for key, kind in PATH_COLUMNS.items():
+def _rewrite_value(value: str, kind: str, moves: Sequence[Move]) -> str:
+    if kind == "path":
+        return rewrite_by_moves(value, moves)
+    parsed = json.loads(value)
+    walked = _walk(parsed, moves)
+    return value if walked == parsed else json.dumps(walked)
+
+
+def rewrite_stored_paths(db: Database, moves: Sequence[Move], batch_id: int, output_roots: Sequence[str]) -> None:
+    """Rewrites the stored paths of one batch, in every batch-owned column listed in PATH_COLUMNS, under the given moves. Rows that
+    belong to another batch or a watch are not read or written, even when they sit under a moved root. A row that does not
+    change is not written."""
+    by_table: dict[str, list[str]] = {}
+    for key in PATH_COLUMNS:
         table, column = key.split(".")
-        for row in db.query(f"SELECT rowid AS rid, {column} AS value FROM {table}"):
-            value = row["value"]
-            if value is None:
-                continue
-            if kind == "path":
-                new_value = rewrite_by_moves(value, moves)
-            else:
-                parsed = json.loads(value)
-                walked = _walk(parsed, moves)
-                if walked == parsed:
+        by_table.setdefault(table, []).append(column)
+    for table, columns in by_table.items():
+        where, params = _owned_by(table, batch_id, output_roots)
+        # every column of a row is read before any is written, so a cleanup's root and path are both matched by the same scope
+        for row in db.query(f"SELECT rowid AS rid, {', '.join(columns)} FROM {table} WHERE {where}", params):
+            changes = {}
+            for column in columns:
+                value = row[column]
+                if value is None:
                     continue
-                new_value = json.dumps(walked)
-            if new_value != value:
-                db.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?", (new_value, row["rid"]))
+                new_value = _rewrite_value(value, PATH_COLUMNS[f"{table}.{column}"], moves)
+                if new_value != value:
+                    changes[column] = new_value
+            if changes:
+                assignments = ", ".join(f"{column} = ?" for column in changes)
+                db.execute(f"UPDATE {table} SET {assignments} WHERE rowid = ?", (*changes.values(), row["rid"]))

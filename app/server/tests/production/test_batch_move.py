@@ -146,10 +146,10 @@ def test_source_copies_are_still_present_when_the_database_rewrite_runs(world, m
     real_rewrite = batch_move.rewrite_stored_paths
     seen = {}
 
-    def checking_rewrite(db, moves):
+    def checking_rewrite(db, moves, *args):
         seen["clip"] = (clips / "class-1" / "a.mp4").exists()
         seen["final"] = final.exists()
-        real_rewrite(db, moves)
+        real_rewrite(db, moves, *args)
 
     monkeypatch.setattr(batch_move, "rewrite_stored_paths", checking_rewrite)
     service.move_batch(batch.id, run_on="pc", output_root=str(nas_output(tmp_path)))
@@ -166,8 +166,8 @@ def test_a_failed_database_transaction_rolls_back_and_removes_the_destination_co
     before_card = service._passes.get(card.id)
     real_rewrite = batch_move.rewrite_stored_paths
 
-    def rewrite_then_fail(db, moves):
-        real_rewrite(db, moves)  # changes rows inside the transaction, then the transaction fails
+    def rewrite_then_fail(db, moves, *args):
+        real_rewrite(db, moves, *args)  # changes rows inside the transaction, then the transaction fails
         raise RuntimeError("the database went away")
 
     monkeypatch.setattr(batch_move, "rewrite_stored_paths", rewrite_then_fail)
