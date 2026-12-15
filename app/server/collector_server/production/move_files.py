@@ -59,7 +59,6 @@ def move_files(
     *,
     nas: Files = LOCAL_FILES,
     dry_run: bool = False,
-    log: Callable[[str], None] = lambda _: None,
     copied: Callable[[str], None] = lambda _: None,
 ) -> MovePlan:
     """Copies the files at `relatives` between `nas_root` on the NAS and `worker_root` on the worker, in the given direction,
@@ -90,7 +89,6 @@ def move_files(
         source_path = posixpath.join(source_root, relative)
         destination_path = posixpath.join(destination_root, relative)
         destination.makedirs(posixpath.dirname(destination_path))
-        log(f"Copying {relative} ({sizes[relative]} bytes)")
         _copy_checked(worker, direction, source_path, destination, destination_path, sizes[relative], relative)
         copied(destination_path)
     return plan
