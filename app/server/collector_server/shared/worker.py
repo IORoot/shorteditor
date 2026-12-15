@@ -132,6 +132,11 @@ except (OSError, ValueError) as error:
     sys.exit(2)
 print("done: " + str(received))
 """
+REMOVE_PART_SCRIPT = """
+import os, sys
+if os.path.exists(sys.argv[1]):
+    os.remove(sys.argv[1])
+"""
 RAW_CHUNK = 64 * 1024
 
 
@@ -198,7 +203,17 @@ class SshWorker:
                 output, errors = process.communicate()  # stdin is the file itself: the bytes never pass through this process
             code = self._transfer_code(process.returncode, address, path)
             if code != 0 or output.decode(errors="replace").strip() != f"done: {expected_size}":
+                self._remove_remote_part(address, path, remote_path + ".part")
                 raise TransferError(f"the copy to the worker did not arrive whole ({_last_line(errors)})")
+
+    def _remove_remote_part(self, address: str, key_path: str | None, part_path: str) -> None:
+        """Best effort: removes a partial copy from the worker over a fresh connection. If the worker cannot be reached,
+        nothing is removed now; the partial copy is never renamed into place, and the next copy overwrites it."""
+        command = " ".join(shlex.quote(item) for item in ["python3", "-c", REMOVE_PART_SCRIPT, part_path])
+        try:
+            subprocess.run(self._ssh_argv(address, command, key_path), stdin=DEVNULL, capture_output=True, timeout=CONNECT_TIMEOUT_SECONDS * 3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     def fetch_raw(self, remote_path: str, local_path: str, expected_size: int) -> None:
         """Copies a file from the worker to this computer as raw bytes over this worker's connection. The file appears at
