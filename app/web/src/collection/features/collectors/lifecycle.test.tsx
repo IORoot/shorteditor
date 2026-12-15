@@ -45,7 +45,7 @@ describe('DeleteCollectorDialog', () => {
 describe('CollectorList new button', () => {
   it('opens the new collector flow', { tags: ['full'] }, () => {
     const onNew = vi.fn();
-    render(<CollectorList state={{ status: 'ready', data: [makeCollector()] }} selectedId={1} onSelect={() => undefined} onToggle={() => undefined} onRetry={() => undefined} onNew={onNew} />);
+    render(<CollectorList state={{ status: 'ready', data: [makeCollector()] }} onOpen={() => undefined} onToggle={() => undefined} onRetry={() => undefined} onNew={onNew} />);
     fireEvent.click(screen.getByRole('button', { name: 'New collector' }));
     expect(onNew).toHaveBeenCalled();
   });
@@ -76,7 +76,7 @@ describe('collector API calls', () => {
 describe('turning a collector on or off', () => {
   it('shows a turned-off collector as off and offers to turn it on', { tags: ['full'] }, () => {
     const onToggle = vi.fn();
-    render(<CollectorList onNew={() => undefined} state={{ status: 'ready', data: [makeCollector({ active: false })] }} selectedId={1} onSelect={() => undefined} onToggle={onToggle} onRetry={() => undefined} />);
+    render(<CollectorList onNew={() => undefined} state={{ status: 'ready', data: [makeCollector({ active: false })] }} onOpen={() => undefined} onToggle={onToggle} onRetry={() => undefined} />);
     expect(screen.getByText('Turned off')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('switch', { name: 'Turn on Coach Saturdays' }));
     expect(onToggle).toHaveBeenCalledWith(1, true);

@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react';
-import { Check, ChevronLeft, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Check, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { browseLabel } from '../../lib/browseLabel';
 import { workersApi } from '../../../shared/lib/workersApi';
-import type { Collector, CollectorConfig } from '../../lib/types';
+import type { Collector, CollectorConfig, PlanResult, ScheduleDraft } from '../../lib/types';
+import { draftFrom } from '../../lib/scheduleDraft';
+import { useLoad } from '../../../shared/hooks/useLoad';
+import { ScheduleSettings } from '../schedule/ScheduleSettings';
 import { useFilterPreview } from '../../hooks/useFilterPreview';
 import { useFolderPreview } from '../../hooks/useFolderPreview';
+import { Breadcrumbs } from '../../../shared/components/ui/Breadcrumbs';
 import { Button } from '../../../shared/components/ui/Button';
 import { FormField } from '../../../shared/components/ui/FormField';
 import { SectionCard } from '../../../shared/components/ui/SectionCard';
@@ -23,13 +27,20 @@ export interface EditCollectorScreenProps {
   onCancel: () => void;
   onSaved: () => void;
   onDelete: () => void;
+  /** Run and copy buttons for this collector, in the header before Delete. */
+  headerActions?: ReactNode;
+  /** The run history, at the bottom of the form. */
+  history?: ReactNode;
 }
 
-export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: EditCollectorScreenProps) {
+export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete, headerActions, history }: EditCollectorScreenProps) {
   const [config, setConfig] = useState<CollectorConfig>(collector.config);
   const [picker, setPicker] = useState<PickerTarget>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState<ScheduleDraft>(() => draftFrom(collector));
+  // under Auto-collect, how many matching clips the source already holds: the first run will take them
+  const waiting = useLoad<PlanResult>(schedule.mode === 'auto' ? () => api.dryRun(collector.id) : null, [collector.id, schedule.mode]);
   const preview = useFolderPreview(config, SAMPLE_DATE);
   const filterPreview = useFilterPreview(config);
 
@@ -38,6 +49,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
     setError(null);
     try {
       await api.saveConfig(collector.id, config);
+      await api.saveSchedule(collector.id, schedule);
       onSaved();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the collector');
@@ -62,45 +74,52 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
   };
 
   return (
-    <div className="grid flex-1 grid-cols-[minmax(0,1fr)_380px] gap-6 px-2 max-[1100px]:grid-cols-1">
-      <div className="flex min-w-0 flex-col gap-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <button type="button" onClick={onCancel} className="flex items-center gap-1.5 text-small font-medium text-text-2">
-              <ChevronLeft size={14} aria-hidden="true" />
-              Collectors / {collector.name}
-            </button>
-            <h1 className="text-h1 font-bold tracking-[-0.6px]">Edit Collector</h1>
-          </div>
-          <div className="flex gap-2.5">
+    <div className="flex flex-1 flex-col gap-5 px-2">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+          <Breadcrumbs crumbs={[{ label: 'Collectors', onOpen: onCancel }, { label: collector.name }]} />
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {headerActions}
             <Button variant="danger" icon={<Trash2 size={15} aria-hidden="true" />} onClick={onDelete}>Delete</Button>
             <Button icon={<X size={15} aria-hidden="true" />} onClick={onCancel}>Cancel</Button>
             <Button variant="primary" icon={<Check size={15} aria-hidden="true" />} onClick={save} disabled={saving}>
               {saving ? 'Saving…' : 'Save collector'}
             </Button>
           </div>
+      </div>
+      <div className="grid flex-1 grid-cols-[minmax(0,1fr)_380px] gap-6 max-[1100px]:grid-cols-1">
+        <div className="flex min-w-0 flex-col gap-5">
+          {error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
+          <SectionCard title="General" description="Name shown in the sidebar and on every Batch this Collector creates.">
+            <FormField label="Name" value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} />
+          </SectionCard>
+          <SourceSection config={config} onChange={setConfig} onBrowseInput={() => setPicker('input')} />
+          <FiltersSection config={config} onChange={setConfig} />
+          <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} browseDisabled={isWorker && !config.workerId} />
+          <SectionCard title="Schedule" description="Run on a timetable, or Auto-collect to take clips as they appear.">
+            <ScheduleSettings
+              draft={schedule}
+              summary={collector.schedule.summary}
+              nextRun={collector.schedule.nextRun}
+              waiting={waiting.state.status === 'ready' ? waiting.state.data.totalFiles + (waiting.state.data.heldBack ?? 0) : null}
+              onChange={setSchedule}
+            />
+          </SectionCard>
+          {history}
         </div>
-        {error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
-        <SectionCard title="General" description="Name shown in the sidebar and on every Batch this Collector creates.">
-          <FormField label="Name" value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} />
-        </SectionCard>
-        <SourceSection config={config} onChange={setConfig} onBrowseInput={() => setPicker('input')} />
-        <FiltersSection config={config} onChange={setConfig} />
-        <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} browseDisabled={isWorker && !config.workerId} />
+        <div className="flex min-w-0 flex-col gap-5">
+          <FilterPreviewCard preview={filterPreview} />
+          <PreviewPanel state={preview} outputFolder={config.outputFolder} />
+        </div>
+        {picker ? (
+          <FolderPicker
+            startPath={picker === 'input' ? config.inputFolder : config.outputFolder}
+            browse={browse}
+            location={location}
+            onChoose={choose}
+            onClose={() => setPicker(null)}
+          />
+        ) : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-5">
-        <FilterPreviewCard preview={filterPreview} />
-        <PreviewPanel state={preview} outputFolder={config.outputFolder} />
-      </div>
-      {picker ? (
-        <FolderPicker
-          startPath={picker === 'input' ? config.inputFolder : config.outputFolder}
-          browse={browse}
-          location={location}
-          onChoose={choose}
-          onClose={() => setPicker(null)}
-        />
-      ) : null}
     </div>
   );
 }

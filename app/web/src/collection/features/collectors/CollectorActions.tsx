@@ -1,20 +1,17 @@
-import { Copy, Eye, Play, SlidersHorizontal } from 'lucide-react';
+import { Copy, Eye, Play } from 'lucide-react';
 import { Button } from '../../../shared/components/ui/Button';
 
 export interface CollectorActionsProps {
-  onEdit: () => void;
   onDuplicate?: () => void;
   onDryRun?: () => void;
   onRun?: () => void;
   runDisabled?: boolean;
 }
 
-export function CollectorActions({ onEdit, onDuplicate, onDryRun, onRun, runDisabled = false }: CollectorActionsProps) {
+/** The run and copy actions for the open collector, shown in its edit page header. */
+export function CollectorActions({ onDuplicate, onDryRun, onRun, runDisabled = false }: CollectorActionsProps) {
   return (
-    <div role="group" aria-label="Collector actions" className="flex justify-end gap-2.5 whitespace-nowrap">
-      <Button icon={<SlidersHorizontal size={15} aria-hidden="true" />} onClick={onEdit}>
-        Edit
-      </Button>
+    <div role="group" aria-label="Collector actions" className="flex flex-wrap justify-end gap-2.5 whitespace-nowrap">
       <Button icon={<Copy size={15} aria-hidden="true" />} onClick={onDuplicate}>
         Duplicate
       </Button>
