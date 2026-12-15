@@ -172,13 +172,16 @@ def rewrite_path(path: str, old_root: str, new_root: str) -> str:
     return path
 
 
+def move_for(path: str, moves: Sequence[Move]) -> Move | None:
+    """The move whose old root holds the path, the longest root winning when roots are nested. None when no old root holds it."""
+    matches = [(old, new) for old, new in moves if path == old.rstrip("/") or path.startswith(old.rstrip("/") + "/")]
+    return max(matches, key=lambda move: len(move[0].rstrip("/"))) if matches else None
+
+
 def rewrite_by_moves(path: str, moves: Sequence[Move]) -> str:
     """Rewrites a path under the move whose old root is the longest match, so nested roots pick the inner one."""
-    matches = [(old, new) for old, new in moves if path == old.rstrip("/") or path.startswith(old.rstrip("/") + "/")]
-    if not matches:
-        return path
-    old, new = max(matches, key=lambda move: len(move[0].rstrip("/")))
-    return rewrite_path(path, old, new)
+    move = move_for(path, moves)
+    return path if move is None else rewrite_path(path, *move)
 
 
 def _walk(value, moves: Sequence[Move]):

@@ -46,6 +46,8 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
   const [inputFolder, setInputFolder] = useState(batch.inputFolder);
   const [settings, setSettings] = useState<SettingsForm>({ outputRoot: batch.outputRoot, folderTemplate: batch.folderTemplate, runOn: batch.runOn, pipelineId: batch.pipelineId, autoRun: batch.autoRun, processOnWorker: wasOnWorker });
   const [movingBack, setMovingBack] = useState(false);
+  // the output folder a move writes to: null until one is chosen, kept apart from the batch's own output folder in settings
+  const [moveOutputRoot, setMoveOutputRoot] = useState<string | null>(null);
   const [planning, setPlanning] = useState<{ move: BatchMove; plan: MovePlan } | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -59,39 +61,51 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
   const changingWorker = onWorker && (!wasOnWorker || movingBack);
   const moveToWorker = onWorker && !wasOnWorker && settings.runOn !== batch.runOn;
   const moveBack = wasOnWorker && movingBack;
+  const moveFieldShown = moveToWorker || moveBack; // the output folder field then names where the move writes, not the batch's own folder
   const move: BatchMove | null = moveToWorker
-    ? { runOn: settings.runOn, outputRoot: settings.outputRoot.trim() }
+    ? { runOn: settings.runOn, outputRoot: (moveOutputRoot ?? '').trim() }
     : moveBack
-      ? { runOn: settings.runOn, inputFolder: inputFolder.trim(), outputRoot: settings.outputRoot.trim() }
+      ? { runOn: settings.runOn, inputFolder: inputFolder.trim(), outputRoot: (moveOutputRoot ?? '').trim() }
       : null;
   const moveReady = move === null || (move.outputRoot !== '' && (move.inputFolder === undefined || move.inputFolder !== ''));
   const valid = name.trim() !== '' && (moveToWorker || inputFolder.trim() !== '') && moveReady && (!watching || timingOk);
   const planShown = planning !== null && move !== null && sameMove(planning.move, move);
 
   const change = (patch: Partial<SettingsForm>) => {
+    const { outputRoot, ...rest } = patch;
+    if (outputRoot !== undefined) {
+      if (moveFieldShown) setMoveOutputRoot(outputRoot);
+      else setSettings((current) => ({ ...current, outputRoot }));
+    }
     // a normal batch's output folder is on the worker; a move to another worker needs one on the NAS instead
-    const next = patch.runOn !== undefined && !wasOnWorker ? { ...patch, outputRoot: patch.runOn === batch.runOn ? batch.outputRoot : '' } : patch;
-    setSettings((current) => ({ ...current, ...next }));
+    if (rest.runOn !== undefined && !wasOnWorker) {
+      setMoveOutputRoot(null);
+      if (rest.runOn === batch.runOn) setSettings((current) => ({ ...current, ...rest, outputRoot: batch.outputRoot }));
+      else setSettings((current) => ({ ...current, ...rest }));
+      return;
+    }
+    setSettings((current) => ({ ...current, ...rest }));
   };
 
   const toggleMovingBack = (on: boolean) => {
     setMovingBack(on);
     setPlanError(null);
+    setMoveOutputRoot(null);
     if (on) {
       setInputFolder('');
-      setSettings((current) => ({ ...current, outputRoot: '' }));
     } else {
       setInputFolder(batch.inputFolder);
       setSettings((current) => ({ ...current, outputRoot: batch.outputRoot, runOn: batch.runOn }));
     }
   };
 
-  const patchFor = (moving: boolean): BatchUpdate => {
+  /** The batch's changed settings. With `movingFolders`, the input and output folders are left out: the move writes them. */
+  const patchFor = ({ movingFolders }: { movingFolders: boolean }): BatchUpdate => {
     const patch: BatchUpdate = {};
     if (name.trim() !== batch.name) patch.name = name.trim();
-    if (!moving && inputFolder.trim() !== batch.inputFolder) patch.inputFolder = inputFolder.trim();
+    if (!movingFolders && inputFolder.trim() !== batch.inputFolder) patch.inputFolder = inputFolder.trim();
     if (settings.pipelineId !== null && settings.pipelineId !== batch.pipelineId) patch.pipelineId = settings.pipelineId;
-    if (!moving && settings.outputRoot.trim() !== '' && settings.outputRoot.trim() !== batch.outputRoot) patch.outputRoot = settings.outputRoot.trim();
+    if (!movingFolders && settings.outputRoot.trim() !== '' && settings.outputRoot.trim() !== batch.outputRoot) patch.outputRoot = settings.outputRoot.trim();
     if (settings.folderTemplate.trim() !== '' && settings.folderTemplate !== batch.folderTemplate) patch.folderTemplate = settings.folderTemplate;
     if (settings.autoRun !== batch.autoRun) patch.autoRun = settings.autoRun;
     if (canWatch) {
@@ -110,7 +124,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
       void checkMove(move);
       return;
     }
-    onSave(patchFor(false));
+    onSave(patchFor({ movingFolders: false }));
   };
 
   const checkMove = async (request: BatchMove) => {
@@ -127,7 +141,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
   };
 
   const confirmMove = () => {
-    if (planning) onSave(patchFor(true), planning.move);
+    if (planning) onSave(patchFor({ movingFolders: true }), planning.move);
   };
 
   const destination = (request: BatchMove): string => {
@@ -164,7 +178,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
           </div>
         ) : null}
         <BatchSettingsFields
-          value={settings}
+          value={{ ...settings, outputRoot: moveFieldShown ? (moveOutputRoot ?? '') : settings.outputRoot }}
           onChange={change}
           defaults={changingWorker ? { ...defaults, workers: workerChoices } : defaults}
           pipelines={pipelines}

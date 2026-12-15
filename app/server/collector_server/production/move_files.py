@@ -106,16 +106,16 @@ def _copy_checked(worker, direction: str, source_path: str, destination: Files, 
                 worker.fetch_raw(source_path, destination_path, size)
         except TransferError as error:
             problem = str(error)
-            _remove(destination, destination_path)
+            remove_quietly(destination, destination_path)
             continue
         except WorkerUnreachable as away:
-            _remove(destination, destination_path)
+            remove_quietly(destination, destination_path)
             raise WorkerUnreachable(f"the worker dropped while {relative} was being copied ({away})", away.reason) from away
         arrived = _size_or_none(destination, destination_path)
         if arrived == size:
             return
         problem = f"the copy is {arrived} bytes, the source is {size} bytes"
-        _remove(destination, destination_path)
+        remove_quietly(destination, destination_path)
     raise MoveError(f"{relative} could not be copied: {problem}")
 
 
@@ -126,8 +126,10 @@ def _size_or_none(files: Files, path: str) -> int | None:
         return None
 
 
-def _remove(files: Files, path: str) -> None:
+def remove_quietly(files: Files, path: str) -> None:
+    """Removes a file on the NAS or a worker, best effort. A copy that cannot be removed now is left behind: a retry overwrites
+    it, and a batch move no longer points at it."""
     try:
         files.remove(path)
-    except OSError:
-        pass  # best effort: a copy that is not removed now is overwritten by the next attempt
+    except (OSError, WorkerUnreachable):
+        pass

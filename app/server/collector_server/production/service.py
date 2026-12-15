@@ -39,7 +39,7 @@ from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
 from .proxy_cache import PROXY, STRIP, ProxyCache
 from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
 from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
-from .batch_move import move_batch_files, nas_source_folder, to_nas_moves, to_worker_moves
+from .batch_move import MOVE_BLOCKING_STATUSES, move_batch_files, nas_source_folder, to_nas_moves, to_worker_moves
 from .move_files import TO_NAS, TO_WORKER, MovePlan
 
 
@@ -1125,7 +1125,7 @@ class ProductionService:
         """The checks and the copies of a move; with dry_run, the checks and the plan only."""
         batch = self._need_batch(batch_id)
         cards = self._passes.for_batch(batch_id)
-        if any(c.status in ("queued", "running") for c in cards):
+        if any(c.status in MOVE_BLOCKING_STATUSES for c in cards):
             raise StateError("This batch is waiting or running. Pause or stop it first")
         if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
             raise InvalidInputError("Choose a worker to move this batch to")

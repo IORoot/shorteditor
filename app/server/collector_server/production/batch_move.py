@@ -4,29 +4,25 @@ import posixpath
 from collections.abc import Callable, Sequence
 
 from collector_server.shared.database import Database
-from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker import Worker
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 from .final_copy import final_batch_dir
 from .models import NORMAL_MODE, PROCESS_ON_WORKER_MODE, Batch, Pass
-from .move_files import TO_NAS, TO_WORKER, MoveError, MovePlan, list_files, move_files, space_needed
-from .path_rewrite import Move, rewrite_stored_paths
+from .move_files import TO_NAS, TO_WORKER, MoveError, MovePlan, list_files, move_files, remove_quietly, space_needed
+from .path_rewrite import Move, move_for, rewrite_stored_paths
 from .output_paths import folder_name
 
 # A move copies the batch's clips and finished videos first, then rewrites every stored path and the batch's own fields in one
 # database transaction, and only after that removes the source copies. Any failure before the commit removes the destination
 # copies the move wrote, and the batch is left as it was.
 SOURCE_SUBFOLDER = "source"  # the NAS folder that holds a worker batch's clips: <output root>/<batch folder>/source
+# A card in one of these statuses is working on the batch's files, so the batch cannot move until it stops. A paused or held card can move.
+MOVE_BLOCKING_STATUSES = ("queued", "running")
 
 
 def nas_source_folder(output_root: str, batch: Batch) -> str:
     return posixpath.join(output_root, folder_name(batch), SOURCE_SUBFOLDER)
-
-
-def _base_for(path: str, bases: Sequence[Move]) -> Move | None:
-    """The move whose old root holds the path, the longest root winning when roots are nested."""
-    matches = [(old, new) for old, new in bases if path == old.rstrip("/") or path.startswith(old.rstrip("/") + "/")]
-    return max(matches, key=lambda move: len(move[0].rstrip("/"))) if matches else None
 
 
 def _relative(path: str, root: str) -> str:
@@ -62,7 +58,7 @@ def move_batch_files(
             continue
         if not src.isdir(card.folder):
             raise MoveError(f"The folder {card.folder} does not exist")
-        if _base_for(card.folder, [(clip_base, new_input)]) is None:
+        if move_for(card.folder, [(clip_base, new_input)]) is None:
             raise MoveError(f"The folder {card.folder} is not inside the batch's input folder")
         for relative in list_files(src, card.folder):
             clip_relatives.add(_relative(posixpath.join(card.folder, relative), clip_base))
@@ -74,7 +70,7 @@ def move_batch_files(
         if card.output is None:
             continue
         path = card.output.path
-        base = _base_for(path, output_bases)
+        base = move_for(path, output_bases)
         if base is None:
             raise MoveError(f"The finished video {path} is not inside the batch's output folder")
         if not src.isfile(path):
@@ -108,12 +104,12 @@ def move_batch_files(
             update_batch(batch.id, **fields)
     except BaseException:
         for path in written:
-            _remove_quietly(dst, path)
+            remove_quietly(dst, path)
         raise
 
     # the commit has happened: the source copies can go
     for path in source_paths:
-        _remove_quietly(src, path)
+        remove_quietly(src, path)
     return None
 
 
@@ -125,13 +121,6 @@ def _move(worker: Worker, direction: str, source_root: str, destination_root: st
     else:
         nas_root, worker_root = source_root, destination_root
     return move_files(worker, direction, nas_root, worker_root, relatives, nas=LOCAL_FILES, dry_run=dry_run, copied=copied)
-
-
-def _remove_quietly(files: Files, path: str) -> None:
-    try:
-        files.remove(path)
-    except (OSError, WorkerUnreachable):
-        pass  # a copy that cannot be removed now is left behind; the batch no longer points at it
 
 
 def to_nas_moves(batch: Batch, new_input: str, new_output_root: str) -> tuple[list[Move], list[Move]]:
