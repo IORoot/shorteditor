@@ -6,8 +6,8 @@ import { WorkersSection } from './WorkersSection';
 const SECRET_HINT = 'Set SHORT_EDITOR_SECRET before pasting a key, so that the key can be stored encrypted';
 const PEM = '-----BEGIN OPENSSH PRIVATE KEY-----\nkey-body-marker\n-----END OPENSSH PRIVATE KEY-----';
 
-const thisComputer: WorkerRecord = { id: 'local', name: 'This computer', kind: 'local', addresses: [], sshUser: '', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', position: 0, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
-const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example', 'tailnet.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', position: 1, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
+const thisComputer: WorkerRecord = { id: 'local', name: 'This computer', kind: 'local', addresses: [], sshUser: '', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, position: 0, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
+const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example', 'tailnet.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, position: 1, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
 const spare: WorkerRecord = { ...mac, id: 'ssh-2', name: 'Spare', addresses: ['spare.example'], position: 2 };
 
 function workers(over: Record<string, unknown> = {}) {
@@ -69,8 +69,26 @@ describe('WorkersSection', () => {
     fireEvent.click(within(region).getByRole('button', { name: 'Save worker' }));
     await waitFor(() => expect(workerApi.add).toHaveBeenCalledWith({
       name: 'Studio Mac', addresses: ['lan.example', 'tailnet.example'], sshUser: 'andy', port: 22,
-      ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe',
+      ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2,
     }));
+  });
+
+  it('a new worker runs two process-on-worker cards at once by default, and a changed limit is saved', async () => {
+    const { region, workerApi } = renderSection();
+    fireEvent.click(await within(region).findByRole('button', { name: 'Add a worker' }));
+    expect(within(region).getByLabelText('Cards at once')).toHaveValue('2');
+    fireEvent.change(within(region).getByLabelText('Name'), { target: { value: 'Studio Mac' } });
+    fireEvent.change(within(region).getByLabelText('Addresses'), { target: { value: 'lan.example' } });
+    fireEvent.change(within(region).getByLabelText('SSH user'), { target: { value: 'andy' } });
+    fireEvent.change(within(region).getByLabelText('Cards at once'), { target: { value: '3' } });
+    fireEvent.click(within(region).getByRole('button', { name: 'Save worker' }));
+    await waitFor(() => expect(workerApi.add).toHaveBeenCalledWith(expect.objectContaining({ concurrency: 3 })));
+  });
+
+  it('edit shows the limit the worker has saved', async () => {
+    const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, { ...mac, concurrency: 4 }]) }));
+    fireEvent.click(await within(region).findByRole('button', { name: 'Edit Mac' }));
+    expect(within(region).getByLabelText('Cards at once')).toHaveValue('4');
   });
 
   it('edits a worker and saves the change to it', async () => {

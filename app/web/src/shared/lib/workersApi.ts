@@ -15,6 +15,8 @@ export interface WorkerRecord {
   port: number;
   ffmpegPath: string;
   ffprobePath: string;
+  /** How many process-on-worker cards run on this worker at once. */
+  concurrency: number;
   /** The order "Any" tries the SSH workers in. */
   position: number;
   /** The address that last answered, or null. */
@@ -31,6 +33,7 @@ export interface WorkerSettings {
   port: number;
   ffmpegPath: string;
   ffprobePath: string;
+  concurrency: number;
 }
 
 export interface WorkerCheck {

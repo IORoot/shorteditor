@@ -22,12 +22,14 @@ interface Draft {
   port: string;
   ffmpegPath: string;
   ffprobePath: string;
+  concurrency: string;
 }
 
-const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE };
+const DEFAULT_CONCURRENCY = 2;
+const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE, concurrency: String(DEFAULT_CONCURRENCY) };
 
 function draftOf(worker: WorkerRecord): Draft {
-  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath };
+  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath, concurrency: String(worker.concurrency) };
 }
 
 /** Addresses are typed separated by commas or spaces; the order typed is the order tried. */
@@ -39,6 +41,7 @@ function settingsOf(draft: Draft): WorkerSettings {
     port: Number(draft.port) || 22,
     ffmpegPath: draft.ffmpegPath.trim(),
     ffprobePath: draft.ffprobePath.trim(),
+    concurrency: Number(draft.concurrency) || DEFAULT_CONCURRENCY,
   };
 }
 
@@ -127,6 +130,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
       <FormField label="Port" inputMode="numeric" value={draft.port} onChange={(event) => setDraft({ ...draft, port: event.target.value })} />
       <FormField label="FFmpeg path" value={draft.ffmpegPath} onChange={(event) => setDraft({ ...draft, ffmpegPath: event.target.value })} />
       <FormField label="FFprobe path" value={draft.ffprobePath} onChange={(event) => setDraft({ ...draft, ffprobePath: event.target.value })} />
+      <FormField label="Cards at once" inputMode="numeric" value={draft.concurrency} onChange={(event) => setDraft({ ...draft, concurrency: event.target.value })} helper="How many process-on-worker cards run on this worker at the same time, from 1 to 10." />
       <div className="flex gap-2">
         <Button variant="primary" disabled={busy} onClick={save}>Save worker</Button>
         <Button variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>

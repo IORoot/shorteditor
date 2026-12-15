@@ -50,6 +50,20 @@ def test_the_api_returns_the_fields_the_user_set(client):
     assert mac["lastAddress"] is None and mac["lastCheckedAt"] is None and mac["lastCheckResult"] is None
 
 
+def test_a_worker_runs_two_process_on_worker_cards_at_once_by_default(client):
+    mac = add(client)
+    assert mac["concurrency"] == 2
+    assert client.get(WORKERS).json()[1]["concurrency"] == 2
+
+
+def test_the_concurrency_limit_can_be_changed_through_the_api(client):
+    mac = add(client)
+    response = client.put(f"{WORKERS}/{mac['id']}", json={**MAC, "concurrency": 4})
+    assert response.status_code == 200
+    assert response.json()["concurrency"] == 4
+    assert client.get(WORKERS).json()[1]["concurrency"] == 4
+
+
 def test_an_edit_changes_the_worker_in_place(client):
     mac = add(client)
     response = client.put(f"{WORKERS}/{mac['id']}", json={**MAC, "name": "Studio Mac mini", "addresses": ["10.0.0.9"], "port": 2222})
@@ -109,6 +123,8 @@ def test_an_unknown_worker_is_not_found(client):
         {"ffmpegPath": "ffmpeg"},
         {"ffmpegPath": "/opt/homebrew/bin/ffmpeg\n"},
         {"ffprobePath": ""},
+        {"concurrency": 0},
+        {"concurrency": 11},
     ],
 )
 def test_invalid_worker_settings_are_refused(client, changes):

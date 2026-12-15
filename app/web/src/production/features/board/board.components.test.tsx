@@ -190,7 +190,7 @@ describe('Board', () => {
 });
 
 describe('a card waiting for an SSH worker', () => {
-  const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', position: 1, lastAddress: null, lastCheckedAt: '2026-12-14T10:00:00Z', lastCheckResult: 'unreachable' };
+  const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, position: 1, lastAddress: null, lastCheckedAt: '2026-12-14T10:00:00Z', lastCheckResult: 'unreachable' };
   const workersWith = (over: Partial<WorkersState> = {}): WorkersState => ({ workers: [mac], checkNow: vi.fn().mockResolvedValue(undefined), checking: null, ...over });
 
   beforeEach(() => {

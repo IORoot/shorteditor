@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
@@ -23,13 +24,23 @@ class _Runner(Protocol):
     def run(self, pass_id: int, worker: Worker) -> None: ...
 
 
+@dataclass(frozen=True)
+class _Job:
+    """A card that is running: the worker it runs on, its thread, and whether it is a process-on-worker card."""
+
+    worker_id: str
+    thread: threading.Thread
+    on_worker: bool
+
+
 def _seconds_between(earlier: str, later: str) -> float:
     return (datetime.fromisoformat(later) - datetime.fromisoformat(earlier)).total_seconds()
 
 
 class JobQueue:
-    """Starts waiting passes in the order they were queued, one job per worker. A card whose worker is away waits
-    for it, and the worker is checked every RECHECK_SECONDS while a card waits."""
+    """Starts waiting passes in the order they were queued. A worker runs one normal card at a time, and nothing else
+    while it runs; process-on-worker cards share a worker, up to its concurrency limit. A card whose worker is away
+    waits for it, and the worker is checked every RECHECK_SECONDS while a card waits."""
 
     def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str], cleanups: CleanupLedger | None = None,
                  scratch_root: str = SCRATCH_ROOT) -> None:
@@ -38,7 +49,7 @@ class JobQueue:
         self._workers: WorkerRoster = FixedWorkers(workers) if isinstance(workers, dict) else workers
         self._scratch_root = scratch_root  # the folder on a worker whose disk a process_on_worker card's copies go on
         self._lock = threading.Lock()
-        self._busy: dict[str, tuple[int, threading.Thread]] = {}  # worker id -> (pass id, its thread)
+        self._busy: dict[int, _Job] = {}  # pass id -> the card that is running
         # Held in memory only: a restart starts with none, and the worker's copies are removed by recover() and the owed cleanups.
         self._reserved: dict[int, tuple[str, int]] = {}  # pass id -> (worker id, bytes reserved there while the card runs)
 
@@ -49,11 +60,8 @@ class JobQueue:
             self._forget_finished()
             self._recheck_away_workers()
             self._settle_owed_cleanups()
-            if len(self._busy) >= len(self._workers.ids()):
-                return started  # every worker is busy, so there is nothing to look for
-            active = {pass_id for pass_id, _ in self._busy.values()}
             for waiting in self._passes.queued():
-                if waiting.id in active:
+                if waiting.id in self._busy:
                     continue
                 batch = self._batches.get(waiting.batch_id)
                 run_on = batch.run_on
@@ -72,14 +80,14 @@ class JobQueue:
                 if need is not None:
                     self._reserved[waiting.id] = (worker_id, need)
                 thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(worker_id)), daemon=True)
-                self._busy[worker_id] = (waiting.id, thread)
+                self._busy[waiting.id] = _Job(worker_id, thread, on_worker=need is not None)
                 thread.start()
                 started.append(waiting.id)
         return started
 
     def wait_idle(self, timeout: float = 30) -> None:
         with self._lock:
-            threads = [thread for _, thread in self._busy.values()]
+            threads = [job.thread for job in self._busy.values()]
         for thread in threads:
             thread.join(timeout)
 
@@ -111,16 +119,16 @@ class JobQueue:
     def _settle_owed_cleanups(self) -> None:
         """Removes what an earlier run could not, on each disk that is answering and has no card running on it."""
         for disk in self._cleanups.disks():
-            if disk != LOCAL_ID and (disk in self._busy or not self._workers.has(disk) or not self._workers.available(disk)):
+            if disk != LOCAL_ID and (self._jobs_on(disk) or not self._workers.has(disk) or not self._workers.available(disk)):
                 continue
             settle_owed(self._cleanups, disk, self._files_on(disk))
 
     def _free_worker(self, candidates: list[str], need: int | None) -> tuple[str | None, bool]:
-        """The first candidate that is not busy, is there, and has room for `need` bytes (any room when need is None).
-        Also says whether a candidate that was free was short of that room."""
+        """The first candidate that has a free slot for this card, is there, and has room for `need` bytes (any room when
+        need is None). Also says whether a candidate that was free was short of that room."""
         short = False
         for worker_id in candidates:
-            if worker_id in self._busy or not self._workers.available(worker_id):
+            if not self._slot_free(worker_id, on_worker=need is not None) or not self._workers.available(worker_id):
                 continue
             try:
                 room = need is None or self._room_on(worker_id, need)
@@ -130,6 +138,19 @@ class JobQueue:
                 return worker_id, False
             short = True
         return None, short
+
+    def _jobs_on(self, worker_id: str) -> list[_Job]:
+        return [job for job in self._busy.values() if job.worker_id == worker_id]
+
+    def _slot_free(self, worker_id: str, on_worker: bool) -> bool:
+        """A normal card needs its worker to itself. A process-on-worker card needs fewer cards running there than the
+        worker's limit, and no normal card running there."""
+        jobs = self._jobs_on(worker_id)
+        if not jobs:
+            return True
+        if not on_worker or any(not job.on_worker for job in jobs):
+            return False
+        return len(jobs) < self._workers.limit(worker_id)
 
     def _room_on(self, worker_id: str, need: int) -> bool:
         """Free space on the worker's disk, less what running cards have reserved there, covers `need`."""
@@ -156,16 +177,15 @@ class JobQueue:
         now = self._now()
         waited_for = {waiting.waiting_worker for waiting in self._passes.queued() if waiting.waiting_worker} | set(self._cleanups.disks())
         for worker_id in sorted(waited_for):
-            if worker_id in self._busy or not self._workers.has(worker_id) or self._workers.available(worker_id):
+            if self._jobs_on(worker_id) or not self._workers.has(worker_id) or self._workers.available(worker_id):
                 continue
             last = self._workers.checked_at(worker_id)
             if last is None or _seconds_between(last, now) >= RECHECK_SECONDS:
                 self._workers.check(worker_id)
 
     def _forget_finished(self) -> None:
-        self._busy = {worker_id: item for worker_id, item in self._busy.items() if item[1].is_alive()}
-        running = {pass_id for pass_id, _ in self._busy.values()}
-        self._reserved = {pass_id: item for pass_id, item in self._reserved.items() if pass_id in running}  # a card that has ended has released its space
+        self._busy = {pass_id: job for pass_id, job in self._busy.items() if job.thread.is_alive()}
+        self._reserved = {pass_id: item for pass_id, item in self._reserved.items() if pass_id in self._busy}  # a card that has ended has released its space
 
     def _run(self, pass_id: int, worker: Worker) -> None:
         try:
