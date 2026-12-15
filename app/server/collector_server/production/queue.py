@@ -10,6 +10,7 @@ from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .models import Pass
 from .output_paths import output_paths
+from .process_on_worker import is_process_on_worker, scratch_paths
 from .repositories import BatchRepository, PassRepository
 from .worker_store import ANY, LOCAL_ID, FixedWorkers, WorkerRoster
 
@@ -77,7 +78,12 @@ class JobQueue:
         for running in stale:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
-            if batch is not None:  # the dead run's half-made files, on the disk the batch uses
+            if batch is not None and is_process_on_worker(batch):  # its copies are in its scratch folder on the worker; the NAS folders are left alone
+                root, card_folder = scratch_paths(batch, running.id)
+                disk = self._disk_of(batch.run_on)
+                if disk != LOCAL_ID:  # a scratch folder is only ever on its worker; a worker no longer set up is never cleaned on this computer
+                    remove_or_owe(self._cleanups, disk, root, card_folder, self._files_on(disk))
+            elif batch is not None:  # the dead run's half-made files, on the disk the batch uses
                 output_dir, work_dir = output_paths(batch, running.id, running.number)
                 disk = self._disk_of(batch.run_on)
                 for folder in (work_dir, output_dir):  # a worker that is away is owed the cleanup, done when it answers
