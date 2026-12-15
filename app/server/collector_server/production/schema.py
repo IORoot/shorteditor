@@ -108,6 +108,7 @@ _NEW_COLUMNS = {
     "production_watches": {"pipeline_id": "INTEGER"},
     "production_workers": {"concurrency": f"INTEGER NOT NULL DEFAULT {DEFAULT_CONCURRENCY}"},  # how many process-on-worker cards run on the worker at once
     "production_batch_seen": {"folder_id": "TEXT"},
+    "production_cleanups": {"batch_id": "INTEGER NOT NULL DEFAULT 0"},  # the batch that owns the folder; 0 for a row from before this column, which no move rewrites
     "production_exports": {"batch_id": "INTEGER NOT NULL DEFAULT 0", "source_folder": "TEXT NOT NULL DEFAULT ''", "batch_name": "TEXT NOT NULL DEFAULT ''", "card_number": "INTEGER NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'post'", "post_ids": "TEXT NOT NULL DEFAULT '[]'", "post_states": "TEXT NOT NULL DEFAULT '[]'", "replaces_id": "INTEGER", "group_id": "TEXT", "trims": "TEXT", "source": "TEXT"},  # for a table made before records outlived their cards, and before replaces
 }
 

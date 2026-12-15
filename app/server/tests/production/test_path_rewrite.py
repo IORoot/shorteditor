@@ -81,7 +81,7 @@ def _seed(db):
         "INSERT INTO production_exports (id, card_id, batch_id, source_folder, sha256, status, folder, caption, message, created_at, updated_at, trims) VALUES (1, 1, 1, ?, 'x', 'queued', 'folder-id', '', '', 'now', 'now', ?)",
         (f"{old_in}/coach", json.dumps({f"{old_in}/coach/c1/a.mp4": {"start": 0}})),
     )
-    db.execute("INSERT INTO production_cleanups (id, disk, root, path) VALUES (1, 'local', ?, ?)", (old_out, f"{old_out}/coach/c1-part"))
+    db.execute("INSERT INTO production_cleanups (id, disk, root, path, batch_id) VALUES (1, 'local', ?, ?, 1)", (old_out, f"{old_out}/coach/c1-part"))
     db.execute("INSERT INTO production_watches (id, name, parent_folder, pattern, steps, output_root, created_at, waiting) VALUES (1, 'w', ?, '*', '[]', ?, 'now', ?)", (old_in, old_out, json.dumps([f"{old_in}/new-w"])))
     db.execute("INSERT INTO production_watch_seen (watch_id, folder_path, seen_at) VALUES (1, ?, 'now')", (f"{old_in}/seen-w",))
     db.execute("INSERT INTO production_batch_seen (batch_id, folder, seen_at) VALUES (1, '/Volumes/clips2/x', 'now')")
@@ -91,7 +91,7 @@ def _seed(db):
 def test_a_move_rewrites_the_stored_path_in_every_table_that_holds_one(db):
     ensure_schema(db)
     _seed(db)
-    rewrite_stored_paths(db, [("/Volumes/clips", "/Volumes/work"), ("/Volumes/out", "/Volumes/done")], batch_id=1, output_roots=["/Volumes/out"])
+    rewrite_stored_paths(db, [("/Volumes/clips", "/Volumes/work"), ("/Volumes/out", "/Volumes/done")], batch_id=1)
 
     batch = db.query("SELECT input_folder, output_root, watch_waiting FROM production_batches WHERE id = 1")[0]
     assert batch["input_folder"] == "/Volumes/work/coach"
@@ -139,7 +139,7 @@ def _seed_batch(db, batch_id, input_folder, output_root):
         "INSERT INTO production_exports (id, card_id, batch_id, source_folder, sha256, status, folder, caption, message, created_at, updated_at, trims) VALUES (?, ?, ?, ?, 'x', 'queued', 'folder-id', '', '', 'now', 'now', ?)",
         (batch_id, batch_id, batch_id, input_folder, json.dumps({f"{input_folder}/c{batch_id}/a.mp4": {"start": 0}})),
     )
-    db.execute("INSERT INTO production_cleanups (disk, root, path) VALUES ('local', ?, ?)", (output_root, f"{output_root}/c{batch_id}-part"))
+    db.execute("INSERT INTO production_cleanups (disk, root, path, batch_id) VALUES ('local', ?, ?, ?)", (output_root, f"{output_root}/c{batch_id}-part", batch_id))
 
 
 def _batch_rows(db, batch_id):
@@ -163,7 +163,7 @@ def test_a_move_leaves_another_batch_that_shares_the_old_roots_unchanged(db):
     before_other_cleanup = db.query("SELECT root, path FROM production_cleanups WHERE id = 2")
     before_watch = db.query("SELECT parent_folder, output_root, waiting FROM production_watches WHERE id = 1")
 
-    rewrite_stored_paths(db, [("/Volumes/clips", "/Volumes/work"), ("/Volumes/out", "/Volumes/done")], batch_id=1, output_roots=["/Volumes/out"])
+    rewrite_stored_paths(db, [("/Volumes/clips", "/Volumes/work"), ("/Volumes/out", "/Volumes/done")], batch_id=1)
 
     assert _batch_rows(db, 2) == before_other
     assert db.query("SELECT root, path FROM production_cleanups WHERE id = 2") == before_other_cleanup
@@ -171,3 +171,37 @@ def test_a_move_leaves_another_batch_that_shares_the_old_roots_unchanged(db):
     assert db.query("SELECT input_folder FROM production_batches WHERE id = 1")[0]["input_folder"] == "/Volumes/work"
     assert db.query("SELECT folder FROM production_batch_seen WHERE batch_id = 1")[0]["folder"] == "/Volumes/work/seen"
     assert db.query("SELECT path FROM production_cleanups WHERE id = 1")[0]["path"] == "/Volumes/done/c1-part"
+
+
+def test_batches_sharing_one_output_root_keep_their_own_cleanup_rows(db):
+    ensure_schema(db)
+    _seed_batch(db, 1, "/Volumes/clips", "/Volumes/out")
+    _seed_batch(db, 2, "/Volumes/clips2", "/Volumes/out")  # same exact output root as batch 1
+    before_other_cleanup = db.query("SELECT root, path FROM production_cleanups WHERE id = 2")
+
+    rewrite_stored_paths(db, [("/Volumes/clips", "/Volumes/work"), ("/Volumes/out", "/Volumes/done")], batch_id=1)
+
+    assert db.query("SELECT root, path FROM production_cleanups WHERE id = 2") == before_other_cleanup
+    assert db.query("SELECT path FROM production_cleanups WHERE id = 1")[0]["path"] == "/Volumes/done/c1-part"
+
+
+def test_a_cleanup_row_with_no_owner_is_left_alone_and_reported(db, caplog):
+    ensure_schema(db)
+    _seed_batch(db, 1, "/Volumes/clips", "/Volumes/out")
+    # a row from before cleanups recorded their batch: batch_id defaults to 0, meaning no owner
+    db.execute("INSERT INTO production_cleanups (disk, root, path) VALUES ('local', '/Volumes/out', '/Volumes/out/old-part')")
+
+    with caplog.at_level("WARNING"):
+        rewrite_stored_paths(db, [("/Volumes/clips", "/Volumes/work"), ("/Volumes/out", "/Volumes/done")], batch_id=1)
+
+    assert db.query("SELECT path FROM production_cleanups WHERE path LIKE '%old-part'")[0]["path"] == "/Volumes/out/old-part"
+    assert any("no owner" in record.getMessage() for record in caplog.records)
+
+
+def test_a_database_from_before_batch_id_gets_the_column_with_no_owner(db):
+    db.execute("CREATE TABLE production_cleanups (id INTEGER PRIMARY KEY AUTOINCREMENT, disk TEXT NOT NULL, root TEXT NOT NULL, path TEXT NOT NULL)")
+    db.execute("INSERT INTO production_cleanups (disk, root, path) VALUES ('local', '/Volumes/out', '/Volumes/out/old-part')")
+
+    ensure_schema(db)
+
+    assert db.query("SELECT batch_id FROM production_cleanups WHERE path = '/Volumes/out/old-part'")[0]["batch_id"] == 0

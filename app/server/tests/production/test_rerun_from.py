@@ -197,7 +197,7 @@ def test_a_card_whose_intermediate_files_were_left_behind_reruns_into_the_batch_
     env.post.fail = False
     env.run()
     moved = str(tmp_path / "moved-out")
-    rewrite_stored_paths(db, [(env.out, moved)], batch_id=env.card.batch_id, output_roots=[env.out])  # what a move does to the stored paths: the files themselves are not copied
+    rewrite_stored_paths(db, [(env.out, moved)], batch_id=env.card.batch_id)  # what a move does to the stored paths: the files themselves are not copied
     env.batches.update(env.card.batch_id, output_root=moved)
     env.service.rerun_from(env.card.id, 0)
     done = env.run()

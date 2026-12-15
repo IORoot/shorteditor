@@ -285,39 +285,39 @@ class PassRunner:
             video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
-                self._discard(root, made_dir, files, disk)  # changed while it ran: the result is not valid, so it is not kept
+                self._discard(root, made_dir, files, disk, claimed.batch_id)  # changed while it ran: the result is not valid, so it is not kept
         except _Held as held:
             pipeline(f"Ready for approval: {held.title} runs when you approve the card")
             self._finish(pass_id, "review", pipeline, output=held.video)
         except _Cancelled:
             pipeline("Stopped: the card was paused, stopped or deleted while it ran")
-            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
         except BlockedError as blocked:
             pipeline(f"Blocked: {blocked.reason}")
-            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
             self._finish(pass_id, "blocked", pipeline, blocked_reason=blocked.reason, blocked_choices=blocked.choices, blocked_items=blocked.items, finished_at=None)
         except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
             pipeline(f"Waiting for the worker: {away}")
-            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
             self._wait_for_worker(pass_id, worker.id, whole_card=process and claimed.split_of is None)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
-            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
             self._finish(pass_id, "failed", pipeline, error=f"FFmpeg stopped (code {error.code}). The log has the details.")
         except StageError as error:
             pipeline(f"Failed: {error}")
-            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
             self._finish(pass_id, "failed", pipeline, error=str(error))
         except Exception as error:  # noqa: BLE001 - anything else is a bug; keep it in the log, not on screen
             for line in traceback.format_exc().splitlines():
                 pipeline(line)
-            self._discard_if_deleted(pass_id, root, made_dir, files, disk)
+            self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
             self._finish(pass_id, "failed", pipeline, error=f"Something went wrong: {type(error).__name__}")
         finally:
             if root and process:
                 self._release_copies(batch, claimed, root, card_folder, disk, files)  # a worker that went away is owed the cleanup
             elif root:
-                remove_or_owe(self._cleanups, disk, root, card_folder or work_dir, files)  # a worker that went away is owed the cleanup; a card's scratch folder goes whole
+                remove_or_owe(self._cleanups, disk, root, card_folder or work_dir, files, claimed.batch_id)  # a worker that went away is owed the cleanup; a card's scratch folder goes whole
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
@@ -345,16 +345,16 @@ class PassRunner:
         except (OutputFolderError, OSError) as error:
             raise StageError(f"Cannot write to the output folder: {getattr(error, 'strerror', None) or error}") from error
 
-    def _discard(self, root: str | None, output_dir: str | None, files: Files, disk: str) -> None:
+    def _discard(self, root: str | None, output_dir: str | None, files: Files, disk: str, batch_id: int) -> None:
         """Remove a pass's result folder. Used only when its result is not valid. A worker that cannot be reached is owed the cleanup."""
         if root:
-            remove_or_owe(self._cleanups, disk, root, output_dir, files)
+            remove_or_owe(self._cleanups, disk, root, output_dir, files, batch_id)
 
-    def _discard_if_deleted(self, pass_id: int, root: str | None, output_dir: str | None, files: Files, disk: str) -> None:
+    def _discard_if_deleted(self, pass_id: int, root: str | None, output_dir: str | None, files: Files, disk: str, batch_id: int) -> None:
         """A pass that stopped keeps its result folder, so the video can be inspected and its stages need not run again.
         Only a deleted card's folder goes; the card's own delete also clears it."""
         if self._passes.get(pass_id) is None:
-            self._discard(root, output_dir, files, disk)
+            self._discard(root, output_dir, files, disk, batch_id)
 
     def _finish(self, pass_id: int, status: str, pipeline: LogSink, **fields) -> bool:  # noqa: ANN003
         saved = self._passes.update(pass_id, only_if_status="running", status=status, **{"finished_at": self._now(), **fields})
@@ -384,11 +384,11 @@ class PassRunner:
                     names = []  # the folder is removed when the split ends
                 for name in names:
                     if name != INPUT_FOLDER:
-                        remove_or_owe(self._cleanups, disk, root, posixpath.join(card_folder, name), files)
+                        remove_or_owe(self._cleanups, disk, root, posixpath.join(card_folder, name), files, card.batch_id)
         else:
-            remove_or_owe(self._cleanups, disk, root, scratch_paths(batch, split_id, self._worker_scratch)[1], files)
+            remove_or_owe(self._cleanups, disk, root, scratch_paths(batch, split_id, self._worker_scratch)[1], files, card.batch_id)
         if card.split_of is not None:
-            remove_or_owe(self._cleanups, disk, root, card_folder, files)
+            remove_or_owe(self._cleanups, disk, root, card_folder, files, card.batch_id)
 
     def _copy_final(self, batch: Batch, card: Pass, video: VideoData, worker: Worker, files: Files, pipeline: LogSink) -> VideoData:
         """Copies the finished video from the worker into the NAS data folder and checks it against the worker's file size.
@@ -572,7 +572,7 @@ class PassRunner:
                 ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                 continue
             self._passes.delete(child.id)
-            self._discard(child_root, output_dir, files, disk)
+            self._discard(child_root, output_dir, files, disk, card.batch_id)
         if not parts:
             return
         now = self._now()

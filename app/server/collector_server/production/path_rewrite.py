@@ -9,9 +9,12 @@ fails the test that reads back the schema, so a new path column cannot slip past
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Sequence
 
 from collector_server.shared.database import Database
+
+_log = logging.getLogger(__name__)
 
 Move = tuple[str, str]  # (old root, new root)
 
@@ -128,6 +131,7 @@ NOT_PATH_COLUMNS: dict[str, str] = {
     "production_batch_seen.folder_id": "Postiz folder id, not a local path",
     "production_cleanups.id": "id",
     "production_cleanups.disk": "worker id",
+    "production_cleanups.batch_id": "id",
     "production_watches.id": "id",
     "production_watches.name": "display name",
     "production_watches.pattern": "folder name pattern, not a path",
@@ -148,13 +152,11 @@ NOT_PATH_COLUMNS: dict[str, str] = {
 }
 
 
-def _owned_by(table: str, batch_id: int, output_roots: Sequence[str]) -> tuple[str, tuple]:
-    """The WHERE clause and parameters that pick the rows of `table` belonging to the moved batch. A cleanup has no batch id: it
-    belongs to the batch when it sits in one of the batch's own output folders, given as `output_roots`."""
+def _owned_by(table: str, batch_id: int) -> tuple[str, tuple]:
+    """The WHERE clause and parameters that pick the rows of `table` belonging to the moved batch. Batches often share an output
+    root, so a cleanup is owned by the batch it was recorded for, never by the folder it sits in."""
     if table == "production_batches":
         return "id = ?", (batch_id,)
-    if table == "production_cleanups":
-        return f"root IN ({', '.join('?' for _ in output_roots)})", tuple(output_roots)
     return "batch_id = ?", (batch_id,)
 
 
@@ -202,16 +204,17 @@ def _rewrite_value(value: str, kind: str, moves: Sequence[Move]) -> str:
     return value if walked == parsed else json.dumps(walked)
 
 
-def rewrite_stored_paths(db: Database, moves: Sequence[Move], batch_id: int, output_roots: Sequence[str]) -> None:
+def rewrite_stored_paths(db: Database, moves: Sequence[Move], batch_id: int) -> None:
     """Rewrites the stored paths of one batch, in every batch-owned column listed in PATH_COLUMNS, under the given moves. Rows that
     belong to another batch or a watch are not read or written, even when they sit under a moved root. A row that does not
-    change is not written."""
+    change is not written. A cleanup row with no owner (batch_id 0, from before cleanups recorded their batch) is left alone and
+    logged, since no batch can be shown to own it."""
     by_table: dict[str, list[str]] = {}
     for key in PATH_COLUMNS:
         table, column = key.split(".")
         by_table.setdefault(table, []).append(column)
     for table, columns in by_table.items():
-        where, params = _owned_by(table, batch_id, output_roots)
+        where, params = _owned_by(table, batch_id)
         # every column of a row is read before any is written, so a cleanup's root and path are both matched by the same scope
         for row in db.query(f"SELECT rowid AS rid, {', '.join(columns)} FROM {table} WHERE {where}", params):
             changes = {}
@@ -225,3 +228,6 @@ def rewrite_stored_paths(db: Database, moves: Sequence[Move], batch_id: int, out
             if changes:
                 assignments = ", ".join(f"{column} = ?" for column in changes)
                 db.execute(f"UPDATE {table} SET {assignments} WHERE rowid = ?", (*changes.values(), row["rid"]))
+    unowned = [row["path"] for row in db.query("SELECT path FROM production_cleanups WHERE batch_id = 0") if move_for(row["path"], moves)]
+    if unowned:
+        _log.warning("%d cleanup row(s) with no owner sit under a moved root and were left alone by the move of batch %s: %s", len(unowned), batch_id, unowned)

@@ -100,7 +100,7 @@ def move_batch_files(
         for (old, new), relatives in outputs:
             _move(worker, direction, old, new, relatives, copied=written.append)
         with db.transaction():
-            rewrite_stored_paths(db, db_moves, batch.id, [old for old, _ in output_bases])
+            rewrite_stored_paths(db, db_moves, batch.id)
             update_batch(batch.id, **fields)
     except BaseException:
         for path in written:

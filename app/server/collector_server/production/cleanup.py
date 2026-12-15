@@ -21,10 +21,11 @@ class OwedCleanup:
     disk: str  # the worker whose disk holds it, or this computer's id
     root: str
     path: str
+    batch_id: int  # the batch the folder was made for; 0 for a row from before this was recorded
 
 
 class CleanupLedger(Protocol):
-    def owe(self, disk: str, root: str, path: str) -> None: ...
+    def owe(self, disk: str, root: str, path: str, batch_id: int) -> None: ...
     def owed(self, disk: str) -> list[OwedCleanup]: ...
     def disks(self) -> list[str]: ...
     def settled(self, owed_id: int) -> None: ...
@@ -37,9 +38,9 @@ class MemoryCleanups:
         self._items: list[OwedCleanup] = []
         self._next = 1
 
-    def owe(self, disk: str, root: str, path: str) -> None:
+    def owe(self, disk: str, root: str, path: str, batch_id: int) -> None:
         if not any((item.disk, item.root, item.path) == (disk, root, path) for item in self._items):
-            self._items.append(OwedCleanup(self._next, disk, root, path))
+            self._items.append(OwedCleanup(self._next, disk, root, path, batch_id))
             self._next += 1
 
     def owed(self, disk: str) -> list[OwedCleanup]:
@@ -58,12 +59,12 @@ class StoredCleanups:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def owe(self, disk: str, root: str, path: str) -> None:
+    def owe(self, disk: str, root: str, path: str, batch_id: int) -> None:
         if not self._db.query("SELECT 1 FROM production_cleanups WHERE disk = ? AND root = ? AND path = ?", (disk, root, path)):
-            self._db.execute("INSERT INTO production_cleanups (disk, root, path) VALUES (?, ?, ?)", (disk, root, path))
+            self._db.execute("INSERT INTO production_cleanups (disk, root, path, batch_id) VALUES (?, ?, ?, ?)", (disk, root, path, batch_id))
 
     def owed(self, disk: str) -> list[OwedCleanup]:
-        return [OwedCleanup(row["id"], row["disk"], row["root"], row["path"]) for row in self._db.query("SELECT id, disk, root, path FROM production_cleanups WHERE disk = ? ORDER BY id", (disk,))]
+        return [OwedCleanup(row["id"], row["disk"], row["root"], row["path"], row["batch_id"]) for row in self._db.query("SELECT id, disk, root, path, batch_id FROM production_cleanups WHERE disk = ? ORDER BY id", (disk,))]
 
     def disks(self) -> list[str]:
         return [row["disk"] for row in self._db.query("SELECT DISTINCT disk FROM production_cleanups ORDER BY disk")]
@@ -72,7 +73,7 @@ class StoredCleanups:
         self._db.execute("DELETE FROM production_cleanups WHERE id = ?", (owed_id,))
 
 
-def remove_or_owe(ledger: CleanupLedger, disk: str, root: str, path: str | None, files: Files) -> None:
+def remove_or_owe(ledger: CleanupLedger, disk: str, root: str, path: str | None, files: Files, batch_id: int) -> None:
     """Removes a part-written folder inside the output folder. When the disk cannot be reached or read, the cleanup is
     recorded as owed, and settle_owed runs it when the disk is back."""
     if not path:
@@ -80,7 +81,7 @@ def remove_or_owe(ledger: CleanupLedger, disk: str, root: str, path: str | None,
     try:
         remove_inside(root, path, files)
     except (OSError, WorkerUnreachable):
-        ledger.owe(disk, root, path)
+        ledger.owe(disk, root, path, batch_id)
 
 
 def settle_owed(ledger: CleanupLedger, disk: str, files: Files) -> int:
