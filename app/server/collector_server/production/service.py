@@ -21,7 +21,7 @@ from .final_copy import final_batch_dir, remove_batch_copies
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
 from .folder_scan import Candidate, ScanResult, scan_parent, scan_parent_on_worker
 from .postiz_client import PostizClient, PostizError
-from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
+from .models import DEFAULT_FOLDER_TEMPLATE, NORMAL_MODE, PROCESS_ON_WORKER_MODE, ActionResult, Batch, BatchMode, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
 from .export_repository import ExportRepository
 from .stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN
@@ -40,12 +40,11 @@ from .proxy_cache import PROXY, STRIP, ProxyCache
 from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
 from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
 
-PROCESS_ON_WORKER = "process_on_worker"  # a batch mode: its folders stay on the NAS and its worker renders them
 
 
 def files_run_on(run_on: str, mode: str) -> str:
     """The \"Run on\" choice that says where a batch's folders are read. A batch that processes on a worker keeps its folders on the NAS, so it reads them as \"any\" does."""
-    return ANY if mode == PROCESS_ON_WORKER else run_on
+    return ANY if mode == PROCESS_ON_WORKER_MODE else run_on
 from . import worker_preview
 from collector_server.shared.worker import Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
@@ -497,10 +496,10 @@ class ProductionService:
                      steps: list[StageStep] | None = None, folders: list[str] | None = None, folder_pattern: str | None = None,
                      auto_run: bool = True, folder_template: str | None = None, ignore_subfolders: bool = False,
                      watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20, allow_any: bool = False,
-                     mode: str = "normal") -> Batch:
+                     mode: BatchMode = NORMAL_MODE) -> Batch:
         """allow_any lets a batch made from an old watch keep "any". Every other new batch must name a worker once one exists.
         A batch in the process_on_worker mode must name a worker, and its folders are checked on the NAS."""
-        if mode == PROCESS_ON_WORKER or not allow_any:
+        if mode == PROCESS_ON_WORKER_MODE or not allow_any:
             self._require_worker(run_on, mode)
         files = files_run_on(run_on, mode)
         steps, pipeline_id = self._resolve(pipeline_id, steps)
@@ -597,17 +596,17 @@ class ProductionService:
             raise InvalidInputError(str(error)) from error
         return template
 
-    def _require_worker(self, run_on: str, mode: str = "normal") -> None:
+    def _require_worker(self, run_on: str, mode: BatchMode = NORMAL_MODE) -> None:
         """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works.
         A batch that processes on a worker must name one, even when none other rule would."""
-        if mode == PROCESS_ON_WORKER:
+        if mode == PROCESS_ON_WORKER_MODE:
             if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
                 raise InvalidInputError("Choose a worker to process this batch on")
             return
         if run_on == ANY and any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
             raise InvalidInputError("Choose a worker to run this batch on")
 
-    def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str, mode: str = "normal") -> str:
+    def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str, mode: BatchMode = NORMAL_MODE) -> str:
         """The checks every new batch needs, before anything is created. Returns the output folder to use."""
         root = output_root or (self.default_output_for(paths[0]) if paths else self._default_root)
         if max(len(root), len(run_on), *(len(p) for p in paths)) > _MAX_TEXT:
@@ -640,7 +639,7 @@ class ProductionService:
         return self._lock
 
     def check_folder_settings(self, parent: str, pattern: str, name_template: str, pipeline_id: int | None, run_on: str, output_root: str | None,
-                              steps: list[StageStep] | None = None, mode: str = "normal"):  # noqa: ANN201
+                              steps: list[StageStep] | None = None, mode: BatchMode = NORMAL_MODE):  # noqa: ANN201
         """Everything a bulk create or a watch needs to be valid, checked before anything is saved. Returns the compiled pattern."""
         self._check_parent(parent)
         disk = self._files_on(files_run_on(run_on, mode))  # the worker's disk for a batch tied to one: its folders are not on this computer

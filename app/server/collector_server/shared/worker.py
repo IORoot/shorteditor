@@ -201,7 +201,11 @@ class SshWorker:
                 command = " ".join(shlex.quote(part) for part in ["python3", "-c", SEND_RAW_SCRIPT, remote_path, str(expected_size)])
                 process = subprocess.Popen(self._ssh_argv(address, command, path), stdin=source, stdout=PIPE, stderr=PIPE)
                 output, errors = process.communicate()  # stdin is the file itself: the bytes never pass through this process
-            code = self._transfer_code(process.returncode, address, path)
+            try:
+                code = self._transfer_code(process.returncode, address, path)
+            except WorkerUnreachable:
+                self._remove_remote_part(address, path, remote_path + ".part")  # best effort: the worker may be back by the time it is asked
+                raise
             if code != 0 or output.decode(errors="replace").strip() != f"done: {expected_size}":
                 self._remove_remote_part(address, path, remote_path + ".part")
                 raise TransferError(f"the copy to the worker did not arrive whole ({_last_line(errors)})")

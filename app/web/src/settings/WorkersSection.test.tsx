@@ -85,6 +85,18 @@ describe('WorkersSection', () => {
     await waitFor(() => expect(workerApi.add).toHaveBeenCalledWith(expect.objectContaining({ concurrency: 3 })));
   });
 
+  it.each(['0', '11', '2.5', 'abc'])('refuses a limit of %s with a message, and saves nothing', async (value) => {
+    const { region, workerApi } = renderSection();
+    fireEvent.click(await within(region).findByRole('button', { name: 'Add a worker' }));
+    fireEvent.change(within(region).getByLabelText('Name'), { target: { value: 'Studio Mac' } });
+    fireEvent.change(within(region).getByLabelText('Addresses'), { target: { value: 'lan.example' } });
+    fireEvent.change(within(region).getByLabelText('SSH user'), { target: { value: 'andy' } });
+    fireEvent.change(within(region).getByLabelText('Cards at once'), { target: { value: value } });
+    fireEvent.click(within(region).getByRole('button', { name: 'Save worker' }));
+    expect(await within(region).findByRole('alert')).toHaveTextContent('Cards at once must be a whole number from 1 to 10');
+    expect(workerApi.add).not.toHaveBeenCalled();
+  });
+
   it('edit shows the limit the worker has saved', async () => {
     const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, { ...mac, concurrency: 4 }]) }));
     fireEvent.click(await within(region).findByRole('button', { name: 'Edit Mac' }));

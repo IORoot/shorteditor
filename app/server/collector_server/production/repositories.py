@@ -6,7 +6,7 @@ from typing import get_args
 
 from collector_server.shared.database import Database
 
-from .models import DEFAULT_FOLDER_TEMPLATE, Batch, LogKind, Pass, PassStatus, Run, StageRun
+from .models import DEFAULT_FOLDER_TEMPLATE, NORMAL_MODE, Batch, BatchMode, LogKind, Pass, PassStatus, Run, StageRun
 from .pieces import VideoData
 from .stage_api import StageStep
 
@@ -33,7 +33,7 @@ class BatchRepository:
     def create(self, name: str, input_folder: str, pipeline_id: int | None, steps: list[StageStep], run_on: str, output_root: str, now: str,
                folder_pattern: str | None = None, auto_run: bool = True, folder_template: str = DEFAULT_FOLDER_TEMPLATE,
                ignore_subfolders: bool = False, watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10,
-               watch_max_per_check: int = 20, mode: str = "normal") -> Batch:
+               watch_max_per_check: int = 20, mode: BatchMode = NORMAL_MODE) -> Batch:
         cursor = self._db.execute(
             "INSERT INTO production_batches (name, input_folder, pipeline_id, steps, run_on, output_root, created_at, folder_pattern, auto_run, folder_template, ignore_subfolders, "
             "watching, watch_interval_minutes, watch_settle_minutes, watch_max_per_check, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

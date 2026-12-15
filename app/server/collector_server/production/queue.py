@@ -4,7 +4,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from collector_server.shared.worker import Worker
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
@@ -33,6 +33,20 @@ class _Job:
     on_worker: bool
 
 
+class _Reservation(NamedTuple):
+    """Disk space a running process-on-worker card holds on its worker until it ends."""
+
+    worker_id: str
+    reserved_bytes: int
+
+
+class _Pick(NamedTuple):
+    """The worker a waiting card can start on, or None. short_of_room says a free worker had too little space for the card."""
+
+    worker_id: str | None
+    short_of_room: bool
+
+
 def _seconds_between(earlier: str, later: str) -> float:
     return (datetime.fromisoformat(later) - datetime.fromisoformat(earlier)).total_seconds()
 
@@ -51,7 +65,8 @@ class JobQueue:
         self._lock = threading.Lock()
         self._busy: dict[int, _Job] = {}  # pass id -> the card that is running
         # Held in memory only: a restart starts with none, and the worker's copies are removed by recover() and the owed cleanups.
-        self._reserved: dict[int, tuple[str, int]] = {}  # pass id -> (worker id, bytes reserved there while the card runs)
+        self._reserved: dict[int, _Reservation] = {}  # pass id -> the worker and the bytes reserved there while the card runs
+        self._input_bytes: dict[int, int] = {}  # pass id -> the size of its clips on the NAS, read once while the card waits
 
     def tick(self) -> list[int]:
         """Start whatever can start now. Returns the ids of the passes started."""
@@ -60,7 +75,10 @@ class JobQueue:
             self._forget_finished()
             self._recheck_away_workers()
             self._settle_owed_cleanups()
-            for waiting in self._passes.queued():
+            queued = self._passes.queued()
+            queued_ids = {waiting.id for waiting in queued}
+            self._input_bytes = {pass_id: size for pass_id, size in self._input_bytes.items() if pass_id in queued_ids}
+            for waiting in queued:
                 if waiting.id in self._busy:
                     continue
                 batch = self._batches.get(waiting.batch_id)
@@ -69,18 +87,18 @@ class JobQueue:
                 if not candidates and run_on != ANY:
                     self._passes.update(waiting.id, only_if_status="queued", status="blocked", blocked_reason=NO_WORKER_LEFT, blocked_choices=[], blocked_items=[])
                     continue
-                need = reserved_bytes(input_bytes(waiting.folder or batch.input_folder)) if is_process_on_worker(batch) else None  # a normal batch keeps its files on the worker
-                worker_id, short = self._free_worker(candidates, need)
-                if worker_id is None:
+                pick = self._free_worker(candidates, waiting, batch)
+                if pick.worker_id is None:
                     self._wait_for(waiting, candidates)
-                    self._say_no_space(waiting, short)
+                    self._say_no_space(waiting, short=pick.short_of_room)
                     continue
+                need = self._need(waiting, batch)  # None for a normal card: its files are on the worker already
                 self._wait_for(waiting, None)
-                self._say_no_space(waiting, False)
+                self._say_no_space(waiting, short=False)
                 if need is not None:
-                    self._reserved[waiting.id] = (worker_id, need)
-                thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(worker_id)), daemon=True)
-                self._busy[waiting.id] = _Job(worker_id, thread, on_worker=need is not None)
+                    self._reserved[waiting.id] = _Reservation(pick.worker_id, need)
+                thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(pick.worker_id)), daemon=True)
+                self._busy[waiting.id] = _Job(pick.worker_id, thread, on_worker=need is not None)
                 thread.start()
                 started.append(waiting.id)
         return started
@@ -98,7 +116,7 @@ class JobQueue:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
             if batch is not None and is_process_on_worker(batch):  # its copies are in its scratch folder on the worker; the NAS folders are left alone
-                root, card_folder = scratch_paths(batch, running.id)
+                root, card_folder = scratch_paths(batch, running.id, self._scratch_root)
                 disk = self._disk_of(batch.run_on)
                 if disk != LOCAL_ID:  # a scratch folder is only ever on its worker; a worker no longer set up is never cleaned on this computer
                     remove_or_owe(self._cleanups, disk, root, card_folder, self._files_on(disk))
@@ -123,21 +141,32 @@ class JobQueue:
                 continue
             settle_owed(self._cleanups, disk, self._files_on(disk))
 
-    def _free_worker(self, candidates: list[str], need: int | None) -> tuple[str | None, bool]:
-        """The first candidate that has a free slot for this card, is there, and has room for `need` bytes (any room when
-        need is None). Also says whether a candidate that was free was short of that room."""
+    def _need(self, waiting: Pass, batch: Batch) -> int | None:
+        """The bytes a process-on-worker card reserves on its worker, or None for a normal card. The NAS folder is read once
+        per card while it waits, not on every tick."""
+        if not is_process_on_worker(batch):
+            return None
+        if waiting.id not in self._input_bytes:
+            self._input_bytes[waiting.id] = input_bytes(waiting.folder or batch.input_folder)
+        return reserved_bytes(self._input_bytes[waiting.id])
+
+    def _free_worker(self, candidates: list[str], waiting: Pass, batch: Batch) -> _Pick:
+        """The first candidate that has a free slot for this card, is there, and has room for the card's reservation (any room
+        for a normal card). The folder is only read once a slot is free. Also says whether a free candidate was short of room."""
+        on_worker = is_process_on_worker(batch)
         short = False
         for worker_id in candidates:
-            if not self._slot_free(worker_id, on_worker=need is not None) or not self._workers.available(worker_id):
+            if not self._slot_free(worker_id, on_worker=on_worker) or not self._workers.available(worker_id):
                 continue
+            need = self._need(waiting, batch)
             try:
                 room = need is None or self._room_on(worker_id, need)
             except (WorkerUnreachable, OSError):
                 continue  # not answering now: it is not a candidate this time
             if room:
-                return worker_id, False
+                return _Pick(worker_id, False)
             short = True
-        return None, short
+        return _Pick(None, short)
 
     def _jobs_on(self, worker_id: str) -> list[_Job]:
         return [job for job in self._busy.values() if job.worker_id == worker_id]
@@ -155,10 +184,10 @@ class JobQueue:
     def _room_on(self, worker_id: str, need: int) -> bool:
         """Free space on the worker's disk, less what running cards have reserved there, covers `need`."""
         free = self._files_on(worker_id).free(self._scratch_root)
-        reserved = sum(bytes_ for held_on, bytes_ in self._reserved.values() if held_on == worker_id)
+        reserved = sum(item.reserved_bytes for item in self._reserved.values() if item.worker_id == worker_id)
         return free - reserved >= need
 
-    def _say_no_space(self, waiting: Pass, short: bool) -> None:
+    def _say_no_space(self, waiting: Pass, *, short: bool) -> None:
         reason = NO_SPACE if short else None
         if waiting.waiting_reason != reason:
             self._passes.update(waiting.id, only_if_status="queued", waiting_reason=reason)

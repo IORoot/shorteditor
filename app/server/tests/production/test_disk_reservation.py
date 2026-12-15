@@ -3,6 +3,9 @@ import threading
 
 import pytest
 
+import collector_server.production.queue as queue_module
+from collector_server.production.output_paths import claim_root
+from collector_server.production.process_on_worker import SCRATCH_ROOT
 from collector_server.production.queue import JobQueue
 from collector_server.production.repositories import BatchRepository, PassRepository
 from collector_server.production.schema import ensure_schema
@@ -49,9 +52,9 @@ def env(db, tmp_path, fake_ssh):  # noqa: F811
     runner = Runner(passes)
     numbers = itertools.count(1)
 
-    def build(*worker_ids):
+    def build(*worker_ids, scratch_root=SCRATCH_ROOT):
         workers = FixedWorkers({worker_id: ssh_worker(worker_id) for worker_id in worker_ids})
-        return JobQueue(passes, batches, runner, workers, lambda: NOW)
+        return JobQueue(passes, batches, runner, workers, lambda: NOW, scratch_root=scratch_root)
 
     def add(run_on="ssh-1", input_bytes=0, mode="process_on_worker"):
         folder = tmp_path / f"in{next(numbers)}"
@@ -174,3 +177,52 @@ def test_the_free_space_of_a_worker_is_read_from_the_worker(tmp_path, fake_ssh):
     assert RemoteFiles(worker).free(missing) == LOCAL_FILES.free(missing) > 0
     fake_ssh.free_space(4096)
     assert RemoteFiles(worker).free(missing) == 4096
+
+
+def test_recover_clears_an_interrupted_cards_scratch_folder_under_the_root_it_was_given(env, tmp_path):
+    build, add, runner, passes, ssh = env
+    ssh.free_space(10**9)
+    scratch = tmp_path / "scratch"
+    queue = build("ssh-1", scratch_root=str(scratch))
+    card = add()
+    card_folder = scratch / str(passes.get(card).batch_id) / str(card)  # the layout scratch_paths gives a card
+    claim_root(str(card_folder.parent))  # the runner claims a batch's scratch folder before its cards copy into it
+    (card_folder / "input").mkdir(parents=True)
+    (card_folder / "input" / "clip.mp4").write_bytes(b"x")
+    passes.update(card, status="running")
+    queue.recover()
+    assert not card_folder.exists()  # the copies were removed where the queue was told to copy them
+
+
+def test_a_waiting_card_does_not_walk_its_nas_folder_while_every_slot_on_its_worker_is_taken(env, monkeypatch):
+    build, add, runner, passes, ssh = env
+    ssh.free_space(10**9)
+    queue = build("ssh-1")
+    first, second = add(), add()  # two cards fill the worker's limit of two
+    assert queue.tick() == [first, second]
+    wait_started(runner, 2)
+    walked = []
+    real = queue_module.input_bytes
+    monkeypatch.setattr(queue_module, "input_bytes", lambda path: walked.append(path) or real(path))
+    third = add(input_bytes=500)
+    for _ in range(3):
+        assert queue.tick() == []
+    assert walked == []  # no slot is free, so the folder is not read at all
+    assert passes.get(third).status == "queued"
+    for card in (first, second):
+        runner.release(card)
+    queue.wait_idle()
+
+
+def test_a_card_waiting_for_room_walks_its_nas_folder_once_not_on_every_tick(env, monkeypatch):
+    build, add, runner, passes, ssh = env
+    ssh.free_space(100)  # too little for the card's reservation
+    queue = build("ssh-1")
+    card = add(input_bytes=1000)
+    walked = []
+    real = queue_module.input_bytes
+    monkeypatch.setattr(queue_module, "input_bytes", lambda path: walked.append(path) or real(path))
+    for _ in range(3):
+        assert queue.tick() == []
+    assert len(walked) == 1  # the size is read once while the card waits, not on each tick
+    assert WAITING in (passes.get(card).waiting_reason or "").lower()

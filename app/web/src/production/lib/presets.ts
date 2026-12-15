@@ -1,5 +1,5 @@
 import { DEFAULT_FOLDER_TEMPLATE } from './folderTemplate';
-import type { Batch, BulkCreate, FolderPreview, PipelineChoice, WorkerInfo } from './types';
+import { PROCESS_ON_WORKER_MODE, type Batch, type BulkCreate, type FolderPreview, type PipelineChoice, type WorkerInfo } from './types';
 
 /** The settings every batch shares: the pipeline, where it runs and where the result goes. */
 export interface SettingsForm {
@@ -115,7 +115,7 @@ export function toBulkRequest(form: ManyForm): BulkCreate {
     request.watchSettleMinutes = Number(form.settleMinutes.trim());
     request.watchMaxPerCheck = Number(form.maxPerCheck.trim());
   }
-  if (form.processOnWorker) request.mode = 'process_on_worker';
+  if (form.processOnWorker) request.mode = PROCESS_ON_WORKER_MODE;
   if (form.outputRoot.trim() !== '') request.outputRoot = form.outputRoot.trim();
   if (customTemplate(form.folderTemplate)) request.folderTemplate = form.folderTemplate.trim();
   return request;
@@ -138,7 +138,7 @@ export function manyFormFrom(batch: Batch, pipelines: PipelineChoice[]): ManyFor
     ignoreSubfolders: batch.ignoreSubfolders ?? false,
     pipelineId: pipelines.some((pipeline) => pipeline.id === batch.pipelineId) ? batch.pipelineId : null,
     runOn: batch.runOn,
-    processOnWorker: batch.mode === 'process_on_worker',
+    processOnWorker: batch.mode === PROCESS_ON_WORKER_MODE,
     outputRoot: batch.outputRoot,
     folderTemplate: batch.folderTemplate,
     autoRun: batch.autoRun,

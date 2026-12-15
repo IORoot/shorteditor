@@ -45,3 +45,11 @@
 **SSH key source**: where the key for SSH workers comes from, checked in order: the `SHORT_EDITOR_SSH_KEY` environment variable, a file named `ssh_key` in the data folder, then a key pasted into the Workers page. A pasted key is stored encrypted with a key derived from `SHORT_EDITOR_SECRET`. Only the source, the key type and the fingerprint are ever shown.
 
 **Waiting for worker**: the state of a queued card whose SSH worker cannot be reached. The card keeps its place, the worker is checked every 60 seconds while a card waits for it (or at once by Check now), and the card starts again from the stage that failed once the worker answers.
+
+**Process-on-worker mode**: a batch mode in which the batch's folders stay on the NAS and its worker renders them. Each card copies its clips to the worker's scratch folder, renders there, and copies back only the final video. Not the same as a *normal* batch, whose folders live on its worker.
+
+**Scratch folder (on the worker)**: the folder on a worker where a process-on-worker card keeps its copied clips and its work while it runs. One per batch, with one folder per card inside it. Removed when the card ends.
+
+**Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
+
+**Concurrency limit**: how many process-on-worker cards run on one worker at once. Set per worker in Settings, from 1 to 10, default 2. A normal card still needs its worker to itself.

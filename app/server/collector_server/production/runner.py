@@ -188,15 +188,20 @@ def _card_settings(stage, settings, part_number: int | None):  # noqa: ANN001
     return chooser(settings, part_number) if chooser is not None else settings
 
 
+def _tied_to_worker(batch: Batch) -> bool:
+    """Whether the batch's Run on names one worker, rather than This computer or Any."""
+    return batch.run_on not in (ANY, LOCAL_ID)
+
+
 def files_on_worker(batch: Batch) -> bool:
     """Where a batch's files live: on its worker's disk when the batch is a normal batch tied to one, otherwise on this computer's.
     A process_on_worker batch keeps its folders on the NAS; only its rendering is on the worker."""
-    return not is_process_on_worker(batch) and batch.run_on not in (ANY, LOCAL_ID)
+    return not is_process_on_worker(batch) and _tied_to_worker(batch)
 
 
 def renders_on_worker(batch: Batch) -> bool:
     """Which worker does the rendering. A batch tied to a worker renders there; a batch on this computer renders here."""
-    return batch.run_on not in (ANY, LOCAL_ID)
+    return _tied_to_worker(batch)
 
 
 class PassRunner:

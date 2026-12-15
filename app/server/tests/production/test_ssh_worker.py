@@ -30,6 +30,11 @@ key_text = open(args[args.index("-i") + 1]).read() if "-i" in args else None
 with open(os.environ["FAKE_SSH_LOG"], "a") as log:
     log.write(json.dumps({{"args": args, "key_mode": key_mode, "key_text": key_text}}) + "\\n")
 host = args[-2].split("@", 1)[1]
+counter = os.environ.get("FAKE_SSH_REFUSE_NEXT")  # a counter file: logins are refused while it holds a number above 0
+if counter and os.path.exists(counter) and int(open(counter).read() or 0) > 0:
+    open(counter, "w").write(str(int(open(counter).read()) - 1))
+    print(f"ssh: connect to host {{host}} port 22: Connection refused", file=sys.stderr)
+    sys.exit(255)
 flag = os.environ.get("FAKE_SSH_DOWN_FLAG")  # a file the remote side can create to drop the connection mid-run
 if host in os.environ.get("FAKE_SSH_DOWN", "").split(",") or (flag and os.path.exists(flag)):
     print(f"ssh: connect to host {{host}} port 22: Connection refused", file=sys.stderr)
@@ -371,6 +376,23 @@ KILLED = "os.kill(os.getpid(), signal.SIGKILL)"
 def dropped(flag):
     """The ending that drops the connection: the worker then refuses logins (through FAKE_SSH_DOWN_FLAG)."""
     return f"open({str(flag)!r}, 'w').close()\nos._exit(255)"
+
+
+def dropped_once(counter):
+    """The ending that drops the connection once: the next login is refused, then the worker answers again."""
+    return f"open({str(counter)!r}, 'w').write('1')\nos._exit(255)"
+
+
+def test_a_send_dropped_with_the_worker_unreachable_removes_its_partial_copy_once_the_worker_answers(fake_ssh, tmp_path, monkeypatch):
+    source, worker_dir = tmp_path / "source.mp4", tmp_path / "worker"
+    source.write_bytes(RAW_BYTES)
+    counter = tmp_path / "refuse-next"
+    monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", DROP_SEND_SCRIPT.format(ending=dropped_once(counter)))
+    monkeypatch.setenv("FAKE_SSH_REFUSE_NEXT", str(counter))  # the probe after the drop is refused; the cleanup login is not
+    with pytest.raises(WorkerUnreachable):
+        make_worker().send_raw(str(source), str(worker_dir / "clip.mp4"), len(RAW_BYTES))
+    assert not (worker_dir / "clip.mp4").exists()
+    assert not (worker_dir / "clip.mp4.part").exists()  # the partial copy is removed on this path too, not left for the next run
 
 
 def test_a_send_whose_stream_drops_partway_leaves_no_partial_file_on_the_worker(fake_ssh, tmp_path, monkeypatch):

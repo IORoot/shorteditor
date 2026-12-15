@@ -485,6 +485,6 @@ def test_run_location_helpers_follow_the_batch_worker_choice(run_on, on_worker):
 
     from collector_server.production.runner import files_on_worker, renders_on_worker
 
-    batch = SimpleNamespace(run_on=run_on)
+    batch = SimpleNamespace(run_on=run_on, mode="normal")
     assert files_on_worker(batch) is on_worker
     assert renders_on_worker(batch) is on_worker

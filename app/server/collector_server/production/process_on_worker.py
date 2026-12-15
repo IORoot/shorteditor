@@ -7,19 +7,18 @@ from collections.abc import Callable
 from collector_server.shared.worker import SshWorker, TransferError, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, RemoteFiles
 
-from .models import Batch
+from .models import PROCESS_ON_WORKER_MODE, Batch
 from .stage_api import StageError
 
 # A process_on_worker batch keeps its folders on the NAS. Each card's clips are copied to a scratch folder on its worker, rendered
 # there, and only the final video is copied back into the batch's output folder on the NAS. The scratch folder is removed after.
-PROCESS_ON_WORKER = "process_on_worker"
 SCRATCH_ROOT = "/tmp/short-editor-process"  # on the worker: one folder per batch, one per card inside it
 INPUT_FOLDER = "input"  # the card's copied-in clips, inside its scratch folder
 COPY_ATTEMPTS = 3  # a copy whose size does not match is removed and sent again this many times in all
 
 
 def is_process_on_worker(batch: Batch) -> bool:
-    return getattr(batch, "mode", "normal") == PROCESS_ON_WORKER  # a batch with no mode is a normal batch
+    return batch.mode == PROCESS_ON_WORKER_MODE
 
 
 def scratch_paths(batch: Batch, pass_id: int, scratch_root: str = SCRATCH_ROOT) -> tuple[str, str]:

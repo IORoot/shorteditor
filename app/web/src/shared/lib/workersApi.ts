@@ -4,6 +4,11 @@ const BASE = '/api/production/workers';
 
 export type WorkerKind = 'local' | 'ssh';
 
+/** The cards-at-once limit for a worker: the server accepts MIN to MAX, and a new worker starts at DEFAULT. */
+export const MIN_CONCURRENCY = 1;
+export const DEFAULT_CONCURRENCY = 2;
+export const MAX_CONCURRENCY = 10;
+
 /** A worker as the Workers API returns it. It holds no key material. */
 export interface WorkerRecord {
   id: string;

@@ -86,7 +86,9 @@ export interface Defaults {
 }
 
 /** How a batch runs: on its worker or this computer (normal), or with its folders on the NAS and rendering on its worker. */
-export type BatchMode = 'normal' | 'process_on_worker';
+export const NORMAL_MODE = 'normal';
+export const PROCESS_ON_WORKER_MODE = 'process_on_worker';
+export type BatchMode = typeof NORMAL_MODE | typeof PROCESS_ON_WORKER_MODE;
 
 export interface BatchCreate {
   name: string;
