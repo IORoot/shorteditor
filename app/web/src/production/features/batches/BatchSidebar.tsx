@@ -1,5 +1,5 @@
-import { Check, CheckSquare, Plus } from 'lucide-react';
-import type { ReactNode, Ref } from 'react';
+import { Check } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { SIDEBAR_CARD_META_CLASS, SIDEBAR_CARD_SUBLINE_CLASS, SIDEBAR_CARD_TITLE_CLASS, SIDEBAR_HEADING_CLASS, SIDEBAR_LIST_CLASS, sidebarCardClass } from '../../../shared/components/ui/sidebarCard';
 import type { Tone } from '../../../shared/lib/types';
@@ -36,11 +36,8 @@ export interface BatchSidebarProps {
   selectedId: number | null;
   /** Called with the batch clicked: it is shown, or while choosing it is added to or taken off the choice. */
   onSelect: (item: BatchListItem) => void;
-  onNew: () => void;
-  newRef?: Ref<HTMLButtonElement>;
   /** The batches chosen for an action. Undefined while the sidebar is not choosing. */
   chosen?: ReadonlySet<number>;
-  onToggleChoosing: () => void;
   /** Loading, error and refresh notices, shown under the header. */
   notices?: ReactNode;
   /** Shown under the rows while choosing: the bar with the actions for the chosen batches. */
@@ -48,20 +45,12 @@ export interface BatchSidebarProps {
 }
 
 /** Every batch as a slim row: its name, status and card counts. The batch's own actions are in the main area. */
-export function BatchSidebar({ items, selectedId, onSelect, onNew, newRef, chosen, onToggleChoosing, notices, footer }: BatchSidebarProps) {
+export function BatchSidebar({ items, selectedId, onSelect, chosen, notices, footer }: BatchSidebarProps) {
   const choosing = chosen !== undefined;
   return (
     <div className={SIDEBAR_LIST_CLASS}>
       <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
         <h2 className={SIDEBAR_HEADING_CLASS}>Batches</h2>
-        <div className="flex items-center gap-1.5">
-          <button type="button" aria-pressed={choosing} onClick={onToggleChoosing} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-caption font-semibold ${choosing ? 'bg-accent-soft text-primary' : 'bg-fill-2 text-text hover:bg-fill-3'}`}>
-            <CheckSquare size={14} aria-hidden="true" />{choosing ? 'Done' : 'Select'}
-          </button>
-          <button type="button" ref={newRef} onClick={onNew} className="flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-caption font-semibold text-primary-content hover:opacity-90">
-            <Plus size={14} aria-hidden="true" />New batch
-          </button>
-        </div>
       </div>
       {notices}
       {items.map((item) => {

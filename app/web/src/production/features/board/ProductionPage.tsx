@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckSquare, Plus } from 'lucide-react';
 import { AppShell } from '../../../shared/components/shell/AppShell';
 import { Button } from '../../../shared/components/ui/Button';
 import { useAction } from '../../../shared/hooks/useAction';
@@ -159,16 +160,25 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
     <>
       <AppShell
         sidebarLabel="Batches"
-        actions={<div ref={setActionsHost} className="contents" />}
+        actions={
+          <>
+            <div className="mr-auto flex items-center gap-1.5">
+              <button type="button" aria-pressed={choosing} onClick={toggleChoosing} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-caption font-semibold ${choosing ? 'bg-accent-soft text-primary' : 'bg-fill-2 text-text hover:bg-fill-3'}`}>
+                <CheckSquare size={14} aria-hidden="true" />{choosing ? 'Done' : 'Select'}
+              </button>
+              <button type="button" ref={newButton} onClick={() => openNew()} className="flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-caption font-semibold text-primary-content hover:opacity-90">
+                <Plus size={14} aria-hidden="true" />New batch
+              </button>
+            </div>
+            <div ref={setActionsHost} className="flex flex-wrap items-center gap-2.5" />
+          </>
+        }
         sidebar={
           <BatchSidebar
             items={items}
             selectedId={selectedId}
             onSelect={pick}
-            onNew={() => openNew()}
-            newRef={newButton}
             chosen={choosing ? chosenSet : undefined}
-            onToggleChoosing={toggleChoosing}
             notices={notices}
             footer={footer}
           />

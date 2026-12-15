@@ -103,7 +103,7 @@ describe('ProductionPage', () => {
 
   it('opens the new batch dialog from the New batch button and closes it again', async () => {
     page(apiOf(vi.fn().mockResolvedValue([])));
-    fireEvent.click(await sidebar().findByRole('button', { name: 'New batch' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New batch' }));
     expect(screen.getByRole('dialog', { name: 'New batch' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog', { name: 'New batch' })).toBeNull();

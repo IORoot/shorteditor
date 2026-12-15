@@ -223,6 +223,7 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
   const batchActions = BATCH_ACTIONS.filter((action) => batchCan(statuses, action));
   const actions = (
     <>
+      {cards.length > 0 || waiting.length > 0 ? <BoardViewSwitch view={view} onChange={changeView} /> : null}
       <Button icon={<CheckSquare size={15} aria-hidden="true" />} onClick={toggleChoosing} disabled={cards.length === 0}>{choosing ? 'Done' : 'Select cards'}</Button>
       {batch?.watching ? <Button icon={<RefreshCw size={15} aria-hidden="true" />} onClick={checkNow} disabled={check.busy}>{check.busy ? 'Checking…' : 'Check now'}</Button> : null}
       <Button icon={<Pencil size={15} aria-hidden="true" />} onClick={startEdit} disabled={!batch}>Edit</Button>
@@ -273,9 +274,6 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
         <WaitingBar cards={cards} />
         {cards.length > 0 || waiting.length > 0 ? (
           <>
-            <div className="flex items-center">
-              <BoardViewSwitch view={view} onChange={changeView} />
-            </div>
             <div className="flex flex-1 flex-col rounded-[20px] bg-surface px-6 py-[22px]">
               {view === 'kanban' ? (
                 <Board ghosts={ghosts(false)} cards={cards} selectedBatchId={null} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />
