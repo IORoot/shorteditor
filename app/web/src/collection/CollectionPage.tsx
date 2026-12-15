@@ -292,10 +292,6 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
         selected ? (
           <div className="flex flex-1 flex-col gap-3">
             {undoNotice}
-            <div className="flex flex-col gap-1">
-              <h2 className="text-h2 font-bold">{selected.name}</h2>
-              <p className="text-small text-text-2">{selected.source} · {selected.transfer}</p>
-            </div>
             {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
             <RunHistory state={runs.state} onUndo={undoRun} />
             {dialog ? (

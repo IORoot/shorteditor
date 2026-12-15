@@ -33,11 +33,11 @@ describe('ProductionPage', () => {
     expect(sidebar().getByRole('button', { name: 'Camera A, Queued' })).toBeInTheDocument();
   });
 
-  it('puts the page title above the sidebar, in the header across the page, and the batch name inside the page', async () => {
+  it('puts the page title Production above the sidebar, and no batch name as a heading', async () => {
     const cards = vi.fn().mockResolvedValue([makeCard({ name: 'A', batchId: 1 })]);
     page(apiOf(cards), 1);
     const heading = await screen.findByRole('heading', { name: 'Production', level: 1 });
-    expect(await within(screen.getByRole('main')).findByRole('heading', { name: 'Detail 1', level: 2 })).toBeInTheDocument();
+    expect(await within(screen.getByRole('main')).findByRole('region', { name: 'Batch' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Detail 1', level: 1 })).not.toBeInTheDocument();
     const side = screen.getByRole('complementary', { name: 'Batches' });
     expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -50,7 +50,7 @@ describe('ProductionPage', () => {
     const api = apiOf(cards);
     const onSelect = vi.fn();
     page(api, null, onSelect);
-    expect(await screen.findByRole('heading', { name: 'Detail 1', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Batch' })).toBeInTheDocument();
     expect(sidebar().getByRole('button', { name: 'A, Queued' })).toHaveAttribute('aria-current', 'true');
     expect(onSelect).not.toHaveBeenCalled();
   });
@@ -58,11 +58,11 @@ describe('ProductionPage', () => {
   it('shows the batch the address names, and the first one when that batch is gone', async () => {
     const cards = vi.fn().mockResolvedValue([makeCard({ name: 'A', batchId: 1 }), makeCard({ name: 'B', batchId: 2 })]);
     const first = page(apiOf(cards), 2);
-    expect(await screen.findByRole('heading', { name: 'Detail 2', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Batch' })).toBeInTheDocument();
     expect(sidebar().getByRole('button', { name: 'B, Queued' })).toHaveAttribute('aria-current', 'true');
     first.unmount();
     page(apiOf(cards), 99);
-    expect(await screen.findByRole('heading', { name: 'Detail 1', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Batch' })).toBeInTheDocument();
   });
 
   it('puts the clicked batch in the address instead of changing it itself', async () => {

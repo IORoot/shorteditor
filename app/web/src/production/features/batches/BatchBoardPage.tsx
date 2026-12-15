@@ -12,7 +12,7 @@ import { cardHash, goTo } from '../../../shared/lib/route';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { ACTION_LABEL, batchCan } from '../../lib/actions';
-import { lastSegment, subtitle } from '../../lib/board';
+import { lastSegment } from '../../lib/board';
 import { readBoardView, saveBoardView, type BoardView } from '../../lib/boardView';
 import type { ActionName, ActionResult, Batch, BatchUpdate, Defaults, PipelineChoice, WatchCheckResult } from '../../lib/types';
 import { Board } from '../board/Board';
@@ -221,12 +221,6 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
   const waiting = batch?.watchWaiting ?? [];
   const ghosts = (row: boolean) => waiting.map((path) => <GhostCard key={path} path={path} row={row} busy={check.busy} onProcess={processFolder} />);
   const batchActions = BATCH_ACTIONS.filter((action) => batchCan(statuses, action));
-  const title = (
-    <div className="flex min-w-0 flex-col gap-1">
-      <h2 className="text-h2 font-bold">{batch?.name ?? 'Batch'}</h2>
-      <p className="text-small text-text-2">{board.state.status === 'ready' ? subtitle(cards) : ' '}</p>
-    </div>
-  );
   const actions = (
     <>
       <Button icon={<CheckSquare size={15} aria-hidden="true" />} onClick={toggleChoosing} disabled={cards.length === 0}>{choosing ? 'Done' : 'Select cards'}</Button>
@@ -245,11 +239,10 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
       {actionsHost ? createPortal(actions, actionsHost) : null}
       <section aria-label="Batch" className="flex flex-1 flex-col gap-5 px-2">
         {actionsHost === undefined ? (
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            {title}
+          <div className="flex flex-wrap items-center justify-end gap-4">
             <div className="flex flex-wrap items-center gap-2.5">{actions}</div>
           </div>
-        ) : title}
+        ) : null}
         {run.error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{run.error}</p> : null}
         {check.error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{check.error}</p> : null}
         {watchNote ? <p role="status" className="rounded-xl bg-fill-2 px-4 py-3 text-small text-text-2">{watchNote}</p> : null}

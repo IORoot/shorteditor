@@ -40,12 +40,12 @@ describe('App sections', () => {
   it('switches to the Production board and back to Collection from the tabs', async () => {
     mockBoth();
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
     expect(await screen.findByRole('complementary', { name: 'Batches' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
   });
 
   it('keeps one header that does not remount on a tab click', { tags: ['full'] }, async () => {
@@ -146,7 +146,7 @@ describe('App', () => {
       '/api/collectors/1/runs': () => jsonResponse([]),
     });
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
   });
@@ -187,7 +187,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(await screen.findByRole('heading', { name: 'Edit Collector' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
   });
 
   const plan = {
