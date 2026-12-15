@@ -140,6 +140,24 @@ def test_a_failed_copy_leaves_the_batch_unchanged_and_removes_the_destination_co
     assert final.read_bytes() == b"F" * 25
 
 
+def test_a_failed_move_keeps_a_file_already_in_the_destination_that_the_move_never_wrote(world):
+    service, mac, pc, tmp_path = world
+    batch, card, clips, final = make_normal_batch(service, tmp_path)
+    (clips / "class-1" / "b.mp4").write_bytes(b"B" * 30)  # a second clip, copied after the first
+    service.move_batch(batch.id, run_on="pc", output_root=str(nas_output(tmp_path)))
+    back_in, back_out = tmp_path / "mac" / "back", tmp_path / "mac" / "back-out"
+    (back_in / "class-1").mkdir(parents=True)
+    (back_in / "class-1" / "b.mp4").write_bytes(b"OLD")  # already in the worker folder; the move never copies it
+    mac.faults = ["stop", "stop"]  # the first clip, a.mp4, fails twice, so b.mp4 is never copied
+
+    with pytest.raises(MoveError, match="a.mp4"):
+        service.move_batch(batch.id, run_on="mac", input_folder=str(back_in), output_root=str(back_out))
+
+    assert (back_in / "class-1" / "b.mp4").read_bytes() == b"OLD"
+    assert not (back_in / "class-1" / "a.mp4").exists()
+    assert service._batches.get(batch.id).run_on == "pc"
+
+
 def test_source_copies_are_still_present_when_the_database_rewrite_runs(world, monkeypatch):
     service, _, _, tmp_path = world
     batch, card, clips, final = make_normal_batch(service, tmp_path)

@@ -93,18 +93,16 @@ def move_batch_files(
     if dry_run:  # the amount to copy, and the room it needs: nothing has been copied
         return MovePlan(count=sum(plan.count for plan in plans), total_bytes=total, space_needed=needed)
 
-    written: list[str] = []  # the destination paths the copies were asked to write
+    written: list[str] = []  # the destination paths this move has copied and checked: only these are removed on a failure
     source_paths = [posixpath.join(clip_base, relative) for relative in clips]
-    written += [posixpath.join(new_input, relative) for relative in clips]
     for (old, new), relatives in outputs:
-        written += [posixpath.join(new, relative) for relative in relatives]
         source_paths += [posixpath.join(old, relative) for relative in relatives]
 
     try:
         if clips:
-            _move(worker, direction, clip_base, new_input, clips)
+            _move(worker, direction, clip_base, new_input, clips, copied=written.append)
         for (old, new), relatives in outputs:
-            _move(worker, direction, old, new, relatives)
+            _move(worker, direction, old, new, relatives, copied=written.append)
         with db.transaction():
             rewrite_stored_paths(db, db_moves, batch.id, [old for old, _ in output_bases])
             update_batch(batch.id, **fields)
@@ -119,13 +117,14 @@ def move_batch_files(
     return None
 
 
-def _move(worker: Worker, direction: str, source_root: str, destination_root: str, relatives: list[str], dry_run: bool = False):  # noqa: ANN202
+def _move(worker: Worker, direction: str, source_root: str, destination_root: str, relatives: list[str], dry_run: bool = False,
+          copied: Callable[[str], None] = lambda _: None):  # noqa: ANN202
     """move_files takes the NAS root and the worker root, in that order; this maps the source and destination onto them."""
     if direction == TO_NAS:
         nas_root, worker_root = destination_root, source_root
     else:
         nas_root, worker_root = source_root, destination_root
-    return move_files(worker, direction, nas_root, worker_root, relatives, nas=LOCAL_FILES, dry_run=dry_run)
+    return move_files(worker, direction, nas_root, worker_root, relatives, nas=LOCAL_FILES, dry_run=dry_run, copied=copied)
 
 
 def _remove_quietly(files: Files, path: str) -> None:

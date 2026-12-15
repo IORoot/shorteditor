@@ -60,11 +60,13 @@ def move_files(
     nas: Files = LOCAL_FILES,
     dry_run: bool = False,
     log: Callable[[str], None] = lambda _: None,
+    copied: Callable[[str], None] = lambda _: None,
 ) -> MovePlan:
     """Copies the files at `relatives` between `nas_root` on the NAS and `worker_root` on the worker, in the given direction,
     keeping their folder layout. A dry run returns the plan and copies nothing. A short destination refuses the move before
     any copy. A file that still fails its size check after its second attempt raises MoveError naming the file, with no partial
-    copy left at the destination. A worker that cannot be reached raises WorkerUnreachable."""
+    copy left at the destination. `copied` is called with each destination path once its copy has been checked, so a caller
+    never has to guess which files this move wrote. A worker that cannot be reached raises WorkerUnreachable."""
     relatives = list(relatives)
     remote = RemoteFiles(worker)
     if direction == TO_WORKER:
@@ -90,6 +92,7 @@ def move_files(
         destination.makedirs(posixpath.dirname(destination_path))
         log(f"Copying {relative} ({sizes[relative]} bytes)")
         _copy_checked(worker, direction, source_path, destination, destination_path, sizes[relative], relative)
+        copied(destination_path)
     return plan
 
 
