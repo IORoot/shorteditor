@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronLeft, Trash2, X } from 'lucide-react';
+import { Check, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { browseLabel } from '../../lib/browseLabel';
 import { workersApi } from '../../../shared/lib/workersApi';
@@ -9,6 +9,7 @@ import { useLoad } from '../../../shared/hooks/useLoad';
 import { ScheduleSettings } from '../schedule/ScheduleSettings';
 import { useFilterPreview } from '../../hooks/useFilterPreview';
 import { useFolderPreview } from '../../hooks/useFolderPreview';
+import { Breadcrumbs } from '../../../shared/components/ui/Breadcrumbs';
 import { Button } from '../../../shared/components/ui/Button';
 import { FormField } from '../../../shared/components/ui/FormField';
 import { SectionCard } from '../../../shared/components/ui/SectionCard';
@@ -71,13 +72,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
   return (
     <div className="flex flex-1 flex-col gap-5 px-2">
       <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <button type="button" onClick={onCancel} className="flex items-center gap-1.5 text-small font-medium text-text-2">
-              <ChevronLeft size={14} aria-hidden="true" />
-              Collectors / {collector.name}
-            </button>
-            <h1 className="text-h1 font-bold tracking-[-0.6px]">Edit Collector</h1>
-          </div>
+          <Breadcrumbs crumbs={[{ label: 'Collectors', onOpen: onCancel }, { label: collector.name }]} />
           <div className="flex gap-2.5">
             <Button variant="danger" icon={<Trash2 size={15} aria-hidden="true" />} onClick={onDelete}>Delete</Button>
             <Button icon={<X size={15} aria-hidden="true" />} onClick={onCancel}>Cancel</Button>

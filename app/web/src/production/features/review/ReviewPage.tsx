@@ -6,7 +6,7 @@ import { ACTION_LABEL, cardCan } from '../../lib/actions';
 import { chipLabel, lastSegment, queueCaption, toneOf } from '../../lib/board';
 import type { ActionName, BatchCard, ExportRecord } from '../../lib/types';
 import { ConfirmDialog } from '../actions/ActionBar';
-import { Breadcrumbs, type Crumb } from '../shared/Breadcrumbs';
+import { Breadcrumbs, type Crumb } from '../../../shared/components/ui/Breadcrumbs';
 import { BlockedChoices } from './BlockedChoices';
 import { ExportMeta } from './ExportMeta';
 import { OutputMeta } from './OutputMeta';

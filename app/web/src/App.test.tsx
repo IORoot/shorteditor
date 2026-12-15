@@ -187,7 +187,7 @@ describe('App', () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    expect(await screen.findByRole('heading', { name: 'Edit Collector' })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
   });
@@ -310,7 +310,7 @@ describe('App', () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    expect(await screen.findByRole('heading', { name: 'Edit Collector' })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
     expect(screen.getByText(/every video file in the input folder is collected/)).toBeInTheDocument();
   });
@@ -329,7 +329,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save collector' }));
     expect(await screen.findByText(/backend is out of date/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Edit Collector' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
   });
 });
 
