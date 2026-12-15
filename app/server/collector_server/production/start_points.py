@@ -27,7 +27,6 @@ class StartPoints(NamedTuple):
     allowed: list[bool]  # per enabled stage: can a run start here
     reasons: list[str | None]  # per stage: why it can't, or None when it can
     changed: list[bool]  # per stage: its settings or cut-point choice no longer match the last run
-    from_source: list[bool]  # per stage: the stage before it kept files that are gone, so a run from here renders again from the source clips
 
 
 def fingerprint(settings: dict, choices: dict) -> str:
@@ -140,33 +139,27 @@ def start_points(status: str, card_id: int, overrides: dict, stages: list[StageR
         choices = current_choices(cut_root, card_id, recorded_choices(row.details))
         # a row from before fingerprints were kept has nothing to match; a run from before a setting existed matches without it
         changed[index] = row.fingerprint is None or not ran_with(row.fingerprint, values, defaults_of(library.registry.get(step.key)), choices)
-    reasons: list[str | None] = []
-    from_source: list[bool] = []
-    for index in range(len(active)):
-        reason, gone = _refusal(status, index, stages, active, titles, changed, disk)
-        reasons.append(reason)
-        from_source.append(gone)
-    # a stage whose kept files are gone can start: it renders again from the source clips, so it is allowed, with its reason kept
-    return StartPoints([reason is None or gone for reason, gone in zip(reasons, from_source)], reasons, changed, from_source)
+    reasons = [_refusal(status, index, stages, active, titles, changed, disk) for index in range(len(active))]
+    return StartPoints([reason is None for reason in reasons], reasons, changed)
 
 
-def _refusal(status: str, index: int, stages: list[StageRun], active: list[StageStep], titles: list[str], changed: list[bool], disk: Files | _AssumePresent) -> tuple[str | None, bool]:
-    """Why a stage cannot start a run, or None, with whether that reason is only the stage's kept files being gone."""
+def _refusal(status: str, index: int, stages: list[StageRun], active: list[StageStep], titles: list[str], changed: list[bool], disk: Files | _AssumePresent) -> str | None:
+    """Why a stage cannot start a run, or None. A stage whose kept files are gone is refused: only the whole card can run from source."""
     if status in ("queued", "running"):
-        return f"A {status} card cannot run from a stage", False
+        return f"A {status} card cannot run from a stage"
     if index == 0:
-        return None, False  # the first stage is always a start point
+        return None  # the first stage is always a start point
     if len(stages) <= index:
-        return f"The last run did not reach {titles[index]}", False
+        return f"The last run did not reach {titles[index]}"
     if [row.key for row in stages[:index + 1]] != [step.key for step in active[:index + 1]]:
-        return "The pipeline changed since the earlier stages ran. Run the whole card again", False
+        return "The pipeline changed since the earlier stages ran. Run the whole card again"
     for earlier in range(index):
         if stages[earlier].status != "done":
-            return f"{titles[earlier]} did not finish in the last run", False
+            return f"{titles[earlier]} did not finish in the last run"
     problem = output_problem(stages[index - 1], disk)
     if problem:
-        return problem, output_files_gone(stages[index - 1], disk)
+        return problem
     for earlier in range(index):
         if changed[earlier]:
-            return f"{titles[earlier]} changed since the last run", False
-    return None, False
+            return f"{titles[earlier]} changed since the last run"
+    return None

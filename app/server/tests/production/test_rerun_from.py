@@ -163,12 +163,29 @@ def test_a_card_run_on_its_own_pipeline_uses_those_steps_and_the_batch_keeps_its
     assert env.batches.get(env.card.batch_id).pipeline_id is None
 
 
-def test_a_card_whose_saved_output_is_gone_renders_again_from_the_source_clips(env):
+def test_a_stage_whose_saved_files_are_gone_is_not_allowed_and_shows_why(env):
     env.post.fail = False
     env.run()
     os.remove(env.passes.get(env.card.id).stages[0].output.path)  # what a move leaves behind: the stored path, no file
-    assert env.service.cards()[0].can_resume_from == [True, True]
-    env.service.rerun_from(env.card.id, 1)
+    cards = env.service.cards()[0]
+    assert cards.can_resume_from == [True, False]
+    assert "Make's saved output is gone" in cards.start_reasons[1]
+
+
+def test_rerun_from_refuses_a_stage_whose_saved_files_are_gone_instead_of_running_from_the_start(env):
+    env.post.fail = False
+    env.run()
+    os.remove(env.passes.get(env.card.id).stages[0].output.path)
+    with pytest.raises(StateError, match="Make's saved output is gone"):
+        env.service.rerun_from(env.card.id, 1)
+    assert env.passes.get(env.card.id).status == "approved" and env.make.runs == 1  # nothing was queued
+
+
+def test_the_whole_card_rerun_renders_again_from_the_source_clips_when_saved_files_are_gone(env):
+    env.post.fail = False
+    env.run()
+    os.remove(env.passes.get(env.card.id).stages[0].output.path)  # what a move leaves behind: the stored path, no file
+    env.service.rerun_from(env.card.id, 0)
     done = env.run()
     assert done.status == "approved"
     assert env.make.runs == 2  # the first stage ran again from the source clips, not from the missing file
@@ -182,7 +199,7 @@ def test_a_card_whose_intermediate_files_were_left_behind_reruns_into_the_batch_
     moved = str(tmp_path / "moved-out")
     rewrite_stored_paths(db, [(env.out, moved)])  # what a move does to the stored paths: the files themselves are not copied
     env.batches.update(env.card.batch_id, output_root=moved)
-    env.service.rerun_from(env.card.id, 1)
+    env.service.rerun_from(env.card.id, 0)
     done = env.run()
     assert done.status == "approved" and env.make.runs == 2
     assert done.output.path.startswith(moved + os.sep)

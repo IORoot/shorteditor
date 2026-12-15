@@ -803,7 +803,7 @@ class ProductionService:
         if not 0 < index < len(active) or active[index].key != card.stage_key:
             return {}
         points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, self._cut_root(batch), self._files_for(batch))
-        if not points.allowed[index] or points.from_source[index]:  # a stage whose kept files are gone renders again from the source clips
+        if not points.allowed[index]:
             return {}
         return {"resume_at": index, "stages": [row.model_dump(mode="json") for row in card.stages[:index]]}
 
@@ -957,10 +957,6 @@ class ProductionService:
             points = start_points(card.status, card.id, card.overrides, card.stages, steps, self._library, self._cut_root(batch), self._files_for(batch))
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
-            if points.from_source[stage_index]:  # the stored files before this stage are gone (a move did not copy them): the card renders again from its source clips
-                if cut_id is not None:  # a rollback restores a cut kept by a stage that no longer has its files
-                    raise StateError(points.reasons[stage_index])
-                stage_index = 0
             needs = self._replace_needs_confirm(card, steps, stage_index)
             parts = self._passes.children(card.id)
             limit = next((i for i, s in enumerate(active) if s.key == "limit_length"), None)
