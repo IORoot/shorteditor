@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckSquare, Plus } from 'lucide-react';
 import { AppShell } from '../../../shared/components/shell/AppShell';
 import { Button } from '../../../shared/components/ui/Button';
 import { useAction } from '../../../shared/hooks/useAction';
@@ -30,6 +31,7 @@ export interface ProductionPageProps {
   onManagePipelines?: () => void;
 }
 
+
 // Without the server's defaults the form still works: an empty output folder means "use the server's".
 const NO_DEFAULTS: Defaults = { outputRoot: '', workers: [] };
 const NO_PIPELINES: PipelineChoice[] = [];
@@ -42,8 +44,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
   const pipelines = useLoad(() => api.pipelines(), []);  // reloaded each time Production opens, so a new pipeline shows up
   const [newOpen, setNewOpen] = useState(false);
   const [copying, setCopying] = useState<Batch | null>(null);  // the batch the New batch form was filled from
-  // the header above the sidebar is laid out here; the open batch puts its title and buttons into it
-  const [titleHost, setTitleHost] = useState<HTMLElement | null>(null);
+  // the header above the sidebar is laid out here; the open batch puts its buttons into it
   const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const items: BatchListItem[] = useMemo(() => (list.state.status === 'ready' ? list.state.data : []), [list.state]);
@@ -143,7 +144,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
 
   let main;
   if (selectedId !== null) {
-    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} header={{ title: titleHost, actions: actionsHost }} />;
+    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} actionsHost={actionsHost} />;
   } else if (list.state.status === 'ready') {
     main = (
       <div className="flex flex-col items-start gap-3 px-2">
@@ -159,17 +160,23 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
     <>
       <AppShell
         sidebarLabel="Batches"
-        title={<div ref={setTitleHost} />}
-        actions={<div ref={setActionsHost} className="contents" />}
+        sidebarActions={
+          <>
+            <button type="button" aria-pressed={choosing} onClick={toggleChoosing} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-caption font-semibold ${choosing ? 'bg-accent-soft text-primary' : 'bg-fill-2 text-text hover:bg-fill-3'}`}>
+              <CheckSquare size={14} aria-hidden="true" />{choosing ? 'Done' : 'Select'}
+            </button>
+            <button type="button" ref={newButton} onClick={() => openNew()} className="flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-caption font-semibold text-primary-content hover:opacity-90">
+              <Plus size={14} aria-hidden="true" />New batch
+            </button>
+          </>
+        }
+        actions={<div ref={setActionsHost} className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5" />}
         sidebar={
           <BatchSidebar
             items={items}
             selectedId={selectedId}
             onSelect={pick}
-            onNew={() => openNew()}
-            newRef={newButton}
             chosen={choosing ? chosenSet : undefined}
-            onToggleChoosing={toggleChoosing}
             notices={notices}
             footer={footer}
           />

@@ -12,7 +12,7 @@ const row = (over: Partial<BatchListItem>): BatchListItem => ({
 });
 
 const sidebar = (items: BatchListItem[], extra: Partial<React.ComponentProps<typeof BatchSidebar>> = {}) => (
-  <BatchSidebar items={items} selectedId={1} onSelect={() => undefined} onNew={() => undefined} onToggleChoosing={() => undefined} {...extra} />
+  <BatchSidebar items={items} selectedId={1} onSelect={() => undefined} {...extra} />
 );
 
 describe('BatchSidebar', () => {
@@ -39,16 +39,6 @@ describe('BatchSidebar', () => {
   it('shows how a watching batch is doing under its name', () => {
     render(sidebar([row({ watching: true, watchLine: 'Watching · waiting for 2026-11-14_b to settle' })]));
     expect(screen.getByText('Watching · waiting for 2026-11-14_b to settle')).toBeInTheDocument();
-  });
-
-  it('offers Select and New batch', () => {
-    const onNew = vi.fn();
-    const onToggleChoosing = vi.fn();
-    render(sidebar([], { onNew, onToggleChoosing }));
-    fireEvent.click(screen.getByRole('button', { name: 'New batch' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
-    expect(onNew).toHaveBeenCalled();
-    expect(onToggleChoosing).toHaveBeenCalled();
   });
 });
 

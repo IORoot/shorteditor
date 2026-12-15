@@ -12,7 +12,7 @@ import { cardHash, goTo } from '../../../shared/lib/route';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { ACTION_LABEL, batchCan } from '../../lib/actions';
-import { lastSegment, subtitle } from '../../lib/board';
+import { lastSegment } from '../../lib/board';
 import { readBoardView, saveBoardView, type BoardView } from '../../lib/boardView';
 import type { ActionName, ActionResult, Batch, BatchUpdate, Defaults, PipelineChoice, WatchCheckResult } from '../../lib/types';
 import { Board } from '../board/Board';
@@ -24,15 +24,9 @@ import type { BrowseResult } from '../../../shared/lib/types';
 import { EditBatchDialog } from './EditBatchDialog';
 import { ActionButtons, ChosenBar, ConfirmDialog, Outcome } from '../actions/ActionBar';
 
-/** Where a parent has laid out the header for the batch's title and buttons, so they sit above the sidebar. */
-export interface HeaderHosts {
-  title: HTMLElement | null;
-  actions: HTMLElement | null;
-}
-
 export interface BatchBoardPageProps {
-  /** Without it the title and buttons sit at the top of the batch; with it they are placed in the parent's header. */
-  header?: HeaderHosts;
+  /** Without it the buttons sit beside the batch's name; with it they are placed in the parent's header. */
+  actionsHost?: HTMLElement | null;
   api: Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
   batchId: number;
   /** The Workers API, for the waiting line of a card. Defaults to the app's own. */
@@ -62,7 +56,7 @@ function describeCheck(result: WatchCheckResult): string {
 }
 
 /** One batch's board: its cards in Queued, Running, Review and Approved, with the batch's own actions and card selection. */
-export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate, browse = (path) => fsApi.browse(path), workers, header }: BatchBoardPageProps) {
+export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate, browse = (path) => fsApi.browse(path), workers, actionsHost }: BatchBoardPageProps) {
   const board = useBoard(api);
   const workersState = useWorkers(workers);
   const detail = useLoad(() => api.batchDetail(batchId), [batchId]);
@@ -227,14 +221,10 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
   const waiting = batch?.watchWaiting ?? [];
   const ghosts = (row: boolean) => waiting.map((path) => <GhostCard key={path} path={path} row={row} busy={check.busy} onProcess={processFolder} />);
   const batchActions = BATCH_ACTIONS.filter((action) => batchCan(statuses, action));
-  const title = (
-    <div className="flex min-w-0 flex-col gap-1">
-      <h1 className="text-h1 font-bold tracking-[-0.6px]">{batch?.name ?? 'Batch'}</h1>
-      <p className="text-small text-text-2">{board.state.status === 'ready' ? subtitle(cards) : ' '}</p>
-    </div>
-  );
   const actions = (
     <>
+      {cards.length > 0 || waiting.length > 0 ? <BoardViewSwitch view={view} onChange={changeView} /> : null}
+      <div className="ml-auto flex flex-wrap items-center gap-2.5">
       <Button icon={<CheckSquare size={15} aria-hidden="true" />} onClick={toggleChoosing} disabled={cards.length === 0}>{choosing ? 'Done' : 'Select cards'}</Button>
       {batch?.watching ? <Button icon={<RefreshCw size={15} aria-hidden="true" />} onClick={checkNow} disabled={check.busy}>{check.busy ? 'Checking…' : 'Check now'}</Button> : null}
       <Button icon={<Pencil size={15} aria-hidden="true" />} onClick={startEdit} disabled={!batch}>Edit</Button>
@@ -244,23 +234,18 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
       </Button>
       {batchActions.length > 0 ? <ActionButtons actions={batchActions} busy={act.busy} onAct={actOnBatch} /> : null}
       {cards.length > 0 ? <Button variant="danger" disabled={act.busy || busy} onClick={() => actOnBatch('delete')}>{ACTION_LABEL.delete}</Button> : null}
+      </div>
     </>
   );
   return (
     <WorkersContext.Provider value={workersState}>
-      {header ? (
-        <>
-          {header.title ? createPortal(title, header.title) : null}
-          {header.actions ? createPortal(actions, header.actions) : null}
-        </>
-      ) : null}
+      {actionsHost ? createPortal(actions, actionsHost) : null}
       <section aria-label="Batch" className="flex flex-1 flex-col gap-5 px-2">
-        {header ? null : (
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            {title}
+        {actionsHost === undefined ? (
+          <div className="flex flex-wrap items-center justify-end gap-4">
             <div className="flex flex-wrap items-center gap-2.5">{actions}</div>
           </div>
-        )}
+        ) : null}
         {run.error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{run.error}</p> : null}
         {check.error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{check.error}</p> : null}
         {watchNote ? <p role="status" className="rounded-xl bg-fill-2 px-4 py-3 text-small text-text-2">{watchNote}</p> : null}
@@ -291,9 +276,6 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
         <WaitingBar cards={cards} />
         {cards.length > 0 || waiting.length > 0 ? (
           <>
-            <div className="flex items-center">
-              <BoardViewSwitch view={view} onChange={changeView} />
-            </div>
             <div className="flex flex-1 flex-col rounded-[20px] bg-surface px-6 py-[22px]">
               {view === 'kanban' ? (
                 <Board ghosts={ghosts(false)} cards={cards} selectedBatchId={null} onOpen={(card) => openCard(card.passId)} chosen={choosing ? chosenSet : undefined} />

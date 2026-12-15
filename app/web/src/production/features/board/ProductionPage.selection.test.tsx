@@ -53,7 +53,7 @@ describe('ProductionPage choosing batches', () => {
     expect(screen.getByRole('toolbar', { name: 'Chosen batches' })).toHaveTextContent('1 chosen');
     expect(screen.getByRole('button', { name: 'C, Running' })).toBeEnabled();
     expect(onSelect).not.toHaveBeenCalled();
-    expect(await screen.findByRole('heading', { name: 'Detail 1', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Batch' })).toBeInTheDocument();
   });
 
   it('deletes the chosen batches after a confirmation and leaves choosing mode', { tags: ['full'] }, async () => {

@@ -2,7 +2,7 @@ import { Plus, RotateCw } from 'lucide-react';
 import type { Collector } from '../../lib/types';
 import type { LoadState } from '../../../shared/hooks/useLoad';
 import { Button } from '../../../shared/components/ui/Button';
-import { SIDEBAR_HEADING_CLASS, SIDEBAR_LIST_CLASS } from '../../../shared/components/ui/sidebarCard';
+import { SIDEBAR_LIST_CLASS } from '../../../shared/components/ui/sidebarCard';
 import { CollectorRow } from './CollectorRow';
 
 export interface CollectorListProps {
@@ -17,9 +17,6 @@ export interface CollectorListProps {
 export function CollectorList({ state, selectedId, onSelect, onToggle, onRetry, onNew }: CollectorListProps) {
   return (
     <div className={SIDEBAR_LIST_CLASS}>
-      <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
-        <h2 className={SIDEBAR_HEADING_CLASS}>Collectors</h2>
-      </div>
       {state.status === 'loading' ? <p role="status" className="px-3 text-small text-text-3">Loading collectors…</p> : null}
       {state.status === 'error' ? (
         <div role="alert" className="flex flex-col items-start gap-2 px-3">

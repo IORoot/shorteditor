@@ -18,6 +18,7 @@ function draftFrom(collector: Collector): ScheduleDraft {
   return { enabled, kind, time, weekdays, dayOfMonth, cron, mode, pollSeconds, settleSeconds, maxFiles };
 }
 
+
 export interface CollectionPageProps {
   /** False while another section is on screen: the page stays mounted but stops refreshing. */
   active?: boolean;
@@ -272,16 +273,6 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
           }}
         />
       }
-      title={
-        selected ? (
-          <div className="flex flex-col gap-1">
-            <h1 className="text-h1 font-bold tracking-[-0.6px]">{selected.name}</h1>
-            <p className="text-small text-text-2">{selected.source} · {selected.transfer}</p>
-          </div>
-        ) : (
-          <p className="text-body text-text-3">{collectors.state.status === 'error' ? 'Select a collector once the backend is reachable.' : 'Select a collector.'}</p>
-        )
-      }
       actions={
         selected ? (
           <CollectorActions
@@ -312,7 +303,10 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
             ) : null}
           </div>
         ) : (
-          undoNotice
+          <div className="flex flex-col gap-3">
+            {undoNotice}
+            <p className="text-body text-text-3">{collectors.state.status === 'error' ? 'Select a collector once the backend is reachable.' : 'Select a collector.'}</p>
+          </div>
         )
       }
       panel={
