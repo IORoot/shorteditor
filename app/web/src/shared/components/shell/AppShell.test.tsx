@@ -19,12 +19,22 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: 'act' })).toBeInTheDocument();
   });
 
-  it('puts the schedule section and the history in the same grid row', { tags: ['full'] }, () => {
-    render(<AppShell sidebar={null} title={null} actions={null} main={<p>main</p>} panel={<p>panel</p>} />);
-    const main = screen.getByRole('main');
-    const schedule = screen.getByRole('region', { name: 'Schedule' });
-    expect(main.className).toContain('row-start-2');
-    expect(schedule.className).toContain('row-start-2');
+  it('puts the title row above the sidebar and the main area', { tags: ['full'] }, () => {
+    render(<AppShell sidebar={<p>side</p>} title={<h1>title</h1>} actions={<button type="button">act</button>} main={<p>main</p>} />);
+    const heading = screen.getByRole('heading', { name: 'title' });
+    const button = screen.getByRole('button', { name: 'act' });
+    const side = screen.getByRole('complementary', { name: 'Collectors' });
+    const row = heading.parentElement?.parentElement;
+    expect(row).toContainElement(button);
+    expect(row).not.toContainElement(side);
+    expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row?.parentElement).toBe(side.parentElement?.parentElement);
+  });
+
+  it('has no title row without a title or actions', () => {
+    render(<AppShell sidebar={<p>side</p>} main={<p>main</p>} />);
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.getByRole('complementary').parentElement?.parentElement?.children).toHaveLength(1);
   });
 
   it('has two columns and no schedule section when there is no panel', () => {

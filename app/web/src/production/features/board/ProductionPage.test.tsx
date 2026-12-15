@@ -33,6 +33,16 @@ describe('ProductionPage', () => {
     expect(sidebar().getByRole('button', { name: 'Camera A, Queued' })).toBeInTheDocument();
   });
 
+  it('puts the batch name above the sidebar, in the header across the page', async () => {
+    const cards = vi.fn().mockResolvedValue([makeCard({ name: 'A', batchId: 1 })]);
+    page(apiOf(cards), 1);
+    const heading = await screen.findByRole('heading', { name: 'Detail 1', level: 1 });
+    const side = screen.getByRole('complementary', { name: 'Batches' });
+    expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side).not.toContainElement(heading);
+    expect(screen.getByRole('main')).not.toContainElement(heading);
+  });
+
   it('shows the first batch when the address names none', async () => {
     const cards = vi.fn().mockResolvedValue([makeCard({ name: 'A', batchId: 1 }), makeCard({ name: 'B', batchId: 2 })]);
     const api = apiOf(cards);

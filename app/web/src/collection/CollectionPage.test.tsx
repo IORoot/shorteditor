@@ -44,6 +44,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('CollectionPage layout', () => {
+  it('puts the collector name above the sidebar, in the header across the page', async () => {
+    mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' })]);
+    render(<CollectionPage />);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays' });
+    const side = screen.getByRole('complementary', { name: 'Collectors' });
+    expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side).not.toContainElement(heading);
+    expect(screen.getByRole('main')).not.toContainElement(heading);
+  });
+});
+
 describe('CollectionPage duplicate', () => {
   it('switches to the new copy, not the first collector', async () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })]);

@@ -42,6 +42,9 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
   const pipelines = useLoad(() => api.pipelines(), []);  // reloaded each time Production opens, so a new pipeline shows up
   const [newOpen, setNewOpen] = useState(false);
   const [copying, setCopying] = useState<Batch | null>(null);  // the batch the New batch form was filled from
+  // the header above the sidebar is laid out here; the open batch puts its title and buttons into it
+  const [titleHost, setTitleHost] = useState<HTMLElement | null>(null);
+  const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const items: BatchListItem[] = useMemo(() => (list.state.status === 'ready' ? list.state.data : []), [list.state]);
   const remove = useAction();
@@ -140,7 +143,7 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
 
   let main;
   if (selectedId !== null) {
-    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} />;
+    main = <BatchBoardPage api={api} batchId={selectedId} onDeleted={deleteSelected} onChanged={list.reload} onDuplicate={openNew} browse={browse} header={{ title: titleHost, actions: actionsHost }} />;
   } else if (list.state.status === 'ready') {
     main = (
       <div className="flex flex-col items-start gap-3 px-2">
@@ -156,6 +159,8 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
     <>
       <AppShell
         sidebarLabel="Batches"
+        title={<div ref={setTitleHost} />}
+        actions={<div ref={setActionsHost} className="contents" />}
         sidebar={
           <BatchSidebar
             items={items}
