@@ -22,7 +22,7 @@ from .repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.shared.pipeline import PipelineSource
 
 from .postiz_client import PostizClient
-from .process_on_worker import INPUT_FOLDER, SCRATCH_ROOT, copy_clips_in, copy_video_back, is_process_on_worker, scratch_paths
+from .process_on_worker import INPUT_FOLDER, SCRATCH_ROOT, copy_clips_in, copy_video_back, finished_stages, is_process_on_worker, scratch_paths, split_still_needs_copies
 from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext, StageError, StageStep
 from .stage_details import describe
 from .start_points import fingerprint, output_problem, recorded_choices
@@ -221,6 +221,8 @@ class PassRunner:
     def run(self, pass_id: int, worker: Worker) -> None:
         waiting = self._passes.get(pass_id)
         resume = waiting.resume_at if waiting is not None else None  # run again from this stage, with the video kept before it
+        if resume is None and waiting is not None and waiting.split_of is not None:  # a part paused while it ran starts after its finished stages
+            resume = finished_stages(waiting.stages) or None
         fresh = {} if resume else {"output": None, "stage_index": 0, "stages": []}  # a resumed run keeps what the earlier stages made
         claimed = self._passes.update(
             pass_id, only_if_status="queued", status="running", started_at=self._now(), finished_at=None,
@@ -241,6 +243,8 @@ class PassRunner:
             if batch is None:
                 raise StageError("The batch no longer exists")
             process = is_process_on_worker(batch)
+            if process and claimed.split_of is not None and not resume:
+                raise StageError("This part has no finished stage to start from. Run the first card of the split again")
             on_worker_files = files_on_worker(batch)  # where the files live: a normal worker batch's, never a process_on_worker batch's
             worker_side = on_worker_files or process  # this run's input, work and result folders are on the worker's disk
             files = RemoteFiles(worker) if worker_side else LOCAL_FILES
@@ -263,7 +267,11 @@ class PassRunner:
                 self._place_previous_cut(held_cut, output_dir, files)
             made_dir = output_dir  # only now is the result folder this run's own
             input_folder = claimed.folder or batch.input_folder
-            if process:  # the whole source clips go to the worker first; the pipeline reads only those copies
+            if process and claimed.split_of is not None:  # a part renders from its first card's clips, which stay on the worker until the last part ends
+                input_folder = posixpath.join(scratch_paths(batch, claimed.split_of, self._worker_scratch)[1], INPUT_FOLDER)
+                if not files.isdir(input_folder):
+                    raise StageError("The clips of this video are no longer on the worker, so this part cannot run. Run the first card of the split again")
+            elif process:  # the whole source clips go to the worker first; the pipeline reads only those copies
                 input_folder = posixpath.join(card_folder, INPUT_FOLDER)
                 copy_clips_in(worker, claimed.folder or batch.input_folder, input_folder, pipeline)
             ctx = StageContext(input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if worker_side else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else batch.output_root), cache_scope=worker.id if worker_side else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
@@ -291,7 +299,7 @@ class PassRunner:
         except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
             pipeline(f"Waiting for the worker: {away}")
             self._discard_if_deleted(pass_id, root, made_dir, files, disk)
-            self._wait_for_worker(pass_id, worker.id, whole_card=process)
+            self._wait_for_worker(pass_id, worker.id, whole_card=process and claimed.split_of is None)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
             self._discard_if_deleted(pass_id, root, made_dir, files, disk)
@@ -306,7 +314,9 @@ class PassRunner:
             self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=f"Something went wrong: {type(error).__name__}")
         finally:
-            if root:
+            if root and process:
+                self._release_copies(batch, claimed, root, card_folder, disk, files)  # a worker that went away is owed the cleanup
+            elif root:
                 remove_or_owe(self._cleanups, disk, root, card_folder or work_dir, files)  # a worker that went away is owed the cleanup; a card's scratch folder goes whole
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
@@ -351,6 +361,34 @@ class PassRunner:
         if saved is None:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
+
+    def _card_folders(self, batch: Batch, card_id: int, number: int) -> tuple[str, str, str]:
+        """A card's folders: the root they are removed within, its result folder and its work folder. A process_on_worker card's are
+        in its scratch folder on the worker, in the layout a local batch uses; any other card's are in the batch's output folder."""
+        if is_process_on_worker(batch):
+            root, card_folder = scratch_paths(batch, card_id, self._worker_scratch)
+            output_dir, work_dir = output_paths(batch.model_copy(update={"output_root": card_folder}), card_id, number)
+            return root, output_dir, work_dir
+        output_dir, work_dir = output_paths(batch, card_id, number)
+        return batch.output_root, output_dir, work_dir
+
+    def _release_copies(self, batch: Batch, card: Pass, root: str, card_folder: str, disk: str, files: Files) -> None:
+        """When a process_on_worker card ends, its own worker folder goes. The first card's clips stay while a card of its split still
+        needs them, and go with the last card of the split to end, or when the split is abandoned."""
+        split_id = card.split_of if card.split_of is not None else card.id
+        if split_still_needs_copies(self._passes, split_id, self._now()):
+            if card.split_of is None:  # the first card keeps only its clips; its own intermediates go now
+                try:
+                    names = files.listdir(card_folder)
+                except (OSError, WorkerUnreachable):
+                    names = []  # the folder is removed when the split ends
+                for name in names:
+                    if name != INPUT_FOLDER:
+                        remove_or_owe(self._cleanups, disk, root, posixpath.join(card_folder, name), files)
+        else:
+            remove_or_owe(self._cleanups, disk, root, scratch_paths(batch, split_id, self._worker_scratch)[1], files)
+        if card.split_of is not None:
+            remove_or_owe(self._cleanups, disk, root, card_folder, files)
 
     def _copy_final(self, batch: Batch, card: Pass, video: VideoData, worker: Worker, files: Files, pipeline: LogSink) -> VideoData:
         """Copies the finished video from the worker into the NAS data folder and checks it against the worker's file size.
@@ -521,22 +559,20 @@ class PassRunner:
         batch = self._batches.get(card.batch_id)
         if batch is None:
             raise StageError("The batch no longer exists")
-        if parts and is_process_on_worker(batch):  # a part card resumes from the worker's copies, which a process_on_worker card removes when it ends
-            raise StageError("This video is longer than the length limit, so it would be split into parts. Splitting is not available for a batch that processes on a worker yet. Raise the length limit, or split the clips first")
         count = len(parts) if parts else 1
-        root, files = batch.output_root, ctx.files
+        files = ctx.files
         disk = ctx.scan_worker.id if ctx.scan_worker is not None else LOCAL_ID
         if card.split_of is None:  # a part card keeps its "Part N of T" label and its link, whatever this run splits into
             self._passes.update(card.id, part_number=1 if parts else None, part_count=count if parts else None)
         for number, child in sorted(existing.items()):
             if parts and 2 <= number <= count:
                 continue  # still a part: refreshed below
-            output_dir, _ = output_paths(batch, child.id, child.number)
+            child_root, output_dir, _ = self._card_folders(batch, child.id, child.number)
             if child.status == "running":
                 ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                 continue
             self._passes.delete(child.id)
-            self._discard(root, output_dir, files, disk)
+            self._discard(child_root, output_dir, files, disk)
         if not parts:
             return
         now = self._now()
@@ -560,8 +596,8 @@ class PassRunner:
                     ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                     continue
                 child = kept
-            output_dir, work_dir = output_paths(batch, child.id, child.number)
-            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{child.id}", files=files)  # its own result folder, which its run will keep
+            child_root, output_dir, work_dir = self._card_folders(batch, child.id, child.number)
+            self._prepare(child_root, output_dir, work_dir, owner=f"{batch.id}:{child.id}", files=files)  # its own result folder, which its run will keep
         ctx.log(f"Made {count - 1} part card{'s' if count > 2 else ''} for the other parts of the split")
 
     def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0, copier: Callable[[VideoData], VideoData] | None = None) -> VideoData:

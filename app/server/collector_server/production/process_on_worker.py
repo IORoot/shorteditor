@@ -28,6 +28,51 @@ def scratch_paths(batch: Batch, pass_id: int, scratch_root: str = SCRATCH_ROOT) 
     return root, posixpath.join(root, str(pass_id))
 
 
+# A split's first card keeps the clips in its worker folder until its last part ends, and its part cards render from them.
+# These are the statuses of a card that still needs those clips.
+OPEN_STATUSES = ("queued", "held", "running", "paused", "blocked")
+ABANDONED = "The split was abandoned, because one of its parts failed or was stopped. Run the first card of the split again to split the video again."
+
+
+def split_cards(passes, split_id: int) -> list:  # noqa: ANN001 - a PassRepository
+    """The first card of a split and its part cards, when they exist."""
+    root = passes.get(split_id)
+    return ([] if root is None else [root]) + passes.children(split_id)
+
+
+def abandon_split(passes, split_id: int, now: str) -> None:  # noqa: ANN001 - a PassRepository
+    """A part that fails or is stopped abandons its split. The parts that have not started are failed with a message, so they
+    never run without their clips. Parts that are running are left to finish."""
+    cards = split_cards(passes, split_id)
+    if not any(card.status in ("failed", "stopped") for card in cards):
+        return
+    for card in cards:
+        if card.status in ("queued", "held"):
+            passes.update(card.id, only_if_status=card.status, status="failed", error=ABANDONED, finished_at=now)
+
+
+def split_still_needs_copies(passes, split_id: int, now: str) -> bool:  # noqa: ANN001 - a PassRepository
+    """Whether the clips in the first card's worker folder are still needed: a card of the split is running, or a card still to
+    run or to run again is waiting on them. A split that was abandoned needs them only while a card of it still runs."""
+    abandon_split(passes, split_id, now)
+    cards = split_cards(passes, split_id)
+    if any(card.status == "running" for card in cards):
+        return True
+    if any(card.status in ("failed", "stopped") for card in cards):
+        return False
+    return len(cards) > 1 and any(card.status in OPEN_STATUSES for card in cards)
+
+
+def finished_stages(rows) -> int:  # noqa: ANN001 - StageRun rows, in order
+    """How many stages from the start have finished. A part that was paused resumes after them."""
+    count = 0
+    for row in rows:
+        if row.status != "done":
+            break
+        count += 1
+    return count
+
+
 def clips_under(source: str) -> list[str]:
     """Every visible file under a card's source folder on this computer, in the order they were made."""
     found = []
