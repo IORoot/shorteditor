@@ -25,7 +25,7 @@ export interface EditBatchDialogProps {
 export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, error, onSave, onClose }: EditBatchDialogProps) {
   const [name, setName] = useState(batch.name);
   const [inputFolder, setInputFolder] = useState(batch.inputFolder);
-  const [settings, setSettings] = useState<SettingsForm>({ outputRoot: batch.outputRoot, folderTemplate: batch.folderTemplate, runOn: batch.runOn, pipelineId: batch.pipelineId, autoRun: batch.autoRun });
+  const [settings, setSettings] = useState<SettingsForm>({ outputRoot: batch.outputRoot, folderTemplate: batch.folderTemplate, runOn: batch.runOn, pipelineId: batch.pipelineId, autoRun: batch.autoRun, processOnWorker: batch.mode === 'process_on_worker' });
   const set = (patch: Partial<SettingsForm>) => setSettings((current) => ({ ...current, ...patch }));
   const [watching, setWatching] = useState(batch.watching ?? false);
   const [timing, setTiming] = useState({ intervalMinutes: String(batch.watchIntervalMinutes ?? 5), settleMinutes: String(batch.watchSettleMinutes ?? 10), maxPerCheck: String(batch.watchMaxPerCheck ?? 20) });

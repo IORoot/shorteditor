@@ -14,6 +14,9 @@ DEFAULT_FOLDER_TEMPLATE = "{{date}}-{{name}}-{{id}}"  # the batch's folder under
 PassStatus = Literal["queued", "held", "paused", "running", "review", "blocked", "failed", "stopped", "approved"]
 ActionName = Literal["pause", "resume", "stop", "rerun", "delete", "clear_output"]
 LogKind = Literal["pipeline", "ffmpeg"]
+# How a batch runs. "normal": the batch's folders and rendering are on its worker, or this computer. "process_on_worker": the folders stay on the NAS
+# and the worker from Settings renders them. Batches made before the mode existed are "normal".
+BatchMode = Literal["normal", "process_on_worker"]
 
 
 class Batch(CamelModel):
@@ -23,6 +26,7 @@ class Batch(CamelModel):
     pipeline_id: int | None = None  # None only for batches made before pipelines; they keep their own steps
     steps: list[StageStep] = []
     run_on: str = "any"
+    mode: BatchMode = "normal"  # process_on_worker: folders on the NAS, rendering on the run_on worker
     output_root: str
     folder_template: str = DEFAULT_FOLDER_TEMPLATE  # the batch's folder under the output folder, with {{name}}, {{id}} and {{date}} tags
     created_at: str
@@ -168,6 +172,7 @@ class BatchCreate(CamelModel):
     input_folder: str
     pipeline_id: int
     run_on: str = "any"
+    mode: BatchMode = "normal"
     output_root: str | None = None
     folder_template: str | None = None  # None uses the default folder name
     auto_run: bool = False  # off: the cards wait until the batch is started
@@ -299,6 +304,7 @@ class BulkCreate(CamelModel):
     ignore_subfolders: bool = False  # on: the parent folder is the one card, and the pattern is not used
     pipeline_id: int
     run_on: str = "any"
+    mode: BatchMode = "normal"  # process_on_worker: the folders stay on the NAS and the run_on worker renders them
     output_root: str | None = None
     folder_template: str | None = None  # None uses the default folder name
     auto_run: bool = False  # off: the cards wait until the batch is started

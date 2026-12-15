@@ -166,3 +166,82 @@ def test_without_any_worker_a_batch_may_still_run_on_the_nas_disk(db, tmp_path):
     inbox = tmp_path / "in"
     inbox.mkdir()
     assert service.create_batch("Coach", str(inbox), None, "any", None, steps=STEPS).run_on == "any"
+
+
+# "Process on worker": the folders stay on the NAS (this computer's disk), and the worker chosen in Settings renders.
+
+PROCESS = "process_on_worker"
+
+
+def nas_clips(tmp_path):
+    clips = tmp_path / "nas-in"
+    (clips / "class-1").mkdir(parents=True)
+    (clips / "class-1" / "a.mp4").write_bytes(b"x")
+    return clips
+
+
+def test_a_batch_processed_on_a_worker_is_saved_with_its_mode_and_worker(made, tmp_path):
+    service, _ = made
+    clips = nas_clips(tmp_path)
+    batch = service.create_batch("Coach", str(clips), None, "mac", str(tmp_path / "nas-out"), steps=STEPS, mode=PROCESS)
+    stored = service._batches.get(batch.id)
+    assert (stored.mode, stored.run_on, stored.input_folder) == (PROCESS, "mac", str(clips))
+    assert [card.folder for card in service._passes.for_batch(batch.id)] == [str(clips / "class-1")]  # found on the NAS, not the worker
+
+
+def test_a_batch_made_without_a_mode_is_a_normal_batch(made, tmp_path):
+    service, _ = made
+    clips = nas_clips(tmp_path)
+    batch = service.create_batch("Coach", str(clips), None, "any", str(tmp_path / "nas-out"), steps=STEPS, allow_any=True)
+    assert batch.mode == "normal"
+
+
+def test_processing_on_a_worker_must_name_a_worker(made, tmp_path):
+    service, _ = made
+    clips = nas_clips(tmp_path)
+    for run_on in ("any", "local"):
+        with pytest.raises(InvalidInputError, match="Choose a worker to process this batch on"):
+            service.create_batch("Coach", str(clips), None, run_on, str(tmp_path / "nas-out"), steps=STEPS, mode=PROCESS)
+
+
+def test_processing_on_a_worker_needs_its_input_folder_on_the_nas(made, tmp_path):
+    service, _ = made
+    with pytest.raises(InvalidInputError, match="does not exist"):
+        service.create_batch("Coach", "/Volumes/clips", None, "mac", str(tmp_path / "nas-out"), steps=STEPS, mode=PROCESS)  # only on the worker
+
+
+def test_processing_on_a_worker_checks_the_output_folder_against_the_input_on_the_nas(made, tmp_path):
+    service, _ = made
+    clips = nas_clips(tmp_path)
+    with pytest.raises(InvalidInputError, match="must not overlap"):
+        service.create_batch("Coach", str(clips), None, "mac", str(clips / "out"), steps=STEPS, mode=PROCESS)
+
+
+def test_a_bulk_create_processed_on_a_worker_keeps_its_mode_and_reads_the_nas(made, tmp_path):
+    from collector_server.production.models import BulkCreate
+
+    service, _ = made
+    clips = nas_clips(tmp_path)
+    request = BulkCreate(parent_folder=str(clips), pattern=r"class-\d", pipeline_id=1, run_on="mac", output_root=str(tmp_path / "nas-out"), auto_run=True, mode=PROCESS)
+    batch = service.create_batches(request).created[0]
+    assert (batch.mode, batch.run_on) == (PROCESS, "mac")
+    assert [card.folder for card in service._passes.for_batch(batch.id)] == [str(clips / "class-1")]
+
+
+def test_a_bulk_create_processed_on_a_worker_must_name_a_worker(made, tmp_path):
+    from collector_server.production.models import BulkCreate
+
+    service, _ = made
+    clips = nas_clips(tmp_path)
+    request = BulkCreate(parent_folder=str(clips), pattern=r"class-\d", pipeline_id=1, run_on="any", mode=PROCESS)
+    with pytest.raises(InvalidInputError, match="Choose a worker to process this batch on"):
+        service.create_batches(request)
+
+
+def test_the_mode_of_a_batch_made_before_it_existed_is_normal(db, tmp_path):
+    ensure_schema(db)
+    db.execute("ALTER TABLE production_batches DROP COLUMN mode")  # what an old file looks like
+    ensure_schema(db)
+    db.execute("INSERT INTO production_batches (name, input_folder, steps, run_on, output_root, created_at) VALUES ('Old', '/in', '[]', 'any', '/out', ?)", (NOW,))
+    [row] = BatchRepository(db).list()
+    assert row.mode == "normal"

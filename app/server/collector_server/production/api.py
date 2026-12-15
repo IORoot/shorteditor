@@ -148,7 +148,7 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
 
     @router.post("/batches", response_model=Batch, status_code=201)
     def create(request: BatchCreate) -> Batch:
-        return guarded(lambda: _worker_checked(lambda: service.create_batch(request.name, request.input_folder, request.pipeline_id, request.run_on, request.output_root, auto_run=request.auto_run, folder_template=request.folder_template)))
+        return guarded(lambda: _worker_checked(lambda: service.create_batch(request.name, request.input_folder, request.pipeline_id, request.run_on, request.output_root, auto_run=request.auto_run, folder_template=request.folder_template, mode=request.mode)))
 
     @router.post("/folders/preview", response_model=FolderPreview)
     def preview_folders(request: FolderPreviewRequest) -> FolderPreview:

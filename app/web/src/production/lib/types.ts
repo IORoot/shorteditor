@@ -83,11 +83,15 @@ export interface Defaults {
   workers: WorkerInfo[];
 }
 
+/** How a batch runs: on its worker or this computer (normal), or with its folders on the NAS and rendering on its worker. */
+export type BatchMode = 'normal' | 'process_on_worker';
+
 export interface BatchCreate {
   name: string;
   inputFolder: string;
   pipelineId: number;
   runOn: string;
+  mode?: BatchMode;
   outputRoot?: string;
   folderTemplate?: string;
   autoRun?: boolean;
@@ -107,6 +111,8 @@ export interface Batch {
   pipelineId: number | null;
   steps: StageStep[];
   runOn: string;
+  /** Absent on a batch made before the mode existed: those are normal. */
+  mode?: BatchMode;
   outputRoot: string;
   /** The batch's folder under the output folder, with {{name}}, {{id}} and {{date}} tags. */
   folderTemplate: string;
@@ -307,6 +313,8 @@ export interface FolderPreview {
 }
 
 export interface BulkCreate {
+  /** process_on_worker: the folders stay on the NAS and the run_on worker renders them. Left out, the batch is normal. */
+  mode?: BatchMode;
   /** Keep checking the parent folder: a new matching folder becomes a new card of this batch. */
   watching?: boolean;
   /** When watching: the folders already there become cards (else they are skipped for good). */

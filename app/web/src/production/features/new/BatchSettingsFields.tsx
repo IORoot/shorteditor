@@ -1,7 +1,7 @@
 import { Button } from '../../../shared/components/ui/Button';
 import { Toggle } from '../../../shared/components/ui/Toggle';
 import type { BrowseResult } from '../../../shared/lib/types';
-import { outputBeside, type SettingsForm } from '../../lib/presets';
+import { notAWorker, outputBeside, type SettingsForm } from '../../lib/presets';
 import type { Defaults, PipelineChoice } from '../../lib/types';
 import { FolderField } from './FolderField';
 import { FolderNameField } from './FolderNameField';
@@ -43,12 +43,28 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
       {runOnLocked ? (
         <p className="text-small text-text-2">
           <span className="font-semibold text-text">Runs on</span> · {value.runOn === 'any' ? 'Any worker, files on the NAS disk' : defaults.workers.find((worker) => worker.id === value.runOn)?.label ?? value.runOn}. A batch stays on the worker it was made on. Start a new batch to use another.
+          {value.processOnWorker ? ' Its input and output folders stay on the NAS, and this worker renders the videos.' : ''}
         </p>
       ) : (
         <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
           {defaults.workers.length === 0 ? <option value="any">NAS disk</option> : null}
+          {value.processOnWorker && notAWorker(value.runOn) ? <option value={value.runOn}>Choose a worker</option> : null}
           {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
         </Select>
+      )}
+      {runOnLocked ? null : (
+        <label className="flex items-center gap-3 text-small text-text-2">
+          <Toggle
+            label="Process on worker"
+            checked={value.processOnWorker}
+            disabled={!defaults.workers.some((worker) => worker.id !== 'local')}
+            onChange={(processOnWorker) => onChange({ processOnWorker, runOn: processOnWorker && notAWorker(value.runOn) ? (defaults.workers.find((worker) => worker.id !== 'local')?.id ?? value.runOn) : value.runOn })}
+          />
+          <span>
+            <span className="font-semibold text-text">Process on worker</span> · {value.processOnWorker ? 'the input and output folders stay on the NAS, and the worker chosen above renders the videos' : 'the batch runs as it does today'}
+            {defaults.workers.some((worker) => worker.id !== 'local') ? '' : '. Add a worker in Settings first'}
+          </span>
+        </label>
       )}
       <FolderField label="Output folder" value={value.outputRoot} onChange={(outputRoot) => onChange({ outputRoot })} browse={browse} placeholder={outputBeside(inputFolder) || defaults.outputRoot} />
       <p className="text-small text-text-2">Leave the output folder empty to use an “output” folder beside the input folder. It must be new or empty, and separate from the input folder.</p>

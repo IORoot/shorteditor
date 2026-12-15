@@ -26,7 +26,7 @@ export function NewBatchDialog({ defaults, pipelines, onManagePipelines, busy, e
   const [many, setMany] = useState<ManyForm>(() => (initial ? { ...initial, runOn: runOnFor(initial.runOn, defaults.workers) } : defaultManyForm(defaults.workers))); // a copy of an old "any" batch starts on a worker
   const watchingNow = many.watching;
   const ignoring = ignoresSubfolders(many);
-  const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring, many.runOn === 'any' ? '' : many.runOn);
+  const preview = useFolderPreview(previewFolders, many.parentFolder, many.pattern, many.outputRoot, 400, !ignoring, many.runOn === 'any' || many.processOnWorker ? '' : many.runOn);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
