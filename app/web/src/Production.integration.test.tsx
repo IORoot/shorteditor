@@ -43,7 +43,7 @@ function server(initial: BatchCard[]) {
 async function openProduction() {
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Production' }));
-  await screen.findByRole('heading', { name: 'Batches', level: 2 });
+  await screen.findByRole('complementary', { name: 'Batches' });
 }
 
 /** An empty board has a second New batch button in the main area, so click the first, which is the sidebar's. */

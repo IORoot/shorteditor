@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
-import { SIDEBAR_CARD_META_CLASS, SIDEBAR_CARD_SUBLINE_CLASS, SIDEBAR_CARD_TITLE_CLASS, SIDEBAR_HEADING_CLASS, SIDEBAR_LIST_CLASS, sidebarCardClass } from '../../../shared/components/ui/sidebarCard';
+import { SIDEBAR_CARD_META_CLASS, SIDEBAR_CARD_SUBLINE_CLASS, SIDEBAR_CARD_TITLE_CLASS, SIDEBAR_LIST_CLASS, sidebarCardClass } from '../../../shared/components/ui/sidebarCard';
 import type { Tone } from '../../../shared/lib/types';
 import { lastSegment } from '../../lib/board';
 import type { BatchListItem } from '../../lib/types';
@@ -49,9 +49,6 @@ export function BatchSidebar({ items, selectedId, onSelect, chosen, notices, foo
   const choosing = chosen !== undefined;
   return (
     <div className={SIDEBAR_LIST_CLASS}>
-      <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
-        <h2 className={SIDEBAR_HEADING_CLASS}>Batches</h2>
-      </div>
       {notices}
       {items.map((item) => {
         const picked = chosen?.has(item.id) ?? false;

@@ -224,6 +224,7 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
   const actions = (
     <>
       {cards.length > 0 || waiting.length > 0 ? <BoardViewSwitch view={view} onChange={changeView} /> : null}
+      <div className="ml-auto flex flex-wrap items-center gap-2.5">
       <Button icon={<CheckSquare size={15} aria-hidden="true" />} onClick={toggleChoosing} disabled={cards.length === 0}>{choosing ? 'Done' : 'Select cards'}</Button>
       {batch?.watching ? <Button icon={<RefreshCw size={15} aria-hidden="true" />} onClick={checkNow} disabled={check.busy}>{check.busy ? 'Checking…' : 'Check now'}</Button> : null}
       <Button icon={<Pencil size={15} aria-hidden="true" />} onClick={startEdit} disabled={!batch}>Edit</Button>
@@ -233,6 +234,7 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
       </Button>
       {batchActions.length > 0 ? <ActionButtons actions={batchActions} busy={act.busy} onAct={actOnBatch} /> : null}
       {cards.length > 0 ? <Button variant="danger" disabled={act.busy || busy} onClick={() => actOnBatch('delete')}>{ACTION_LABEL.delete}</Button> : null}
+      </div>
     </>
   );
   return (
