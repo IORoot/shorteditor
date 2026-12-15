@@ -36,6 +36,7 @@ export function caption(card: Card, workers: WorkerRecord[] = []): string {
     case 'running':
       return card.stageTitle;
     case 'queued':
+      if (card.waitingReason) return card.waitingReason;
       if (card.waitingWorker) {
         const worker = workers.find((item) => item.id === card.waitingWorker);
         return waitingText(worker?.name ?? card.waitingWorker, worker?.lastCheckedAt ?? null);

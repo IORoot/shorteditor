@@ -63,6 +63,8 @@ export interface BatchCard {
   hasPreviousCut?: boolean;
   /** The SSH worker a queued card waits for, while that worker cannot be reached. Its name and last check come from the Workers API. */
   waitingWorker?: string | null;
+  /** Why a queued card is not starting yet, while it waits for its worker, e.g. not enough space on worker. Null otherwise. */
+  waitingReason?: string | null;
   /** A part card of a split video: the pass id of the card it was split from. Null otherwise. */
   splitOf?: number | null;
   /** A part card: the pass number of the card it was split from, shown as "from pass N". Null otherwise. */

@@ -10,11 +10,12 @@ from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .models import Pass
 from .output_paths import output_paths
-from .process_on_worker import is_process_on_worker, scratch_paths
+from .process_on_worker import SCRATCH_ROOT, input_bytes, is_process_on_worker, reserved_bytes, scratch_paths
 from .repositories import BatchRepository, PassRepository
 from .worker_store import ANY, LOCAL_ID, FixedWorkers, WorkerRoster
 
 RECHECK_SECONDS = 60  # while a card waits for a worker that is away, that worker is checked this often
+NO_SPACE = "Not enough space on worker: the card starts when the worker has room for it"
 NO_WORKER_LEFT = "Needs a new worker: the worker this batch was set to run on has been removed. Choose a worker under Run on, then run the card again"
 
 
@@ -30,12 +31,16 @@ class JobQueue:
     """Starts waiting passes in the order they were queued, one job per worker. A card whose worker is away waits
     for it, and the worker is checked every RECHECK_SECONDS while a card waits."""
 
-    def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str], cleanups: CleanupLedger | None = None) -> None:
+    def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str], cleanups: CleanupLedger | None = None,
+                 scratch_root: str = SCRATCH_ROOT) -> None:
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # folders to remove once their worker answers
         self._passes, self._batches, self._runner, self._now = passes, batches, runner, now
         self._workers: WorkerRoster = FixedWorkers(workers) if isinstance(workers, dict) else workers
+        self._scratch_root = scratch_root  # the folder on a worker whose disk a process_on_worker card's copies go on
         self._lock = threading.Lock()
         self._busy: dict[str, tuple[int, threading.Thread]] = {}  # worker id -> (pass id, its thread)
+        # Held in memory only: a restart starts with none, and the worker's copies are removed by recover() and the owed cleanups.
+        self._reserved: dict[int, tuple[str, int]] = {}  # pass id -> (worker id, bytes reserved there while the card runs)
 
     def tick(self) -> list[int]:
         """Start whatever can start now. Returns the ids of the passes started."""
@@ -50,16 +55,22 @@ class JobQueue:
             for waiting in self._passes.queued():
                 if waiting.id in active:
                     continue
-                run_on = self._batches.get(waiting.batch_id).run_on
+                batch = self._batches.get(waiting.batch_id)
+                run_on = batch.run_on
                 candidates = self._workers.candidates(run_on)
                 if not candidates and run_on != ANY:
                     self._passes.update(waiting.id, only_if_status="queued", status="blocked", blocked_reason=NO_WORKER_LEFT, blocked_choices=[], blocked_items=[])
                     continue
-                worker_id = self._free_worker(candidates)
+                need = reserved_bytes(input_bytes(waiting.folder or batch.input_folder)) if is_process_on_worker(batch) else None  # a normal batch keeps its files on the worker
+                worker_id, short = self._free_worker(candidates, need)
                 if worker_id is None:
                     self._wait_for(waiting, candidates)
+                    self._say_no_space(waiting, short)
                     continue
                 self._wait_for(waiting, None)
+                self._say_no_space(waiting, False)
+                if need is not None:
+                    self._reserved[waiting.id] = (worker_id, need)
                 thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(worker_id)), daemon=True)
                 self._busy[worker_id] = (waiting.id, thread)
                 thread.start()
@@ -104,8 +115,32 @@ class JobQueue:
                 continue
             settle_owed(self._cleanups, disk, self._files_on(disk))
 
-    def _free_worker(self, candidates: list[str]) -> str | None:
-        return next((worker_id for worker_id in candidates if worker_id not in self._busy and self._workers.available(worker_id)), None)
+    def _free_worker(self, candidates: list[str], need: int | None) -> tuple[str | None, bool]:
+        """The first candidate that is not busy, is there, and has room for `need` bytes (any room when need is None).
+        Also says whether a candidate that was free was short of that room."""
+        short = False
+        for worker_id in candidates:
+            if worker_id in self._busy or not self._workers.available(worker_id):
+                continue
+            try:
+                room = need is None or self._room_on(worker_id, need)
+            except (WorkerUnreachable, OSError):
+                continue  # not answering now: it is not a candidate this time
+            if room:
+                return worker_id, False
+            short = True
+        return None, short
+
+    def _room_on(self, worker_id: str, need: int) -> bool:
+        """Free space on the worker's disk, less what running cards have reserved there, covers `need`."""
+        free = self._files_on(worker_id).free(self._scratch_root)
+        reserved = sum(bytes_ for held_on, bytes_ in self._reserved.values() if held_on == worker_id)
+        return free - reserved >= need
+
+    def _say_no_space(self, waiting: Pass, short: bool) -> None:
+        reason = NO_SPACE if short else None
+        if waiting.waiting_reason != reason:
+            self._passes.update(waiting.id, only_if_status="queued", waiting_reason=reason)
 
     def _wait_for(self, waiting: Pass, candidates: list[str] | None) -> None:
         """Records the worker a card waits for: the first of its candidates that is away, when none of them is there.
@@ -129,6 +164,8 @@ class JobQueue:
 
     def _forget_finished(self) -> None:
         self._busy = {worker_id: item for worker_id, item in self._busy.items() if item[1].is_alive()}
+        running = {pass_id for pass_id, _ in self._busy.values()}
+        self._reserved = {pass_id: item for pass_id, item in self._reserved.items() if pass_id in running}  # a card that has ended has released its space
 
     def _run(self, pass_id: int, worker: Worker) -> None:
         try:

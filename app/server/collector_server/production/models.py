@@ -81,6 +81,7 @@ class Pass(CamelModel):
     pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
     waiting_worker: str | None = None  # the SSH worker a queued card is waiting for, while that worker cannot be reached
+    waiting_reason: str | None = None  # why a queued card is not starting yet, while it waits for its worker (e.g. not enough space on worker)
     split_of: int | None = None  # a part card made by a split: the card it was split from (its part 1)
     part_number: int | None = None  # of a split video: this card's part, counting from 1; None for a video that was not split
     part_count: int | None = None  # of a split video: how many parts there are
@@ -229,6 +230,7 @@ class BatchCard(CamelModel):
     blocked_choices: list[str]
     blocked_items: list[str] = []
     waiting_worker: str | None = None  # the SSH worker a queued card waits for, while that worker cannot be reached
+    waiting_reason: str | None = None  # why a queued card is not starting yet, while it waits for its worker (e.g. not enough space on worker)
     error: str | None
     output: VideoData | None
     can_resume_from: list[bool] = []  # per stage of `pipeline`: whether a run can start there, using the output kept from the stage before

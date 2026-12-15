@@ -29,17 +29,33 @@ def scratch_paths(batch: Batch, pass_id: int, scratch_root: str = SCRATCH_ROOT) 
     return root, posixpath.join(root, str(pass_id))
 
 
+def clips_under(source: str) -> list[str]:
+    """Every visible file under a card's source folder on this computer, in the order they were made."""
+    found = []
+    for folder, names, files in os.walk(source):
+        names[:] = sorted(name for name in names if not name.startswith("."))
+        found.extend(os.path.join(folder, name) for name in files if not name.startswith("."))
+    found.sort(key=lambda path: (LOCAL_FILES.created(path), LOCAL_FILES.mtime(path), path))
+    return found
+
+
+def input_bytes(source: str) -> int:
+    """The total size of the clips a card copies to its worker."""
+    return sum(LOCAL_FILES.size(path) for path in clips_under(source))
+
+
+def reserved_bytes(input_total: int) -> int:
+    """The space a card reserves on its worker when it starts: its input plus 50%, rounded up to a whole byte."""
+    return (input_total * 3 + 1) // 2
+
+
 def copy_clips_in(worker: SshWorker, source: str, target: str, log: Callable[[str], None]) -> None:
     """Copies every file under the card's source folder to the same relative place under `target` on the worker, whole and as raw
     bytes. Clips are copied in the order they were made, so the worker sees the same creation order the NAS does. Each copy is
     checked against its source size on the NAS; a copy of the wrong size is removed and sent again."""
     if not LOCAL_FILES.isdir(source):
         raise StageError(f"The folder {source} does not exist")
-    found = []
-    for folder, names, files in os.walk(source):
-        names[:] = sorted(name for name in names if not name.startswith("."))
-        found.extend(os.path.join(folder, name) for name in files if not name.startswith("."))
-    found.sort(key=lambda path: (LOCAL_FILES.created(path), LOCAL_FILES.mtime(path), path))
+    found = clips_under(source)
     remote = RemoteFiles(worker)
     remote.rmtree(target)  # a copy left by an earlier run is replaced, never mixed with this one
     remote.makedirs(target)

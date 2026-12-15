@@ -53,6 +53,9 @@ if known_file:  # the host key is recorded on first use only when accept-new is 
         with open(known_file, "a") as file:
             file.write(f"{{host}} {{current}}\\n")
 argv = shlex.split(args[-1])
+if os.environ.get("FAKE_SSH_FREE") and argv[3:4] == ["free"]:  # the worker's free-space answer, faked for a test
+    print("result: " + os.environ["FAKE_SSH_FREE"])
+    sys.exit(0)
 if os.environ.get("FAKE_SSH_TTY_CLOSE") and "-tt" in args:  # a terminal session ends with ssh's own closing line
     code = subprocess.run(argv).returncode
     print(f"Connection to {{host}} closed.")
@@ -89,6 +92,10 @@ class StandInSsh:
 
     def hosts_tried(self):
         return [call[-2].split("@", 1)[1] for call in self.calls()]
+
+    def free_space(self, free):
+        """The free space every worker reports, in bytes, for a free-space question."""
+        self._monkeypatch.setenv("FAKE_SSH_FREE", str(free))
 
 
 @pytest.fixture
