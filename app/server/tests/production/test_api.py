@@ -46,6 +46,21 @@ def api(db, tmp_path):
     return api_obj
 
 
+def test_a_batch_says_its_mode_and_a_request_without_one_is_normal(api):
+    assert api.create(runOn="local").json()["mode"] == "normal"
+    assert api.create(runOn="local", mode="normal").json()["mode"] == "normal"
+
+
+def test_a_process_on_worker_batch_without_a_worker_is_refused_by_the_api(api):
+    response = api.create(runOn="local", mode="process_on_worker")
+    assert response.status_code != 201
+    assert "Choose a worker to process this batch on" in response.text
+
+
+def test_an_unknown_batch_mode_is_refused_by_the_api(api):
+    assert api.create(runOn="local", mode="somewhere").status_code == 422
+
+
 def test_create_batch_returns_201_and_shows_on_the_board(api):
     response = api.create(runOn="local")
     assert response.status_code == 201

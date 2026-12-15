@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
-import { type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
+import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY, MIN_CONCURRENCY, type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
 import { type SettingsApi, type WorkerKeyState } from './lib/api';
 import { WorkerKeyEditor } from './WorkerKeyEditor';
 import { SshKeyPanel } from './SshKeyPanel';
@@ -22,16 +22,24 @@ interface Draft {
   port: string;
   ffmpegPath: string;
   ffprobePath: string;
+  concurrency: string;
 }
 
-const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE };
+const CONCURRENCY_MESSAGE = `Cards at once must be a whole number from ${MIN_CONCURRENCY} to ${MAX_CONCURRENCY}`;
+const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE, concurrency: String(DEFAULT_CONCURRENCY) };
 
 function draftOf(worker: WorkerRecord): Draft {
-  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath };
+  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath, concurrency: String(worker.concurrency) };
+}
+
+/** The cards-at-once limit typed, or null when it is not a whole number from MIN_CONCURRENCY to MAX_CONCURRENCY. */
+function concurrencyOf(draft: Draft): number | null {
+  const value = Number(draft.concurrency);
+  return Number.isInteger(value) && value >= MIN_CONCURRENCY && value <= MAX_CONCURRENCY ? value : null;
 }
 
 /** Addresses are typed separated by commas or spaces; the order typed is the order tried. */
-function settingsOf(draft: Draft): WorkerSettings {
+function settingsOf(draft: Draft, concurrency: number): WorkerSettings {
   return {
     name: draft.name.trim(),
     addresses: draft.addresses.split(/[\s,]+/).map((address) => address.trim()).filter(Boolean),
@@ -39,6 +47,7 @@ function settingsOf(draft: Draft): WorkerSettings {
     port: Number(draft.port) || 22,
     ffmpegPath: draft.ffmpegPath.trim(),
     ffprobePath: draft.ffprobePath.trim(),
+    concurrency,
   };
 }
 
@@ -94,7 +103,12 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
     setDraft(worker ? draftOf(worker) : blankDraft);
   };
   const save = () => {
-    const settings = settingsOf(draft);
+    const concurrency = concurrencyOf(draft);
+    if (concurrency === null) {
+      setError(CONCURRENCY_MESSAGE);
+      return;
+    }
+    const settings = settingsOf(draft, concurrency);
     const done = () => setEditing(null);
     return editing === 'new' ? run(() => workers.add(settings), done) : run(() => workers.update(editing as string, settings), done);
   };
@@ -127,6 +141,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
       <FormField label="Port" inputMode="numeric" value={draft.port} onChange={(event) => setDraft({ ...draft, port: event.target.value })} />
       <FormField label="FFmpeg path" value={draft.ffmpegPath} onChange={(event) => setDraft({ ...draft, ffmpegPath: event.target.value })} />
       <FormField label="FFprobe path" value={draft.ffprobePath} onChange={(event) => setDraft({ ...draft, ffprobePath: event.target.value })} />
+      <FormField label="Cards at once" inputMode="numeric" value={draft.concurrency} onChange={(event) => setDraft({ ...draft, concurrency: event.target.value })} helper={`How many process-on-worker cards run on this worker at the same time, from ${MIN_CONCURRENCY} to ${MAX_CONCURRENCY}.`} />
       <div className="flex gap-2">
         <Button variant="primary" disabled={busy} onClick={save}>Save worker</Button>
         <Button variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>

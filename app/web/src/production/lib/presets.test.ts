@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PATTERN_PRESETS, outputBeside, runOnFor, batchesNow, createCount, defaultManyForm, manyIsValid, toBulkRequest, wholeHint, type ManyForm } from './presets';
+import type { Batch } from './types';
+import { PATTERN_PRESETS, outputBeside, runOnFor, batchesNow, createCount, defaultManyForm, manyFormFrom, manyIsValid, toBulkRequest, wholeHint, type ManyForm } from './presets';
 
 const many = (over: Partial<ManyForm> = {}): ManyForm => ({ ...defaultManyForm(), parentFolder: '/Volumes/Edit/Collected', pipelineId: 1, ...over });
 
@@ -32,7 +33,7 @@ describe('defaultManyForm', () => {
   it('starts on the date preset with no pipeline and the usual run settings', { tags: ['full'] }, () => {
     expect(defaultManyForm()).toEqual({
       parentFolder: '', presetId: 'date', pattern: PATTERN_PRESETS[0].pattern, nameTemplate: '{name}', batchName: '', ignoreSubfolders: false,
-      outputRoot: '', folderTemplate: '{{date}}-{{name}}-{{id}}', runOn: 'any', pipelineId: null, autoRun: false,
+      outputRoot: '', folderTemplate: '{{date}}-{{name}}-{{id}}', runOn: 'any', pipelineId: null, autoRun: false, processOnWorker: false,
       watching: false, watchExisting: false, intervalMinutes: '5', settleMinutes: '10', maxPerCheck: '20',
     });
   });
@@ -116,5 +117,24 @@ describe('the worker a new batch starts on', () => {
     expect(runOnFor('gone', workers)).toBe('local');
     expect(runOnFor('studio', workers)).toBe('studio');
     expect(runOnFor('any', [])).toBe('any');
+  });
+});
+
+describe('process on worker', () => {
+  it('sends the mode only when the option is on', () => {
+    expect(toBulkRequest(many({ runOn: 'mac' })).mode).toBeUndefined();
+    expect(toBulkRequest(many({ runOn: 'mac', processOnWorker: true })).mode).toBe('process_on_worker');
+  });
+
+  it('needs a worker, not any or this computer, when it is on', () => {
+    expect(manyIsValid(many({ runOn: 'any', processOnWorker: true }))).toBe(false);
+    expect(manyIsValid(many({ runOn: 'local', processOnWorker: true }))).toBe(false);
+    expect(manyIsValid(many({ runOn: 'mac', processOnWorker: true }))).toBe(true);
+    expect(manyIsValid(many({ runOn: 'any', processOnWorker: false }))).toBe(true);
+  });
+
+  it('a duplicated batch keeps its mode', () => {
+    const batch = { id: 1, name: 'Coach', inputFolder: '/in', pipelineId: 1, steps: [], runOn: 'mac', mode: 'process_on_worker', outputRoot: '/out', folderTemplate: '{{name}}-{{id}}', createdAt: '', autoRun: false } as Batch;
+    expect(manyFormFrom(batch, [{ id: 1, name: 'Join', stageCount: 1 }]).processOnWorker).toBe(true);
   });
 });

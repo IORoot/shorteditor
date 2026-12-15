@@ -1,5 +1,5 @@
 import { DEFAULT_FOLDER_TEMPLATE } from './folderTemplate';
-import type { Batch, BulkCreate, FolderPreview, PipelineChoice, WorkerInfo } from './types';
+import { PROCESS_ON_WORKER_MODE, type Batch, type BulkCreate, type FolderPreview, type PipelineChoice, type WorkerInfo } from './types';
 
 /** The settings every batch shares: the pipeline, where it runs and where the result goes. */
 export interface SettingsForm {
@@ -10,10 +10,12 @@ export interface SettingsForm {
   pipelineId: number | null;
   /** On: the batch's cards start by themselves. Off: they wait until the batch is started. */
   autoRun: boolean;
+  /** On: the folders stay on the NAS and the worker in runOn renders them. */
+  processOnWorker: boolean;
 }
 
 export function defaultSettings(): SettingsForm {
-  return { outputRoot: '', folderTemplate: DEFAULT_FOLDER_TEMPLATE, runOn: 'any', pipelineId: null, autoRun: false };
+  return { outputRoot: '', folderTemplate: DEFAULT_FOLDER_TEMPLATE, runOn: 'any', pipelineId: null, autoRun: false, processOnWorker: false };
 }
 
 export const PATTERN_PRESETS = [
@@ -54,7 +56,10 @@ export function defaultManyForm(workers: WorkerInfo[] = []): ManyForm {
   };
 }
 
-const settingsValid = (form: SettingsForm): boolean => form.pipelineId !== null;
+/** The "Run on" values that name no worker: a batch that processes on a worker must have one of its own. */
+export const notAWorker = (runOn: string): boolean => runOn === 'any' || runOn === 'local';
+
+const settingsValid = (form: SettingsForm): boolean => form.pipelineId !== null && (!form.processOnWorker || !notAWorker(form.runOn));
 
 /** A one-off batch that ignores subfolders needs no pattern: its one card is the parent folder. */
 export const ignoresSubfolders = (form: ManyForm): boolean => !form.watching && form.ignoreSubfolders;
@@ -110,6 +115,7 @@ export function toBulkRequest(form: ManyForm): BulkCreate {
     request.watchSettleMinutes = Number(form.settleMinutes.trim());
     request.watchMaxPerCheck = Number(form.maxPerCheck.trim());
   }
+  if (form.processOnWorker) request.mode = PROCESS_ON_WORKER_MODE;
   if (form.outputRoot.trim() !== '') request.outputRoot = form.outputRoot.trim();
   if (customTemplate(form.folderTemplate)) request.folderTemplate = form.folderTemplate.trim();
   return request;
@@ -132,6 +138,7 @@ export function manyFormFrom(batch: Batch, pipelines: PipelineChoice[]): ManyFor
     ignoreSubfolders: batch.ignoreSubfolders ?? false,
     pipelineId: pipelines.some((pipeline) => pipeline.id === batch.pipelineId) ? batch.pipelineId : null,
     runOn: batch.runOn,
+    processOnWorker: batch.mode === PROCESS_ON_WORKER_MODE,
     outputRoot: batch.outputRoot,
     folderTemplate: batch.folderTemplate,
     autoRun: batch.autoRun,

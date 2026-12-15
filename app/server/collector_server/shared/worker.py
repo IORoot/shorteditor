@@ -61,6 +61,22 @@ class WorkerUnreachable(Exception):
         self.reason = reason
 
 
+class TransferError(Exception):
+    """A raw copy to or from a worker came out short, long or unreadable. The partial file has been removed."""
+
+
+def _last_line(text: bytes | str) -> str:
+    lines = (text.decode(errors="replace") if isinstance(text, bytes) else text).strip().splitlines()
+    return lines[-1] if lines else "no message from the worker"
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 def _reason_for(stderr: str) -> str:
     """What ssh's own error text says went wrong. The most specific reason wins."""
     if "REMOTE HOST IDENTIFICATION HAS CHANGED" in stderr or "Host key verification failed" in stderr:
@@ -68,6 +84,60 @@ def _reason_for(stderr: str) -> str:
     if "Permission denied" in stderr:
         return KEY_REFUSED
     return UNREACHABLE
+
+
+# Raw transfers run on the worker with python3. The bytes go straight through the connection: no terminal, no text.
+# A copy is only accepted when its byte count is the expected size; the .part file is removed on any failure.
+FETCH_RAW_SCRIPT = """
+import os, sys
+path, expected = sys.argv[1], int(sys.argv[2])
+try:
+    with open(path, "rb") as file:
+        if os.fstat(file.fileno()).st_size != expected:
+            print("error: the worker's file is not " + str(expected) + " bytes", file=sys.stderr)
+            sys.exit(3)
+        out = sys.stdout.buffer
+        while True:
+            chunk = file.read(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+        out.flush()
+except OSError:
+    print("error: unreadable", file=sys.stderr)
+    sys.exit(2)
+"""
+SEND_RAW_SCRIPT = """
+import os, sys
+dest, expected = sys.argv[1], int(sys.argv[2])
+part = dest + ".part"
+received = 0
+try:
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    with open(part, "wb") as out:
+        source = sys.stdin.buffer
+        while True:
+            chunk = source.read(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+            received += len(chunk)
+    if received != expected:
+        raise ValueError("copy is " + str(received) + " bytes, expected " + str(expected))
+    os.replace(part, dest)
+except (OSError, ValueError) as error:
+    if os.path.exists(part):
+        os.remove(part)
+    print("error: " + str(error), file=sys.stderr)
+    sys.exit(2)
+print("done: " + str(received))
+"""
+REMOVE_PART_SCRIPT = """
+import os, sys
+if os.path.exists(sys.argv[1]):
+    os.remove(sys.argv[1])
+"""
+RAW_CHUNK = 64 * 1024
 
 
 class SshWorker:
@@ -115,6 +185,77 @@ class SshWorker:
             if code == SSH_CONNECTION_ERROR and self._login_fails(address, path):
                 self._on_unreachable(UNREACHABLE)
                 raise WorkerUnreachable(f"the connection to {address} was lost")
+        return code
+
+    def send_raw(self, local_path: str, remote_path: str, expected_size: int) -> None:
+        """Copies a local file to the worker as raw bytes over this worker's connection. The file appears at remote_path
+        only when the worker has received exactly expected_size bytes. A short or long copy is removed on the worker and
+        raises TransferError; a worker that cannot be reached raises WorkerUnreachable."""
+        with self._key() as path:
+            address = self._connect(path)
+            try:
+                source = open(local_path, "rb")
+            except OSError as error:
+                raise TransferError(f"the file to send cannot be read: {error.strerror}") from error
+            with source:
+                command = " ".join(shlex.quote(part) for part in ["python3", "-c", SEND_RAW_SCRIPT, remote_path, str(expected_size)])
+                process = subprocess.Popen(self._ssh_argv(address, command, path), stdin=source, stdout=PIPE, stderr=PIPE)
+                output, errors = process.communicate()  # stdin is the file itself: the bytes never pass through this process
+            try:
+                code = self._transfer_code(process.returncode, address, path)
+            except WorkerUnreachable:
+                self._remove_remote_part(address, path, remote_path + ".part")  # best effort: the worker may be back by the time it is asked
+                raise
+            if code != 0 or output.decode(errors="replace").strip() != f"done: {expected_size}":
+                self._remove_remote_part(address, path, remote_path + ".part")
+                raise TransferError(f"the copy to the worker did not arrive whole ({_last_line(errors)})")
+
+    def _remove_remote_part(self, address: str, key_path: str | None, part_path: str) -> None:
+        """Best effort: removes a partial copy from the worker over a fresh connection. If the worker cannot be reached,
+        nothing is removed now; the partial copy is never renamed into place, and the next copy overwrites it."""
+        command = " ".join(shlex.quote(item) for item in ["python3", "-c", REMOVE_PART_SCRIPT, part_path])
+        try:
+            subprocess.run(self._ssh_argv(address, command, key_path), stdin=DEVNULL, capture_output=True, timeout=CONNECT_TIMEOUT_SECONDS * 3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    def fetch_raw(self, remote_path: str, local_path: str, expected_size: int) -> None:
+        """Copies a file from the worker to this computer as raw bytes over this worker's connection. The file appears at
+        local_path only when exactly expected_size bytes arrive. A short or long copy is removed and raises TransferError;
+        a worker that cannot be reached raises WorkerUnreachable."""
+        os.makedirs(os.path.dirname(local_path) or ".", exist_ok=True)
+        part = local_path + ".part"
+        with self._key() as path:
+            address = self._connect(path)
+            command = " ".join(shlex.quote(item) for item in ["python3", "-c", FETCH_RAW_SCRIPT, remote_path, str(expected_size)])
+            process = subprocess.Popen(self._ssh_argv(address, command, path), stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
+            assert process.stdout is not None
+            received, finished = 0, False
+            try:
+                with open(part, "wb") as out:
+                    while True:
+                        chunk = process.stdout.read(RAW_CHUNK)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        received += len(chunk)
+                errors = process.stderr.read() if process.stderr else b""
+                code = self._transfer_code(process.wait(), address, path)
+                if code != 0 or received != expected_size:
+                    raise TransferError(f"the copy from the worker is {received} bytes, expected {expected_size} ({_last_line(errors)})")
+                os.replace(part, local_path)
+                finished = True
+            finally:
+                if not finished:
+                    process.kill()  # ends ssh if it is still sending
+                    process.wait()
+                    _remove_quietly(part)
+
+    def _transfer_code(self, code: int, address: str, key_path: str | None) -> int:
+        """A lost connection is WorkerUnreachable, as for a run. Any other exit code is the remote command's."""
+        if code == SSH_CONNECTION_ERROR and self._login_fails(address, key_path):
+            self._on_unreachable(UNREACHABLE)
+            raise WorkerUnreachable(f"the connection to {address} was lost")
         return code
 
     def _login_fails(self, address: str, key_path: str | None) -> bool:

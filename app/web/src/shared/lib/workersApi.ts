@@ -4,6 +4,11 @@ const BASE = '/api/production/workers';
 
 export type WorkerKind = 'local' | 'ssh';
 
+/** The cards-at-once limit for a worker: the server accepts MIN to MAX, and a new worker starts at DEFAULT. */
+export const MIN_CONCURRENCY = 1;
+export const DEFAULT_CONCURRENCY = 2;
+export const MAX_CONCURRENCY = 10;
+
 /** A worker as the Workers API returns it. It holds no key material. */
 export interface WorkerRecord {
   id: string;
@@ -15,6 +20,8 @@ export interface WorkerRecord {
   port: number;
   ffmpegPath: string;
   ffprobePath: string;
+  /** How many process-on-worker cards run on this worker at once. */
+  concurrency: number;
   /** The order "Any" tries the SSH workers in. */
   position: number;
   /** The address that last answered, or null. */
@@ -31,6 +38,7 @@ export interface WorkerSettings {
   port: number;
   ffmpegPath: string;
   ffprobePath: string;
+  concurrency: number;
 }
 
 export interface WorkerCheck {

@@ -15,6 +15,10 @@ import base64, json, os, shutil, sys
 op, args = sys.argv[1], sys.argv[2:]
 def out(value):
     print("result: " + json.dumps(value))
+def nearest(path):
+    while not os.path.exists(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    return path
 try:
     if op == "isdir": out(os.path.isdir(args[0]))
     elif op == "isfile": out(os.path.isfile(args[0]))
@@ -34,6 +38,7 @@ try:
     elif op == "replace": os.replace(args[0], args[1]); out(True)
     elif op == "copy": shutil.copy2(args[0], args[1]); out(True)
     elif op == "size": out(os.path.getsize(args[0]))
+    elif op == "free": out(shutil.disk_usage(nearest(args[0])).free)
     elif op == "mtime": out(os.path.getmtime(args[0]))
     elif op == "created":
         info = os.stat(args[0])
@@ -72,6 +77,7 @@ class Files(Protocol):
     def replace(self, source: str, target: str) -> None: ...
     def copy(self, source: str, target: str) -> None: ...
     def size(self, path: str) -> int: ...  # FileNotFoundError when it is missing
+    def free(self, path: str) -> int: ...  # bytes free on the disk that holds path, or on the nearest folder above it that exists
     def mtime(self, path: str) -> float: ...
     def created(self, path: str) -> float: ...  # when the file was made, or last changed where that is not kept
     def touch(self, path: str) -> None: ...
@@ -124,6 +130,11 @@ class LocalFiles:
 
     def size(self, path: str) -> int:
         return os.path.getsize(path)
+
+    def free(self, path: str) -> int:
+        while not os.path.exists(path) and os.path.dirname(path) != path:
+            path = os.path.dirname(path)
+        return shutil.disk_usage(path).free
 
     def mtime(self, path: str) -> float:
         return os.path.getmtime(path)
@@ -213,6 +224,9 @@ class RemoteFiles:
 
     def size(self, path: str) -> int:
         return int(self._call("size", path))
+
+    def free(self, path: str) -> int:
+        return int(self._call("free", path))
 
     def mtime(self, path: str) -> float:
         return float(self._call("mtime", path))

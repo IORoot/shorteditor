@@ -4,6 +4,7 @@ import contextlib
 import copy
 import json
 import os
+import posixpath
 import re
 import shutil
 import traceback
@@ -21,6 +22,7 @@ from .repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.shared.pipeline import PipelineSource
 
 from .postiz_client import PostizClient
+from .process_on_worker import INPUT_FOLDER, SCRATCH_ROOT, copy_clips_in, copy_video_back, finished_stages, is_process_on_worker, scratch_paths, split_still_needs_copies
 from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext, StageError, StageStep
 from .stage_details import describe
 from .start_points import fingerprint, output_problem, recorded_choices
@@ -186,13 +188,31 @@ def _card_settings(stage, settings, part_number: int | None):  # noqa: ANN001
     return chooser(settings, part_number) if chooser is not None else settings
 
 
+def _tied_to_worker(batch: Batch) -> bool:
+    """Whether the batch's Run on names one worker, rather than This computer or Any."""
+    return batch.run_on not in (ANY, LOCAL_ID)
+
+
+def files_on_worker(batch: Batch) -> bool:
+    """Where a batch's files live: on its worker's disk when the batch is a normal batch tied to one, otherwise on this computer's.
+    A process_on_worker batch keeps its folders on the NAS; only its rendering is on the worker."""
+    return not is_process_on_worker(batch) and _tied_to_worker(batch)
+
+
+def renders_on_worker(batch: Batch) -> bool:
+    """Which worker does the rendering. A batch tied to a worker renders there; a batch on this computer renders here."""
+    return _tied_to_worker(batch)
+
+
 class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
                  ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL, postiz: Callable[[], PostizClient | None] = lambda: None,
-                 exports: ExportStore | None = None, final_root: str | None = None, cleanups: CleanupLedger | None = None) -> None:
+                 exports: ExportStore | None = None, final_root: str | None = None, cleanups: CleanupLedger | None = None,
+                 worker_scratch: str = SCRATCH_ROOT) -> None:
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # part-written folders a disk that was away could not give up
         self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
+        self._worker_scratch = worker_scratch  # the folder on a worker where a process_on_worker card keeps its copies while it runs
         self._batches, self._passes, self._logs, self._registry, self._pipelines, self._now = batches, passes, logs, registry, pipelines, now
         self._ai_key = ai_key  # read at the start of each pass, so a key saved in Settings is used by the next pass
         self._ai_model = ai_model
@@ -201,6 +221,8 @@ class PassRunner:
     def run(self, pass_id: int, worker: Worker) -> None:
         waiting = self._passes.get(pass_id)
         resume = waiting.resume_at if waiting is not None else None  # run again from this stage, with the video kept before it
+        if resume is None and waiting is not None and waiting.split_of is not None:  # a part paused while it ran starts after its finished stages
+            resume = finished_stages(waiting.stages) or None
         fresh = {} if resume else {"output": None, "stage_index": 0, "stages": []}  # a resumed run keeps what the earlier stages made
         claimed = self._passes.update(
             pass_id, only_if_status="queued", status="running", started_at=self._now(), finished_at=None,
@@ -212,34 +234,54 @@ class PassRunner:
             self._logs.clear(pass_id)  # a pass run again starts with a clean log
         pipeline = LogSink(self._logs, pass_id, "pipeline", self._now)  # every line at once: it is the live progress
         ffmpeg = LogSink(self._logs, pass_id, "ffmpeg", self._now, batch=_FFMPEG_BATCH, keep=_FFMPEG_LINES_KEPT)
-        root = output_dir = work_dir = made_dir = None
+        root = output_dir = work_dir = made_dir = card_folder = None
         files: Files = LOCAL_FILES  # the disk the batch's files are on: its worker's when the batch is tied to one
         disk = LOCAL_ID  # that disk's name, for a cleanup it is owed
+        process = False
         try:
             batch = self._batches.get(claimed.batch_id)
             if batch is None:
                 raise StageError("The batch no longer exists")
-            root = batch.output_root
-            bound = batch.run_on not in (ANY, LOCAL_ID)
-            files = RemoteFiles(worker) if bound else LOCAL_FILES
-            disk = worker.id if bound else LOCAL_ID
+            process = is_process_on_worker(batch)
+            if process and claimed.split_of is not None and not resume:
+                raise StageError("This part has no finished stage to start from. Run the first card of the split again")
+            on_worker_files = files_on_worker(batch)  # where the files live: a normal worker batch's, never a process_on_worker batch's
+            worker_side = on_worker_files or process  # this run's input, work and result folders are on the worker's disk
+            files = RemoteFiles(worker) if worker_side else LOCAL_FILES
+            disk = worker.id if worker_side else LOCAL_ID
             settle_owed(self._cleanups, disk, files)  # the worker is answering: what an earlier run could not remove goes now
-            if bound and not self._final_root:
+            if on_worker_files and not self._final_root:
                 raise StageError("The NAS folder for final videos is not set up, so this worker batch's video cannot be copied to the NAS")
             # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
-            output_dir, work_dir = output_paths(batch, pass_id, claimed.number)
+            if process:  # the card works in its own scratch folder on the worker, laid out like a local batch's folders
+                root, card_folder = scratch_paths(batch, pass_id, self._worker_scratch)
+                work_batch = batch.model_copy(update={"output_root": card_folder})
+            else:
+                root, work_batch = batch.output_root, batch
+            output_dir, work_dir = output_paths(work_batch, pass_id, claimed.number)
             held_cut = None if resume else self._hold_previous_cut(waiting, output_dir, work_dir, files)  # a run from the first stage clears the result folder, so the cut moves aside first
             self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", files=files, keep_output=bool(resume))
             if held_cut:
                 self._place_previous_cut(held_cut, output_dir, files)
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if bound else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if bound else None, files=files, cache_root=cut_versions.store_root(self._final_root if bound else root), cache_scope=worker.id if bound else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
+            input_folder = claimed.folder or batch.input_folder
+            if process and claimed.split_of is not None:  # a part renders from its first card's clips, which stay on the worker until the last part ends
+                input_folder = posixpath.join(scratch_paths(batch, claimed.split_of, self._worker_scratch)[1], INPUT_FOLDER)
+                if not files.isdir(input_folder):
+                    raise StageError("The clips of this video are no longer on the worker, so this part cannot run. Run the first card of the split again")
+            elif process:  # the whole source clips go to the worker first; the pipeline reads only those copies
+                input_folder = posixpath.join(card_folder, INPUT_FOLDER)
+                copy_clips_in(worker, claimed.folder or batch.input_folder, input_folder, pipeline)
+            ctx = StageContext(input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if worker_side else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else batch.output_root), cache_scope=worker.id if worker_side else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number)
-            copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if bound else None
+            if process:  # the final video is copied back to the NAS, then the worker's copies are removed
+                copier = lambda found: self._copy_back(batch, claimed, found, worker, pipeline)  # noqa: E731
+            else:
+                copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if on_worker_files else None
             video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
@@ -257,7 +299,7 @@ class PassRunner:
         except WorkerUnreachable as away:  # the worker cannot be reached: the card waits, it does not fail
             pipeline(f"Waiting for the worker: {away}")
             self._discard_if_deleted(pass_id, root, made_dir, files, disk)
-            self._wait_for_worker(pass_id, worker.id)
+            self._wait_for_worker(pass_id, worker.id, whole_card=process and claimed.split_of is None)
         except FfmpegError as error:
             pipeline(f"Failed: {error}")
             self._discard_if_deleted(pass_id, root, made_dir, files, disk)
@@ -272,8 +314,10 @@ class PassRunner:
             self._discard_if_deleted(pass_id, root, made_dir, files, disk)
             self._finish(pass_id, "failed", pipeline, error=f"Something went wrong: {type(error).__name__}")
         finally:
-            if root:
-                remove_or_owe(self._cleanups, disk, root, work_dir, files)  # a worker that went away is owed the cleanup
+            if root and process:
+                self._release_copies(batch, claimed, root, card_folder, disk, files)  # a worker that went away is owed the cleanup
+            elif root:
+                remove_or_owe(self._cleanups, disk, root, card_folder or work_dir, files)  # a worker that went away is owed the cleanup; a card's scratch folder goes whole
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
@@ -318,6 +362,34 @@ class PassRunner:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
 
+    def _card_folders(self, batch: Batch, card_id: int, number: int) -> tuple[str, str, str]:
+        """A card's folders: the root they are removed within, its result folder and its work folder. A process_on_worker card's are
+        in its scratch folder on the worker, in the layout a local batch uses; any other card's are in the batch's output folder."""
+        if is_process_on_worker(batch):
+            root, card_folder = scratch_paths(batch, card_id, self._worker_scratch)
+            output_dir, work_dir = output_paths(batch.model_copy(update={"output_root": card_folder}), card_id, number)
+            return root, output_dir, work_dir
+        output_dir, work_dir = output_paths(batch, card_id, number)
+        return batch.output_root, output_dir, work_dir
+
+    def _release_copies(self, batch: Batch, card: Pass, root: str, card_folder: str, disk: str, files: Files) -> None:
+        """When a process_on_worker card ends, its own worker folder goes. The first card's clips stay while a card of its split still
+        needs them, and go with the last card of the split to end, or when the split is abandoned."""
+        split_id = card.split_of if card.split_of is not None else card.id
+        if split_still_needs_copies(self._passes, split_id, self._now()):
+            if card.split_of is None:  # the first card keeps only its clips; its own intermediates go now
+                try:
+                    names = files.listdir(card_folder)
+                except (OSError, WorkerUnreachable):
+                    names = []  # the folder is removed when the split ends
+                for name in names:
+                    if name != INPUT_FOLDER:
+                        remove_or_owe(self._cleanups, disk, root, posixpath.join(card_folder, name), files)
+        else:
+            remove_or_owe(self._cleanups, disk, root, scratch_paths(batch, split_id, self._worker_scratch)[1], files)
+        if card.split_of is not None:
+            remove_or_owe(self._cleanups, disk, root, card_folder, files)
+
     def _copy_final(self, batch: Batch, card: Pass, video: VideoData, worker: Worker, files: Files, pipeline: LogSink) -> VideoData:
         """Copies the finished video from the worker into the NAS data folder and checks it against the worker's file size.
         The worker keeps its own copy. A copy of the wrong size is removed and fails the card, so it is not marked done."""
@@ -332,13 +404,40 @@ class PassRunner:
         pipeline(f"Final video copied to the NAS ({expected} bytes)")
         return video.model_copy(update={"nas_path": target})
 
-    def _wait_for_worker(self, pass_id: int, worker_id: str) -> None:
+    def _copy_back(self, batch: Batch, card: Pass, video: VideoData, worker: Worker, pipeline: LogSink) -> VideoData:
+        """A process_on_worker card's final video goes straight into the batch's output folder on the NAS, in the layout a local
+        batch uses. It is checked against the worker's copy before it is accepted; the worker's copies are removed by the run."""
+        folder = output_paths(batch, card.id, card.number)[0]
+        self._claim_nas_folder(batch.output_root, folder, owner=f"{batch.id}:{card.id}")
+        target = os.path.join(folder, os.path.basename(video.path))
+        pipeline("Copying the final video to the NAS")
+        copy_video_back(worker, video.path, target, pipeline)
+        return video.model_copy(update={"path": target, "nas_path": target})
+
+    @staticmethod
+    def _claim_nas_folder(root: str, folder: str, owner: str) -> None:
+        """Readies a card's result folder on the NAS: an earlier copy by this card is replaced; another card's files are never removed."""
+        try:
+            claim_root(root)
+            if LOCAL_FILES.isdir(folder) and LOCAL_FILES.listdir(folder):
+                if _read_owner(folder) != owner:
+                    raise StageError(f"{folder} already holds files from an earlier run")
+                remove_inside(root, folder)
+            LOCAL_FILES.makedirs(folder)
+            LOCAL_FILES.write_text(os.path.join(folder, OWNER_MARKER), owner)
+        except (OutputFolderError, OSError) as error:
+            raise StageError(f"Cannot write to the output folder: {getattr(error, 'strerror', None) or error}") from error
+
+    def _wait_for_worker(self, pass_id: int, worker_id: str, whole_card: bool = False) -> None:
         """Puts the card back in the queue, waiting for its worker. When the worker answers, the card starts again from the stage
         that failed; the stages before it keep their results. The stage that was running is dropped, so it runs in full.
-        A worker lost during the final copy leaves every stage done, so only the copy is made again."""
+        A worker lost during the final copy leaves every stage done, so only the copy is made again.
+        A process_on_worker card's copies are removed from its worker, so it starts again from its first stage (whole_card)."""
         current = self._passes.get(pass_id)
         stages = [row.model_dump(mode="json") for row in current.stages] if current is not None else []
-        if stages and stages[-1]["status"] != "done":
+        if whole_card:
+            stages = []
+        elif stages and stages[-1]["status"] != "done":
             stages = stages[:-1]
         self._passes.update(pass_id, only_if_status="running", status="queued", stages=stages, resume_at=len(stages), waiting_worker=worker_id, error=None, finished_at=None)
 
@@ -461,19 +560,19 @@ class PassRunner:
         if batch is None:
             raise StageError("The batch no longer exists")
         count = len(parts) if parts else 1
-        root, files = batch.output_root, ctx.files
+        files = ctx.files
         disk = ctx.scan_worker.id if ctx.scan_worker is not None else LOCAL_ID
         if card.split_of is None:  # a part card keeps its "Part N of T" label and its link, whatever this run splits into
             self._passes.update(card.id, part_number=1 if parts else None, part_count=count if parts else None)
         for number, child in sorted(existing.items()):
             if parts and 2 <= number <= count:
                 continue  # still a part: refreshed below
-            output_dir, _ = output_paths(batch, child.id, child.number)
+            child_root, output_dir, _ = self._card_folders(batch, child.id, child.number)
             if child.status == "running":
                 ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                 continue
             self._passes.delete(child.id)
-            self._discard(root, output_dir, files, disk)
+            self._discard(child_root, output_dir, files, disk)
         if not parts:
             return
         now = self._now()
@@ -497,8 +596,8 @@ class PassRunner:
                     ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                     continue
                 child = kept
-            output_dir, work_dir = output_paths(batch, child.id, child.number)
-            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{child.id}", files=files)  # its own result folder, which its run will keep
+            child_root, output_dir, work_dir = self._card_folders(batch, child.id, child.number)
+            self._prepare(child_root, output_dir, work_dir, owner=f"{batch.id}:{child.id}", files=files)  # its own result folder, which its run will keep
         ctx.log(f"Made {count - 1} part card{'s' if count > 2 else ''} for the other parts of the split")
 
     def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0, copier: Callable[[VideoData], VideoData] | None = None) -> VideoData:

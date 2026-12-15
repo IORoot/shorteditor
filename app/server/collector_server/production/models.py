@@ -14,6 +14,11 @@ DEFAULT_FOLDER_TEMPLATE = "{{date}}-{{name}}-{{id}}"  # the batch's folder under
 PassStatus = Literal["queued", "held", "paused", "running", "review", "blocked", "failed", "stopped", "approved"]
 ActionName = Literal["pause", "resume", "stop", "rerun", "delete", "clear_output"]
 LogKind = Literal["pipeline", "ffmpeg"]
+# How a batch runs. "normal": the batch's folders and rendering are on its worker, or this computer. "process_on_worker": the folders stay on the NAS
+# and the worker from Settings renders them. Batches made before the mode existed are "normal".
+BatchMode = Literal["normal", "process_on_worker"]
+NORMAL_MODE: BatchMode = "normal"  # the one place the mode values are written out
+PROCESS_ON_WORKER_MODE: BatchMode = "process_on_worker"
 
 
 class Batch(CamelModel):
@@ -23,6 +28,7 @@ class Batch(CamelModel):
     pipeline_id: int | None = None  # None only for batches made before pipelines; they keep their own steps
     steps: list[StageStep] = []
     run_on: str = "any"
+    mode: BatchMode = NORMAL_MODE  # process_on_worker: folders on the NAS, rendering on the run_on worker
     output_root: str
     folder_template: str = DEFAULT_FOLDER_TEMPLATE  # the batch's folder under the output folder, with {{name}}, {{id}} and {{date}} tags
     created_at: str
@@ -77,6 +83,7 @@ class Pass(CamelModel):
     pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
     waiting_worker: str | None = None  # the SSH worker a queued card is waiting for, while that worker cannot be reached
+    waiting_reason: str | None = None  # why a queued card is not starting yet, while it waits for its worker (e.g. not enough space on worker)
     split_of: int | None = None  # a part card made by a split: the card it was split from (its part 1)
     part_number: int | None = None  # of a split video: this card's part, counting from 1; None for a video that was not split
     part_count: int | None = None  # of a split video: how many parts there are
@@ -168,6 +175,7 @@ class BatchCreate(CamelModel):
     input_folder: str
     pipeline_id: int
     run_on: str = "any"
+    mode: BatchMode = NORMAL_MODE
     output_root: str | None = None
     folder_template: str | None = None  # None uses the default folder name
     auto_run: bool = False  # off: the cards wait until the batch is started
@@ -224,6 +232,7 @@ class BatchCard(CamelModel):
     blocked_choices: list[str]
     blocked_items: list[str] = []
     waiting_worker: str | None = None  # the SSH worker a queued card waits for, while that worker cannot be reached
+    waiting_reason: str | None = None  # why a queued card is not starting yet, while it waits for its worker (e.g. not enough space on worker)
     error: str | None
     output: VideoData | None
     can_resume_from: list[bool] = []  # per stage of `pipeline`: whether a run can start there, using the output kept from the stage before
@@ -299,6 +308,7 @@ class BulkCreate(CamelModel):
     ignore_subfolders: bool = False  # on: the parent folder is the one card, and the pattern is not used
     pipeline_id: int
     run_on: str = "any"
+    mode: BatchMode = NORMAL_MODE  # process_on_worker: the folders stay on the NAS and the run_on worker renders them
     output_root: str | None = None
     folder_template: str | None = None  # None uses the default folder name
     auto_run: bool = False  # off: the cards wait until the batch is started

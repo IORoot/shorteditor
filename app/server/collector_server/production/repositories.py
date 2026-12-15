@@ -6,13 +6,13 @@ from typing import get_args
 
 from collector_server.shared.database import Database
 
-from .models import DEFAULT_FOLDER_TEMPLATE, Batch, LogKind, Pass, PassStatus, Run, StageRun
+from .models import DEFAULT_FOLDER_TEMPLATE, NORMAL_MODE, Batch, BatchMode, LogKind, Pass, PassStatus, Run, StageRun
 from .pieces import VideoData
 from .stage_api import StageStep
 
 _PASS_FIELDS = {
     "status", "stage_index", "stage_key", "blocked_reason", "blocked_choices",
-    "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages", "resume_at", "pipeline_id", "waiting_worker",
+    "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages", "resume_at", "pipeline_id", "waiting_worker", "waiting_reason",
     "split_of", "part_number", "part_count",
 }
 _JSON_FIELDS = {"blocked_choices", "blocked_items", "overrides", "output", "steps_used", "stages"}
@@ -33,12 +33,12 @@ class BatchRepository:
     def create(self, name: str, input_folder: str, pipeline_id: int | None, steps: list[StageStep], run_on: str, output_root: str, now: str,
                folder_pattern: str | None = None, auto_run: bool = True, folder_template: str = DEFAULT_FOLDER_TEMPLATE,
                ignore_subfolders: bool = False, watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10,
-               watch_max_per_check: int = 20) -> Batch:
+               watch_max_per_check: int = 20, mode: BatchMode = NORMAL_MODE) -> Batch:
         cursor = self._db.execute(
             "INSERT INTO production_batches (name, input_folder, pipeline_id, steps, run_on, output_root, created_at, folder_pattern, auto_run, folder_template, ignore_subfolders, "
-            "watching, watch_interval_minutes, watch_settle_minutes, watch_max_per_check) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "watching, watch_interval_minutes, watch_settle_minutes, watch_max_per_check, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (name, input_folder, pipeline_id, json.dumps([step.model_dump() for step in steps]), run_on, output_root, now, folder_pattern, int(auto_run), folder_template, int(ignore_subfolders),
-             int(watching), watch_interval_minutes, watch_settle_minutes, watch_max_per_check),
+             int(watching), watch_interval_minutes, watch_settle_minutes, watch_max_per_check, mode),
         )
         return self.get(cursor.lastrowid)  # type: ignore[return-value]
 
@@ -87,7 +87,7 @@ class BatchRepository:
     @staticmethod
     def _batch(row) -> Batch:  # noqa: ANN001
         return Batch(
-            id=row["id"], name=row["name"], input_folder=row["input_folder"], run_on=row["run_on"],
+            id=row["id"], name=row["name"], input_folder=row["input_folder"], run_on=row["run_on"], mode=row["mode"],
             pipeline_id=row["pipeline_id"], steps=[StageStep(**step) for step in json.loads(row["steps"])],
             output_root=row["output_root"], folder_template=row["folder_template"], created_at=row["created_at"], folder_pattern=row["folder_pattern"],
             auto_run=bool(row["auto_run"]), ignore_subfolders=bool(row["ignore_subfolders"]),
@@ -216,7 +216,7 @@ class PassRepository:
             blocked_choices=json.loads(row["blocked_choices"]), blocked_items=json.loads(row["blocked_items"]), overrides=json.loads(row["overrides"]),
             steps_used=[StageStep(**step) for step in json.loads(row["steps_used"])],
             stages=[StageRun(**stage) for stage in json.loads(row["stages"])],
-            resume_at=row["resume_at"], pipeline_id=row["pipeline_id"], waiting_worker=row["waiting_worker"],
+            resume_at=row["resume_at"], pipeline_id=row["pipeline_id"], waiting_worker=row["waiting_worker"], waiting_reason=row["waiting_reason"],
             split_of=row["split_of"], part_number=row["part_number"], part_count=row["part_count"],
             error=row["error"], output=VideoData.model_validate_json(row["output"]) if row["output"] else None,
             created_at=row["created_at"], started_at=row["started_at"], finished_at=row["finished_at"],

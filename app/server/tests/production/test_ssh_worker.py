@@ -6,7 +6,8 @@ import time
 import pytest
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
-from collector_server.shared.worker import SshWorker, WorkerUnreachable
+import collector_server.shared.worker as worker_module
+from collector_server.shared.worker import SshWorker, TransferError, WorkerUnreachable
 from tests.helpers import make_ssh_key_pem as make_pem
 
 # A stand-in for the system ssh client. It logs its arguments, refuses the hosts named in FAKE_SSH_DOWN
@@ -29,6 +30,11 @@ key_text = open(args[args.index("-i") + 1]).read() if "-i" in args else None
 with open(os.environ["FAKE_SSH_LOG"], "a") as log:
     log.write(json.dumps({{"args": args, "key_mode": key_mode, "key_text": key_text}}) + "\\n")
 host = args[-2].split("@", 1)[1]
+counter = os.environ.get("FAKE_SSH_REFUSE_NEXT")  # a counter file: logins are refused while it holds a number above 0
+if counter and os.path.exists(counter) and int(open(counter).read() or 0) > 0:
+    open(counter, "w").write(str(int(open(counter).read()) - 1))
+    print(f"ssh: connect to host {{host}} port 22: Connection refused", file=sys.stderr)
+    sys.exit(255)
 flag = os.environ.get("FAKE_SSH_DOWN_FLAG")  # a file the remote side can create to drop the connection mid-run
 if host in os.environ.get("FAKE_SSH_DOWN", "").split(",") or (flag and os.path.exists(flag)):
     print(f"ssh: connect to host {{host}} port 22: Connection refused", file=sys.stderr)
@@ -52,6 +58,9 @@ if known_file:  # the host key is recorded on first use only when accept-new is 
         with open(known_file, "a") as file:
             file.write(f"{{host}} {{current}}\\n")
 argv = shlex.split(args[-1])
+if os.environ.get("FAKE_SSH_FREE") and argv[3:4] == ["free"]:  # the worker's free-space answer, faked for a test
+    print("result: " + os.environ["FAKE_SSH_FREE"])
+    sys.exit(0)
 if os.environ.get("FAKE_SSH_TTY_CLOSE") and "-tt" in args:  # a terminal session ends with ssh's own closing line
     code = subprocess.run(argv).returncode
     print(f"Connection to {{host}} closed.")
@@ -88,6 +97,10 @@ class StandInSsh:
 
     def hosts_tried(self):
         return [call[-2].split("@", 1)[1] for call in self.calls()]
+
+    def free_space(self, free):
+        """The free space every worker reports, in bytes, for a free-space question."""
+        self._monkeypatch.setenv("FAKE_SSH_FREE", str(free))
 
 
 @pytest.fixture
@@ -259,3 +272,171 @@ def test_a_run_records_the_address_that_answered_on_the_worker(fake_ssh, db):
     assert workers.worker(mac.id).run([sys.executable, "-c", "print('ok')"], lines.append) == 0
     assert lines == ["ok"]
     assert store.get(mac.id).last_address == "tailnet.example"
+
+
+RAW_BYTES = bytes(range(256)) * 400 + b"\r\n\x00\x1b[0m\n"  # every byte value, CR LF pairs and NULs: a text channel would mangle these
+
+
+def test_a_file_is_sent_to_the_worker_as_raw_bytes(fake_ssh, tmp_path):
+    source, remote = tmp_path / "source.mp4", tmp_path / "worker" / "clip.mp4"
+    source.write_bytes(RAW_BYTES)
+    make_worker().send_raw(str(source), str(remote), len(RAW_BYTES))
+    assert remote.read_bytes() == RAW_BYTES
+    assert not (tmp_path / "worker" / "clip.mp4.part").exists()
+
+
+def test_a_file_is_fetched_from_the_worker_as_raw_bytes(fake_ssh, tmp_path):
+    remote, local = tmp_path / "remote.mp4", tmp_path / "copies" / "remote.mp4"
+    remote.write_bytes(RAW_BYTES)
+    make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES))
+    assert local.read_bytes() == RAW_BYTES
+    assert not (tmp_path / "copies" / "remote.mp4.part").exists()
+
+
+def test_a_short_send_is_rejected_and_no_partial_file_is_left_on_the_worker(fake_ssh, tmp_path):
+    source, remote = tmp_path / "source.mp4", tmp_path / "worker" / "clip.mp4"
+    source.write_bytes(RAW_BYTES)
+    with pytest.raises(TransferError):
+        make_worker().send_raw(str(source), str(remote), len(RAW_BYTES) + 1000)  # the source is shorter than the size expected
+    assert not remote.exists() and not (tmp_path / "worker" / "clip.mp4.part").exists()
+
+
+def test_a_long_send_is_rejected_and_no_partial_file_is_left_on_the_worker(fake_ssh, tmp_path):
+    source, remote = tmp_path / "source.mp4", tmp_path / "worker" / "clip.mp4"
+    source.write_bytes(RAW_BYTES)
+    with pytest.raises(TransferError):
+        make_worker().send_raw(str(source), str(remote), len(RAW_BYTES) - 1)
+    assert not remote.exists() and not (tmp_path / "worker" / "clip.mp4.part").exists()
+
+
+def test_a_worker_file_that_is_not_the_expected_size_is_not_fetched(fake_ssh, tmp_path):
+    remote, local = tmp_path / "remote.mp4", tmp_path / "copies" / "remote.mp4"
+    remote.write_bytes(RAW_BYTES)
+    with pytest.raises(TransferError):
+        make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES) * 2)
+    assert not local.exists() and not (tmp_path / "copies" / "remote.mp4.part").exists()
+
+
+def test_a_raw_transfer_to_an_unreachable_worker_is_worker_unreachable(fake_ssh, tmp_path):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(RAW_BYTES)
+    fake_ssh.down("up.example")
+    with pytest.raises(WorkerUnreachable):
+        make_worker().send_raw(str(source), str(tmp_path / "clip.mp4"), len(RAW_BYTES))
+    with pytest.raises(WorkerUnreachable):
+        make_worker().fetch_raw(str(source), str(tmp_path / "copy.mp4"), len(RAW_BYTES))
+
+
+def test_raw_transfers_use_the_worker_key_host_key_and_address_order(fake_ssh, tmp_path):
+    known = tmp_path / "ssh_known_hosts"
+    known.write_text("tailnet.example key-1\n")
+    source = tmp_path / "source.mp4"
+    source.write_bytes(RAW_BYTES)
+    fake_ssh.down("lan.example")
+    reported = []
+    worker = make_worker(["lan.example", "tailnet.example"], key_text=lambda: make_pem(), known_hosts=str(known), on_connected=reported.append)
+    worker.send_raw(str(source), str(tmp_path / "clip.mp4"), len(RAW_BYTES))
+    assert reported == ["tailnet.example"]
+    args = fake_ssh.calls()[-1]
+    assert "BatchMode=yes" in args and "StrictHostKeyChecking=yes" in args
+    assert f"UserKnownHostsFile={known}" in args and "IdentitiesOnly=yes" in args
+    assert fake_ssh.key_modes()[-1] == "0o600"
+    assert not os.path.exists(args[args.index("-i") + 1])  # the key file is removed after the transfer
+
+
+def test_a_raw_transfer_to_a_worker_with_no_recorded_host_key_is_refused(fake_ssh, tmp_path):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(RAW_BYTES)
+    with pytest.raises(WorkerUnreachable) as error:
+        make_worker(known_hosts=str(tmp_path / "empty_known_hosts")).send_raw(str(source), str(tmp_path / "clip.mp4"), len(RAW_BYTES))
+    assert error.value.reason == "host_key_changed"
+    assert not (tmp_path / "clip.mp4").exists()
+
+
+# The remote side of a stream that drops partway: it moves one chunk, then ends without any clean-up. "killed" is the
+# remote process dying; "dropped" is the connection ending, which ssh reports as exit code 255.
+DROP_SEND_SCRIPT = """
+import os, signal, sys
+os.makedirs(os.path.dirname(os.path.abspath(sys.argv[1])), exist_ok=True)
+with open(sys.argv[1] + ".part", "wb") as out:
+    out.write(sys.stdin.buffer.read(65536))
+    out.flush()
+{ending}
+"""
+DROP_FETCH_SCRIPT = """
+import os, signal, sys
+with open(sys.argv[1], "rb") as file:
+    sys.stdout.buffer.write(file.read(65536))
+sys.stdout.buffer.flush()
+{ending}
+"""
+KILLED = "os.kill(os.getpid(), signal.SIGKILL)"
+
+
+def dropped(flag):
+    """The ending that drops the connection: the worker then refuses logins (through FAKE_SSH_DOWN_FLAG)."""
+    return f"open({str(flag)!r}, 'w').close()\nos._exit(255)"
+
+
+def dropped_once(counter):
+    """The ending that drops the connection once: the next login is refused, then the worker answers again."""
+    return f"open({str(counter)!r}, 'w').write('1')\nos._exit(255)"
+
+
+def test_a_send_dropped_with_the_worker_unreachable_removes_its_partial_copy_once_the_worker_answers(fake_ssh, tmp_path, monkeypatch):
+    source, worker_dir = tmp_path / "source.mp4", tmp_path / "worker"
+    source.write_bytes(RAW_BYTES)
+    counter = tmp_path / "refuse-next"
+    monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", DROP_SEND_SCRIPT.format(ending=dropped_once(counter)))
+    monkeypatch.setenv("FAKE_SSH_REFUSE_NEXT", str(counter))  # the probe after the drop is refused; the cleanup login is not
+    with pytest.raises(WorkerUnreachable):
+        make_worker().send_raw(str(source), str(worker_dir / "clip.mp4"), len(RAW_BYTES))
+    assert not (worker_dir / "clip.mp4").exists()
+    assert not (worker_dir / "clip.mp4.part").exists()  # the partial copy is removed on this path too, not left for the next run
+
+
+def test_a_send_whose_stream_drops_partway_leaves_no_partial_file_on_the_worker(fake_ssh, tmp_path, monkeypatch):
+    source, worker_dir = tmp_path / "source.mp4", tmp_path / "worker"
+    source.write_bytes(RAW_BYTES)
+    monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", DROP_SEND_SCRIPT.format(ending=KILLED))
+    with pytest.raises(TransferError):
+        make_worker().send_raw(str(source), str(worker_dir / "clip.mp4"), len(RAW_BYTES))
+    assert (worker_dir / "clip.mp4.part").exists() is False  # removed over a fresh connection, not left for the next run
+    assert not (worker_dir / "clip.mp4").exists()
+
+
+def test_a_send_dropped_with_the_worker_gone_never_lands_under_its_name_and_the_retry_leaves_nothing(fake_ssh, tmp_path, monkeypatch):
+    source, worker_dir = tmp_path / "source.mp4", tmp_path / "worker"
+    source.write_bytes(RAW_BYTES)
+    flag = tmp_path / "dropped"
+    working_script = worker_module.SEND_RAW_SCRIPT
+    monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", DROP_SEND_SCRIPT.format(ending=dropped(flag)))
+    monkeypatch.setenv("FAKE_SSH_DOWN_FLAG", str(flag))  # once the drop has happened, the worker refuses logins
+    with pytest.raises(WorkerUnreachable):
+        make_worker().send_raw(str(source), str(worker_dir / "clip.mp4"), len(RAW_BYTES))
+    assert not (worker_dir / "clip.mp4").exists()
+    flag.unlink()  # the worker is back
+    monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", working_script)
+    make_worker().send_raw(str(source), str(worker_dir / "clip.mp4"), len(RAW_BYTES))
+    assert (worker_dir / "clip.mp4").read_bytes() == RAW_BYTES
+    assert not (worker_dir / "clip.mp4.part").exists()
+
+
+def test_a_fetch_whose_stream_drops_partway_leaves_no_partial_file_here(fake_ssh, tmp_path, monkeypatch):
+    remote, local = tmp_path / "remote.mp4", tmp_path / "copies" / "remote.mp4"
+    remote.write_bytes(RAW_BYTES)
+    monkeypatch.setattr(worker_module, "FETCH_RAW_SCRIPT", DROP_FETCH_SCRIPT.format(ending=KILLED))
+    with pytest.raises(TransferError):
+        make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES))
+    assert not local.exists() and not (tmp_path / "copies" / "remote.mp4.part").exists()
+
+
+def test_a_fetch_dropped_with_the_worker_gone_leaves_no_partial_file_here(fake_ssh, tmp_path, monkeypatch):
+    remote, local = tmp_path / "remote.mp4", tmp_path / "copies" / "remote.mp4"
+    remote.write_bytes(RAW_BYTES)
+    flag = tmp_path / "dropped"
+    monkeypatch.setattr(worker_module, "FETCH_RAW_SCRIPT", DROP_FETCH_SCRIPT.format(ending=dropped(flag)))
+    monkeypatch.setenv("FAKE_SSH_DOWN_FLAG", str(flag))
+    with pytest.raises(WorkerUnreachable):
+        make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES))
+    assert not local.exists() and not (tmp_path / "copies" / "remote.mp4.part").exists()

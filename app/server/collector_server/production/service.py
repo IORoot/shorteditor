@@ -21,7 +21,7 @@ from .final_copy import final_batch_dir, remove_batch_copies
 from .output_paths import OutputFolderError, check_folder_template, check_root, output_paths, remove_inside
 from .folder_scan import Candidate, ScanResult, scan_parent, scan_parent_on_worker
 from .postiz_client import PostizClient, PostizError
-from .models import DEFAULT_FOLDER_TEMPLATE, ActionResult, Batch, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
+from .models import DEFAULT_FOLDER_TEMPLATE, NORMAL_MODE, PROCESS_ON_WORKER_MODE, ActionResult, Batch, BatchMode, BatchCard, CutEntry, TrimBody, BatchListItem, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, Pass, PipelineChoice, PreviewItem, Run, WorkerInfo
 from .pattern import check_template, compile_pattern, render_name
 from .export_repository import ExportRepository
 from .stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN
@@ -39,6 +39,12 @@ from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
 from .proxy_cache import PROXY, STRIP, ProxyCache
 from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
 from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
+
+
+
+def files_run_on(run_on: str, mode: str) -> str:
+    """The \"Run on\" choice that says where a batch's folders are read. A batch that processes on a worker keeps its folders on the NAS, so it reads them as \"any\" does."""
+    return ANY if mode == PROCESS_ON_WORKER_MODE else run_on
 from . import worker_preview
 from collector_server.shared.worker import Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
@@ -365,7 +371,7 @@ class ProductionService:
     def _preview_worker(self, batch: Batch) -> Worker | None:
         """The worker that holds this batch's clips, or None when they are on this computer's own disk.
         Which worker a batch is tied to is its "Run on" choice; "any" is not one worker, so it is read locally."""
-        return self._worker_named(batch.run_on)
+        return self._worker_named(files_run_on(batch.run_on, batch.mode))
 
     def _worker_named(self, run_on: str) -> Worker | None:
         """The worker a "Run on" choice names, or None for "any", this computer, or a name that is not a worker."""
@@ -381,7 +387,7 @@ class ProductionService:
 
     def _files_for(self, batch: Batch) -> Files:
         """The disk a batch's results are on: its worker's when it is tied to one, otherwise this computer's."""
-        return self._files_on(batch.run_on)
+        return self._files_on(files_run_on(batch.run_on, batch.mode))
 
     def _files_on(self, run_on: str) -> Files:
         worker = self._worker_named(run_on)
@@ -489,28 +495,31 @@ class ProductionService:
     def create_batch(self, name: str, input_folder: str, pipeline_id: int | None, run_on: str, output_root: str | None,
                      steps: list[StageStep] | None = None, folders: list[str] | None = None, folder_pattern: str | None = None,
                      auto_run: bool = True, folder_template: str | None = None, ignore_subfolders: bool = False,
-                     watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20, allow_any: bool = False) -> Batch:
-        """allow_any lets a batch made from an old watch keep "any". Every other new batch must name a worker once one exists."""
-        if not allow_any:
-            self._require_worker(run_on)
+                     watching: bool = False, watch_interval_minutes: int = 5, watch_settle_minutes: int = 10, watch_max_per_check: int = 20, allow_any: bool = False,
+                     mode: BatchMode = NORMAL_MODE) -> Batch:
+        """allow_any lets a batch made from an old watch keep "any". Every other new batch must name a worker once one exists.
+        A batch in the process_on_worker mode must name a worker, and its folders are checked on the NAS."""
+        if mode == PROCESS_ON_WORKER_MODE or not allow_any:
+            self._require_worker(run_on, mode)
+        files = files_run_on(run_on, mode)
         steps, pipeline_id = self._resolve(pipeline_id, steps)
         name = name.strip()
         if not name or len(name) > 120 or any(ord(c) < 32 for c in name):
             raise InvalidInputError("The batch needs a name of up to 120 characters")
         template = self._checked_template(folder_template)
-        root = self._check_settings(steps, run_on, output_root, input_folder)
+        root = self._check_settings(steps, run_on, output_root, input_folder, mode=mode)
         if not os.path.isabs(input_folder):
             raise InvalidInputError("The input folder must be an absolute path")
-        disk = self._files_on(run_on)  # the worker's disk for a batch tied to one: its folders are not on this computer
+        disk = self._files_on(files)  # the worker's disk for a batch tied to one: its folders are not on this computer
         if not disk.isdir(input_folder):
             raise InvalidInputError(f"The folder {input_folder} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
         self._check_apart(input_folder, root, disk)
         if folders is None:
-            folders = self._card_folders_for(run_on, input_folder)  # the scan is slow, so it is done before the lock is taken
+            folders = self._card_folders_for(files, input_folder)  # the scan is slow, so it is done before the lock is taken
         with self._lock:
             stored = [] if pipeline_id is not None else steps  # a pipeline batch reads its steps from the pipeline
             batch = self._batches.create(name, input_folder, pipeline_id, stored, run_on, root, self._now(), folder_pattern, auto_run, template, ignore_subfolders,
-                                         watching, watch_interval_minutes, watch_settle_minutes, watch_max_per_check)
+                                         watching, watch_interval_minutes, watch_settle_minutes, watch_max_per_check, mode=mode)
             try:
                 self._start_run(batch, folders)
             except Exception:
@@ -561,8 +570,8 @@ class ProductionService:
         if batch.ignore_subfolders:
             return [batch.input_folder]
         if batch.folder_pattern is None:
-            return self._card_folders_for(batch.run_on, batch.input_folder)
-        folders = self._folders_with_videos(self.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern)), self._files_for(batch))
+            return self._card_folders_for(files_run_on(batch.run_on, batch.mode), batch.input_folder)
+        folders = self._folders_with_videos(self.scan_folders(files_run_on(batch.run_on, batch.mode), batch.input_folder, compile_pattern(batch.folder_pattern)), self._files_for(batch))
         if not folders:
             raise InvalidInputError("No folder matches this batch's pattern any more, so there is nothing to run")
         return folders
@@ -587,18 +596,23 @@ class ProductionService:
             raise InvalidInputError(str(error)) from error
         return template
 
-    def _require_worker(self, run_on: str) -> None:
-        """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works."""
+    def _require_worker(self, run_on: str, mode: BatchMode = NORMAL_MODE) -> None:
+        """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works.
+        A batch that processes on a worker must name one, even when none other rule would."""
+        if mode == PROCESS_ON_WORKER_MODE:
+            if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
+                raise InvalidInputError("Choose a worker to process this batch on")
+            return
         if run_on == ANY and any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
             raise InvalidInputError("Choose a worker to run this batch on")
 
-    def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str) -> str:
+    def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str, mode: BatchMode = NORMAL_MODE) -> str:
         """The checks every new batch needs, before anything is created. Returns the output folder to use."""
         root = output_root or (self.default_output_for(paths[0]) if paths else self._default_root)
         if max(len(root), len(run_on), *(len(p) for p in paths)) > _MAX_TEXT:
             raise InvalidInputError("A path or worker name is too long")
         try:
-            check_root(root, self._files_on(run_on))
+            check_root(root, self._files_on(files_run_on(run_on, mode)))
         except OutputFolderError as error:
             raise InvalidInputError(str(error)) from error
         if run_on != ANY and not self._workers.has(run_on):
@@ -625,15 +639,15 @@ class ProductionService:
         return self._lock
 
     def check_folder_settings(self, parent: str, pattern: str, name_template: str, pipeline_id: int | None, run_on: str, output_root: str | None,
-                              steps: list[StageStep] | None = None):  # noqa: ANN201
+                              steps: list[StageStep] | None = None, mode: BatchMode = NORMAL_MODE):  # noqa: ANN201
         """Everything a bulk create or a watch needs to be valid, checked before anything is saved. Returns the compiled pattern."""
         self._check_parent(parent)
-        disk = self._files_on(run_on)  # the worker's disk for a batch tied to one: its folders are not on this computer
+        disk = self._files_on(files_run_on(run_on, mode))  # the worker's disk for a batch tied to one: its folders are not on this computer
         if not disk.isdir(parent):
             raise InvalidInputError(f"The folder {parent} does not exist" + (" on the worker" if disk is not LOCAL_FILES else ""))
         compiled = compile_pattern(pattern)
         check_template(name_template, compiled)
-        root = self._check_settings(self._resolve(pipeline_id, steps)[0], run_on, output_root, parent)
+        root = self._check_settings(self._resolve(pipeline_id, steps)[0], run_on, output_root, parent, mode=mode)
         self._check_apart(parent, root, disk)
         return compiled
 
@@ -658,11 +672,12 @@ class ProductionService:
         pattern = "^.+$" if request.ignore_subfolders else request.pattern
         if request.watching:
             self._check_watch(request.ignore_subfolders, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check)
-        self._require_worker(request.run_on)  # before the slow scan
-        compiled = self.check_folder_settings(request.parent_folder, pattern, request.name_template, request.pipeline_id, request.run_on, request.output_root)
+        self._require_worker(request.run_on, request.mode)  # before the slow scan
+        files = files_run_on(request.run_on, request.mode)
+        compiled = self.check_folder_settings(request.parent_folder, pattern, request.name_template, request.pipeline_id, request.run_on, request.output_root, mode=request.mode)
         check_template(request.name_template, re.compile(""))  # the batch is named once, from the parent folder, so only {name} can be used
-        scan = None if request.ignore_subfolders else self.scan_folders(request.run_on, request.parent_folder, compiled)  # the slow part, done before the lock is taken
-        folders = [request.parent_folder] if scan is None else self._folders_with_videos(scan, self._files_on(request.run_on))
+        scan = None if request.ignore_subfolders else self.scan_folders(files, request.parent_folder, compiled)  # the slow part, done before the lock is taken
+        folders = [request.parent_folder] if scan is None else self._folders_with_videos(scan, self._files_on(files))
         parent_name = os.path.basename(os.path.normpath(request.parent_folder))
         name = request.name.strip() if request.name and request.name.strip() else render_name(request.name_template, re.match("", ""), parent_name)
         with self._lock:  # the check and the creation are one step, so two requests never make the same batch
@@ -678,7 +693,7 @@ class ProductionService:
                                       folders=folders, folder_pattern=None if request.ignore_subfolders else request.pattern, auto_run=request.auto_run,
                                       folder_template=request.folder_template, ignore_subfolders=request.ignore_subfolders, watching=request.watching,
                                       watch_interval_minutes=request.watch_interval_minutes, watch_settle_minutes=request.watch_settle_minutes,
-                                      watch_max_per_check=request.watch_max_per_check)
+                                      watch_max_per_check=request.watch_max_per_check, mode=request.mode)
             if request.watching:
                 self._batches.mark_seen(batch.id, folders, self._now())  # a card deleted later is not added again by the watch
                 if not request.watch_existing and scan is not None:
@@ -1082,7 +1097,7 @@ class ProductionService:
             if folders is not None:
                 self._start_run(self._need_batch(batch_id), folders)
             if watching and not batch.watching and batch.folder_pattern is not None:  # from now on: what is there already is not the watch's to add
-                self._skip_settled(self._need_batch(batch_id), self.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern)))
+                self._skip_settled(self._need_batch(batch_id), self.scan_folders(files_run_on(batch.run_on, batch.mode), batch.input_folder, compile_pattern(batch.folder_pattern)))
             if pipeline_id is not None and pipeline_id != batch.pipeline_id:
                 self._batches.set_pipeline(batch_id, pipeline_id)
             return self._need_batch(batch_id)
@@ -1256,7 +1271,7 @@ class ProductionService:
                     stage_position=latest.stage_index + 1 if at_stage else (len(titles) if latest.status in ("review", "approved") else 0),
                     stage_count=len(titles), pass_number=latest.number,
                     queue_position=waiting.index(latest.id) if latest.id in waiting else None,
-                    waiting_worker=latest.waiting_worker,
+                    waiting_worker=latest.waiting_worker, waiting_reason=latest.waiting_reason,
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
                     has_previous_cut=self._keeps_previous_cut(batch, latest, bound),

@@ -20,6 +20,8 @@ ANY = "any"  # a batch's "Run on" choice: the SSH workers in the order the user 
 MAX_ADDRESSES = 5
 DEFAULT_FFMPEG = "/opt/homebrew/bin/ffmpeg"
 DEFAULT_FFPROBE = "/opt/homebrew/bin/ffprobe"
+DEFAULT_CONCURRENCY = 2  # process-on-worker cards that run on one worker at once, unless its settings say otherwise
+MAX_CONCURRENCY = 10
 
 WorkerKind = Literal["local", "ssh"]
 
@@ -37,6 +39,7 @@ class WorkerSettings(CamelModel):
     port: int = Field(default=22, ge=1, le=65535)
     ffmpeg_path: str = Field(default=DEFAULT_FFMPEG, max_length=500)
     ffprobe_path: str = Field(default=DEFAULT_FFPROBE, max_length=500)
+    concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1, le=MAX_CONCURRENCY)  # process-on-worker cards that run on it at once
 
 
 class WorkerRecord(WorkerSettings):
@@ -94,8 +97,8 @@ class WorkerStore:
         worker_id = f"ssh-{secrets.token_hex(4)}"
         [row] = self._db.query("SELECT COALESCE(MAX(position), 0) + 1 AS next FROM production_workers WHERE kind = 'ssh'")
         self._db.execute(
-            "INSERT INTO production_workers (id, name, kind, addresses, ssh_user, port, ffmpeg_path, ffprobe_path, position) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?)",
-            (worker_id, settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, row["next"]),
+            "INSERT INTO production_workers (id, name, kind, addresses, ssh_user, port, ffmpeg_path, ffprobe_path, concurrency, position) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?)",
+            (worker_id, settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, row["next"]),
         )
         return self.get(worker_id)
 
@@ -118,8 +121,8 @@ class WorkerStore:
             raise StateError(f"{LOCAL_NAME} is always listed and cannot be changed")
         _check(settings, self._taken_names(own_id=worker_id))
         self._db.execute(
-            "UPDATE production_workers SET name = ?, addresses = ?, ssh_user = ?, port = ?, ffmpeg_path = ?, ffprobe_path = ? WHERE id = ?",
-            (settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, worker_id),
+            "UPDATE production_workers SET name = ?, addresses = ?, ssh_user = ?, port = ?, ffmpeg_path = ?, ffprobe_path = ?, concurrency = ? WHERE id = ?",
+            (settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, worker_id),
         )
         return self.get(worker_id)
 
@@ -151,7 +154,7 @@ class WorkerStore:
     def _record(row) -> WorkerRecord:  # noqa: ANN001 - a sqlite3.Row
         return WorkerRecord(
             id=row["id"], name=row["name"], kind=row["kind"], addresses=json.loads(row["addresses"]), ssh_user=row["ssh_user"], port=row["port"],
-            ffmpeg_path=row["ffmpeg_path"], ffprobe_path=row["ffprobe_path"], position=row["position"],
+            ffmpeg_path=row["ffmpeg_path"], ffprobe_path=row["ffprobe_path"], concurrency=row["concurrency"], position=row["position"],
             last_address=row["last_address"], last_checked_at=row["last_checked_at"], last_check_result=row["last_check_result"],
         )
 
@@ -170,6 +173,7 @@ class WorkerRoster(WorkerDirectory, Protocol):
     def candidates(self, run_on: str) -> list[str]: ...
     def worker(self, worker_id: str) -> Worker: ...
     def available(self, worker_id: str) -> bool: ...  # False while its last check or connection failed
+    def limit(self, worker_id: str) -> int: ...  # how many process-on-worker cards run on it at once
     def checked_at(self, worker_id: str) -> str | None: ...
     def check(self, worker_id: str) -> None: ...  # one check now; available() then reports what it found
 
@@ -206,6 +210,9 @@ class StoredWorkers:
         """False while the last check or connection to the worker failed. A worker never checked is tried."""
         return self._store.get(worker_id).last_check_result in (None, CHECK_OK)
 
+    def limit(self, worker_id: str) -> int:
+        return self._store.get(worker_id).concurrency
+
     def checked_at(self, worker_id: str) -> str | None:
         return self._store.get(worker_id).last_checked_at
 
@@ -239,6 +246,9 @@ class FixedWorkers:
 
     def available(self, worker_id: str) -> bool:
         return True
+
+    def limit(self, worker_id: str) -> int:
+        return DEFAULT_CONCURRENCY
 
     def checked_at(self, worker_id: str) -> str | None:
         return None

@@ -4,7 +4,7 @@ import { FormField } from '../../../shared/components/ui/FormField';
 import type { BrowseResult } from '../../../shared/lib/types';
 import { Toggle } from '../../../shared/components/ui/Toggle';
 import { defaultManyForm, wholeHint, type ManyForm, type SettingsForm } from '../../lib/presets';
-import type { Batch, BatchUpdate, Defaults, PipelineChoice } from '../../lib/types';
+import { PROCESS_ON_WORKER_MODE, type Batch, type BatchUpdate, type Defaults, type PipelineChoice } from '../../lib/types';
 import { BatchSettingsFields } from '../new/BatchSettingsFields';
 import { FolderField } from '../new/FolderField';
 import { WatchOptions } from '../new/WatchOptions';
@@ -25,7 +25,7 @@ export interface EditBatchDialogProps {
 export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, error, onSave, onClose }: EditBatchDialogProps) {
   const [name, setName] = useState(batch.name);
   const [inputFolder, setInputFolder] = useState(batch.inputFolder);
-  const [settings, setSettings] = useState<SettingsForm>({ outputRoot: batch.outputRoot, folderTemplate: batch.folderTemplate, runOn: batch.runOn, pipelineId: batch.pipelineId, autoRun: batch.autoRun });
+  const [settings, setSettings] = useState<SettingsForm>({ outputRoot: batch.outputRoot, folderTemplate: batch.folderTemplate, runOn: batch.runOn, pipelineId: batch.pipelineId, autoRun: batch.autoRun, processOnWorker: batch.mode === PROCESS_ON_WORKER_MODE });
   const set = (patch: Partial<SettingsForm>) => setSettings((current) => ({ ...current, ...patch }));
   const [watching, setWatching] = useState(batch.watching ?? false);
   const [timing, setTiming] = useState({ intervalMinutes: String(batch.watchIntervalMinutes ?? 5), settleMinutes: String(batch.watchSettleMinutes ?? 10), maxPerCheck: String(batch.watchMaxPerCheck ?? 20) });
