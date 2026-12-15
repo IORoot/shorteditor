@@ -186,6 +186,16 @@ def _card_settings(stage, settings, part_number: int | None):  # noqa: ANN001
     return chooser(settings, part_number) if chooser is not None else settings
 
 
+def files_on_worker(batch: Batch) -> bool:
+    """Where a batch's files live: on its worker's disk when the batch is tied to one, otherwise on this computer's."""
+    return batch.run_on not in (ANY, LOCAL_ID)
+
+
+def renders_on_worker(batch: Batch) -> bool:
+    """Which worker does the rendering. A batch tied to a worker renders there; a batch on this computer renders here."""
+    return batch.run_on not in (ANY, LOCAL_ID)
+
+
 class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
@@ -220,11 +230,11 @@ class PassRunner:
             if batch is None:
                 raise StageError("The batch no longer exists")
             root = batch.output_root
-            bound = batch.run_on not in (ANY, LOCAL_ID)
-            files = RemoteFiles(worker) if bound else LOCAL_FILES
-            disk = worker.id if bound else LOCAL_ID
+            on_worker_files = files_on_worker(batch)  # where the files live
+            files = RemoteFiles(worker) if on_worker_files else LOCAL_FILES
+            disk = worker.id if on_worker_files else LOCAL_ID
             settle_owed(self._cleanups, disk, files)  # the worker is answering: what an earlier run could not remove goes now
-            if bound and not self._final_root:
+            if on_worker_files and not self._final_root:
                 raise StageError("The NAS folder for final videos is not set up, so this worker batch's video cannot be copied to the NAS")
             # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
@@ -235,11 +245,11 @@ class PassRunner:
             if held_cut:
                 self._place_previous_cut(held_cut, output_dir, files)
             made_dir = output_dir  # only now is the result folder this run's own
-            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if bound else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if bound else None, files=files, cache_root=cut_versions.store_root(self._final_root if bound else root), cache_scope=worker.id if bound else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
+            ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if on_worker_files else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else root), cache_scope=worker.id if on_worker_files else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number)
-            copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if bound else None
+            copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if on_worker_files else None
             video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved

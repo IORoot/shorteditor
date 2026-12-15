@@ -477,3 +477,14 @@ def test_stored_drop_shortest_still_drops_the_shortest_clip(env):
     assert done.status == "review" and abs(done.output.duration - 3.0) < 0.4
     details = limit_row(done).details
     assert details["choice"] == "drop_shortest" and "parts" not in details and "dropped" not in details
+
+
+@pytest.mark.parametrize("run_on, on_worker", [("any", False), ("local", False), ("ssh-mac", True)])
+def test_run_location_helpers_follow_the_batch_worker_choice(run_on, on_worker):
+    from types import SimpleNamespace
+
+    from collector_server.production.runner import files_on_worker, renders_on_worker
+
+    batch = SimpleNamespace(run_on=run_on)
+    assert files_on_worker(batch) is on_worker
+    assert renders_on_worker(batch) is on_worker
