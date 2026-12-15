@@ -126,7 +126,7 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
   const rows: ReactNode[] = [];
   let pair: Field[] = [];
   let presetsShown = false;
-  let overflowStarted = false;
+  let overflowAt: number | null = null;  // where the overflow fields start in rows, so they can be wrapped in their own panel
   const presetRow = (field: Field): ReactNode => {
     const names = Object.keys(field.presets?.[0]?.values ?? {});
     const current = Object.fromEntries(names.map((name) => [name, problems[name] ? undefined : (step.settings[name] ?? fields.find((item) => item.name === name)?.defaultValue)]));
@@ -157,11 +157,10 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
       presetsShown = true;
       rows.push(presetRow(field));
     }
-    if (field.name.startsWith('overflow') && !overflowStarted) {
-      // the overflow section starts on its own row, below the main section, and its fields pair only with each other
+    if (field.name.startsWith('overflow') && overflowAt === null) {
+      // the overflow fields are gathered into their own panel below the main section, and pair only with each other
       flush();
-      overflowStarted = true;
-      rows.push(<h3 key="overflow-heading" className="border-t border-fill-2 pt-5 text-small font-semibold text-text-1">Overflow parts (part 2 onward)</h3>);
+      overflowAt = rows.length;
     }
     if (isShort(field)) {
       pair.push(field);
@@ -178,6 +177,15 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
     }
   }
   flush();
+  if (overflowAt !== null) {
+    const overflowRows = rows.splice(overflowAt);
+    rows.push(
+      <section key="overflow-panel" aria-label="Overflow parts" className="flex flex-col gap-4 rounded-[14px] border border-accent/40 bg-accent-soft/40 p-4">
+        <h3 className="text-small font-semibold text-text-1">Overflow parts (part 2 onward)</h3>
+        {overflowRows}
+      </section>,
+    );
+  }
   return rows;
 }
 
