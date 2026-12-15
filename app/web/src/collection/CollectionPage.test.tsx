@@ -93,7 +93,7 @@ describe('CollectionPage delete and undo', () => {
     expect(await screen.findByRole('button', { name: /Class Tuesdays/ })).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(within(notice).getByRole('button', { name: 'Undo' }));
-    expect(await screen.findByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true'));
     expect(fetchMock).toHaveBeenCalledWith('/api/collectors/1/restore', expect.objectContaining({ method: 'POST' }));
     expect(screen.queryByText('Deleted Coach Saturdays.')).not.toBeInTheDocument();
   });
