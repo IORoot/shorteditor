@@ -49,9 +49,6 @@ export function PipelineList({ api, onOpen, onOpenStage, onNew }: PipelineListPr
 
   return (
     <main className="flex flex-1 flex-col gap-5">
-      <div className="flex items-start justify-end gap-4">
-        <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} onClick={onNew}>New pipeline</Button>
-      </div>
       {action.error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{action.error}</p> : null}
       {asking ? (
         <div role="alertdialog" aria-label={`Switch off ${asking.pipeline.name}`} className="flex flex-col gap-3 rounded-[16px] bg-warn-soft p-4">
@@ -74,6 +71,9 @@ export function PipelineList({ api, onOpen, onOpenStage, onNew }: PipelineListPr
           ))}
         </ul>
       ) : null}
+      <div className="flex justify-center pt-2">
+        <Button variant="primary" className="!px-8 !py-3 !text-body" icon={<Plus size={18} aria-hidden="true" />} onClick={onNew}>New pipeline</Button>
+      </div>
     </main>
   );
 }
