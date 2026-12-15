@@ -61,15 +61,15 @@ def _copy_in_checked(worker: SshWorker, path: str, destination: str, size: int, 
         except TransferError as error:
             problem = str(error)
             continue  # send_raw has already removed the partial copy
-        except WorkerUnreachable as away:
-            raise StageError(f"The worker dropped while {relative} was being copied to it ({away}). The card failed; run it again when the worker is back") from away
+        except WorkerUnreachable as away:  # the card waits; the copy starts again from the first clip when the worker is back
+            raise WorkerUnreachable(f"the worker dropped while {relative} was being copied to it ({away})", away.reason) from away
         if arrived == size:
             return
         problem = f"the copy is {arrived} bytes, the source is {size} bytes"
         try:
             remote.remove(destination)
         except WorkerUnreachable as away:
-            raise StageError(f"The worker dropped while {relative} was being copied to it ({away}). The card failed; run it again when the worker is back") from away
+            raise WorkerUnreachable(f"the worker dropped while {relative} was being copied to it ({away})", away.reason) from away
     raise StageError(f"{relative} could not be copied to the worker: {problem}")
 
 
@@ -86,8 +86,8 @@ def copy_video_back(worker: SshWorker, remote_path: str, local_path: str, log: C
         except TransferError as error:
             problem = str(error)
             continue  # fetch_raw has already removed the partial copy
-        except WorkerUnreachable as away:
-            raise StageError(f"The worker dropped while the final video was being copied to the NAS ({away}). The card failed; run it again when the worker is back") from away
+        except WorkerUnreachable as away:  # the card waits; the video is copied again from the first clip when the worker is back
+            raise WorkerUnreachable(f"the worker dropped while the final video was being copied to the NAS ({away})", away.reason) from away
         arrived = _size_or_none(LOCAL_FILES, local_path)
         if arrived == expected:
             log(f"Final video copied to the NAS ({expected} bytes)")

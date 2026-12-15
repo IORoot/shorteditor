@@ -8,10 +8,11 @@ from collector_server.production.repositories import BatchRepository, LogReposit
 from collector_server.production.runner import PassRunner, files_on_worker, renders_on_worker
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import StageStep
+import collector_server.shared.worker as worker_module
 from collector_server.shared.ffmpeg import _binary
 from collector_server.shared.worker import TransferError, WorkerUnreachable
 from tests.production.helpers import FFMPEG, FakePipelines, make_clip, requires_ffmpeg
-from tests.production.test_ssh_worker import fake_ssh, make_worker  # noqa: F401  (fake_ssh is a fixture)
+from tests.production.test_ssh_worker import DROP_FETCH_SCRIPT, DROP_SEND_SCRIPT, dropped, fake_ssh, make_worker  # noqa: F401  (fake_ssh is a fixture)
 
 NOW = "2026-12-15T10:00:00+00:00"
 JOIN = ["scan_folder", "order_clips", "limit_length", "join_pieces", "render_output"]
@@ -161,17 +162,111 @@ def test_a_final_video_that_never_copies_back_whole_fails_without_a_partial_file
     assert not os.path.exists(env.card_scratch(failed))
 
 
-@requires_ffmpeg
-def test_a_worker_that_drops_during_the_copy_in_fails_the_card_clearly(env):
-    two_clips(env)
-    def dropped(local_path, remote_path, expected_size):
-        raise WorkerUnreachable("the connection to up.example was lost")
+def drop_the_first_copy_to(worker, fake_ssh, tmp_path, monkeypatch, suffix):
+    """The first copy to a file whose remote path ends with `suffix` drops partway, as a stream does when the worker goes away.
+    The worker then refuses logins until the returned flag file is removed. Returns the list of copies sent, in order."""
+    flag = tmp_path / "worker-away"
+    sent, real_send, real_script = [], worker.send_raw, worker_module.SEND_RAW_SCRIPT
+    dropped_once = []
 
-    env.worker.send_raw = dropped
-    failed = env.run(env.queue(settings=SMALL))
-    assert failed.status == "failed"
-    assert "dropped while" in failed.error and "run it again" in failed.error
-    assert not os.path.exists(env.card_scratch(failed))
+    def send_raw(local_path, remote_path, expected_size):
+        sent.append(os.path.basename(remote_path))
+        if not (remote_path.endswith(suffix) and not dropped_once):
+            return real_send(local_path, remote_path, expected_size)
+        dropped_once.append(True)
+        monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", DROP_SEND_SCRIPT.format(ending=dropped(flag)))
+        monkeypatch.setenv("FAKE_SSH_DOWN_FLAG", str(flag))
+        try:
+            real_send(local_path, remote_path, expected_size)  # always raises: the stream drops
+        finally:
+            monkeypatch.setattr(worker_module, "SEND_RAW_SCRIPT", real_script)
+
+    worker.send_raw = send_raw
+    return flag, sent
+
+
+def drop_the_first_copy_back(worker, fake_ssh, tmp_path, monkeypatch):
+    """The first copy of the final video from the worker drops partway, and the worker then refuses logins until the flag is removed."""
+    flag = tmp_path / "worker-away"
+    real_fetch, real_script = worker.fetch_raw, worker_module.FETCH_RAW_SCRIPT
+    dropped_once = []
+
+    def fetch_raw(remote_path, local_path, expected_size):
+        if dropped_once:
+            return real_fetch(remote_path, local_path, expected_size)
+        dropped_once.append(True)
+        monkeypatch.setattr(worker_module, "FETCH_RAW_SCRIPT", DROP_FETCH_SCRIPT.format(ending=dropped(flag)))
+        monkeypatch.setenv("FAKE_SSH_DOWN_FLAG", str(flag))
+        try:
+            real_fetch(remote_path, local_path, expected_size)  # always raises: the stream drops
+        finally:
+            monkeypatch.setattr(worker_module, "FETCH_RAW_SCRIPT", real_script)
+
+    worker.fetch_raw = fetch_raw
+    return flag
+
+
+def partial_files_under(folder):
+    """The names of the partial copies left under a folder."""
+    found = []
+    for _, _, names in os.walk(folder):
+        found += [name for name in names if name.endswith(".part")]
+    return found
+
+
+@requires_ffmpeg
+def test_a_worker_that_drops_during_the_copy_in_makes_the_card_wait_with_a_message(env, fake_ssh, tmp_path, monkeypatch):  # noqa: F811
+    two_clips(env)
+    drop_the_first_copy_to(env.worker, fake_ssh, tmp_path, monkeypatch, "b.mp4")
+    waiting = env.run(env.queue(settings=SMALL))
+    assert waiting.status == "queued" and waiting.error is None
+    assert waiting.waiting_worker == env.worker.id
+    assert any("Waiting for the worker" in line and "b.mp4" in line for line in env.logs.for_pass(waiting.id, "pipeline"))
+    assert partial_files_under(env.out) == [] and sorted(os.listdir(env.inbox)) == ["a.mp4", "b.mp4"]  # no partial file on the NAS
+
+
+@requires_ffmpeg
+def test_a_copy_in_that_drops_restarts_from_the_beginning_when_the_worker_returns(env, fake_ssh, tmp_path, monkeypatch):  # noqa: F811
+    two_clips(env)
+    flag, sent = drop_the_first_copy_to(env.worker, fake_ssh, tmp_path, monkeypatch, "b.mp4")
+    queued = env.queue(settings=SMALL)
+    assert env.run(queued).status == "queued"
+    sent_before_return = len(sent)
+
+    flag.unlink()  # the worker is back
+    done = env.run(queued)
+    assert done.status == "review" and done.error is None
+    assert sorted(sent[sent_before_return:]) == ["a.mp4", "b.mp4"]  # every clip is copied again, from the beginning
+    assert os.path.getsize(done.output.path) == done.output.size_bytes
+    assert partial_files_under(env.scratch) == []  # no partial copy is left on the worker
+    assert not os.path.exists(env.card_scratch(done))
+
+
+@requires_ffmpeg
+def test_a_worker_that_drops_during_the_copy_back_makes_the_card_wait_with_no_partial_file_on_the_nas(env, fake_ssh, tmp_path, monkeypatch):  # noqa: F811
+    two_clips(env)
+    flag = drop_the_first_copy_back(env.worker, fake_ssh, tmp_path, monkeypatch)
+    queued = env.queue(settings=SMALL)
+    waiting = env.run(queued)
+    assert waiting.status == "queued" and waiting.error is None
+    assert waiting.waiting_worker == env.worker.id
+    assert any("Waiting for the worker" in line for line in env.logs.for_pass(waiting.id, "pipeline"))
+    assert partial_files_under(env.out) == [] and not any("output.mp4" in names for _, _, names in os.walk(env.out))  # neither the video nor its partial copy is on the NAS
+
+
+@requires_ffmpeg
+def test_a_copy_back_that_drops_restarts_from_the_beginning_when_the_worker_returns(env, fake_ssh, tmp_path, monkeypatch):  # noqa: F811
+    two_clips(env)
+    flag = drop_the_first_copy_back(env.worker, fake_ssh, tmp_path, monkeypatch)
+    queued = env.queue(settings=SMALL)
+    assert env.run(queued).status == "queued"
+
+    flag.unlink()  # the worker is back: the card renders again from its first clip
+    done = env.run(queued)
+    assert done.status == "review" and done.error is None
+    assert os.path.getsize(done.output.path) == done.output.size_bytes
+    assert partial_files_under(env.out) == []  # the video is whole and no partial copy is left
+    assert not os.path.exists(env.card_scratch(done))
 
 
 def test_a_worker_that_is_away_before_the_copy_makes_the_card_wait(env, fake_ssh):  # noqa: F811
