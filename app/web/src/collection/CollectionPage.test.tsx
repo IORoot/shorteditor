@@ -44,44 +44,43 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('CollectionPage layout', () => {
-  it('has no page heading, and the selected collector is marked in the sidebar', async () => {
+describe('CollectionPage list', () => {
+  it('opens a collector edit page when its row is clicked', async () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })]);
     render(<CollectionPage />);
-    expect(await screen.findByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(await screen.findByRole('button', { name: /Class Tuesdays/ }));
-    expect(await screen.findByRole('button', { name: /Class Tuesdays/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Class Tuesdays');
+    expect(screen.queryByRole('button', { name: /Coach Saturdays/ })).not.toBeInTheDocument();
   });
 });
 
 describe('CollectionPage duplicate', () => {
-  it('switches to the new copy, not the first collector', async () => {
+  it('opens the new copy, not the collector it came from', async () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })]);
     render(<CollectionPage />);
-    expect(await screen.findByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Coach Saturdays copy/ })).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Duplicate' }));
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Coach Saturdays copy'));
   });
 });
 
 describe('CollectionPage delete and undo', () => {
-  it('deletes a collector, then Undo brings it back and selects it', async () => {
+  it('deletes a collector from its edit page, then Undo brings it back to the list', async () => {
     const trash: ReturnType<typeof makeCollector>[] = [];
     const fetchMock = mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })], trash);
     render(<CollectionPage />);
-    expect(await screen.findByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete collector' })).getByRole('button', { name: 'Delete collector' }));
 
     const notice = await screen.findByRole('status');
     expect(notice).toHaveTextContent('Deleted Coach Saturdays.');
-    expect(await screen.findByRole('button', { name: /Class Tuesdays/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByRole('button', { name: /Class Tuesdays/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Coach Saturdays/ })).not.toBeInTheDocument();
 
     fireEvent.click(within(notice).getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true'));
+    expect(await screen.findByRole('button', { name: /Coach Saturdays/ })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/collectors/1/restore', expect.objectContaining({ method: 'POST' }));
     expect(screen.queryByText('Deleted Coach Saturdays.')).not.toBeInTheDocument();
   });

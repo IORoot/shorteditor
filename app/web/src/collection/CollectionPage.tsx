@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './lib/api';
 import type { PlanResult, Run } from './lib/types';
 import { useLoad } from '../shared/hooks/useLoad';
-import { AppShell } from '../shared/components/shell/AppShell';
 import { Button } from '../shared/components/ui/Button';
 import { CollectorList } from './features/collectors/CollectorList';
 import { RunHistory } from './features/runs/RunHistory';
@@ -17,10 +16,11 @@ export interface CollectionPageProps {
   active?: boolean;
 }
 
+/** The collectors as full-width rows. A row opens its edit page, which holds the run history at the bottom. */
 export function CollectionPage({ active = true }: CollectionPageProps) {
   const collectors = useLoad(() => api.listCollectors(), []);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [editing, setEditing] = useState(false);
+  // the collector whose edit page is open; null on the list
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [dialog, setDialog] = useState<{ mode: PlanMode; opened: number } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -31,26 +31,21 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  // the collector just deleted, for the Undo notice until another collector is picked
+  // the collector just deleted, for the Undo notice on the list
   const [deleted, setDeleted] = useState<{ id: number; name: string } | null>(null);
-  // a collector just created or copied: it is selected once the refreshed list has it
-  const [pending, setPending] = useState<{ id: number; edit: boolean } | null>(null);
+  // a collector just created or copied: its edit page opens once the refreshed list has it
+  const [openWhenListed, setOpenWhenListed] = useState<number | null>(null);
 
   const list = collectors.state.status === 'ready' ? collectors.state.data : [];
-  const selected = useMemo(() => list.find((c) => c.id === selectedId) ?? list[0] ?? null, [list, selectedId]);
+  const selected = list.find((c) => c.id === editingId) ?? null;
 
+  // Until the refreshed list has the new collector, opening it would find nothing.
   useEffect(() => {
-    if (selected && selectedId !== selected.id) setSelectedId(selected.id);
-  }, [selected, selectedId]);
-
-  // Until the refreshed list has the new collector, selecting it would fall back to the first one in the list.
-  useEffect(() => {
-    if (pending && list.some((c) => c.id === pending.id)) {
-      setSelectedId(pending.id);
-      if (pending.edit) setEditing(true);
-      setPending(null);
+    if (openWhenListed !== null && list.some((c) => c.id === openWhenListed)) {
+      setEditingId(openWhenListed);
+      setOpenWhenListed(null);
     }
-  }, [pending, list]);
+  }, [openWhenListed, list]);
 
   const runs = useLoad<Run[]>(selected ? () => api.listRuns(selected.id) : null, [selected?.id]);
   const plan = useLoad<PlanResult>(dialog && selected ? () => api.dryRun(selected.id) : null, [dialog?.opened, selected?.id]);
@@ -109,7 +104,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     try {
       const created = await api.createCollector(name);
       setNewOpen(false);
-      setPending({ id: created.id, edit: true });
+      setOpenWhenListed(created.id);
       collectors.reload();
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : 'Could not create the collector');
@@ -125,8 +120,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     try {
       await api.deleteCollector(selected.id);
       setDeleteOpen(false);
-      setEditing(false);
-      setSelectedId(null);
+      setEditingId(null);
       setDeleted({ id: selected.id, name: selected.name });
       collectors.reload();
     } catch (error) {
@@ -140,9 +134,8 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     if (!deleted) return;
     setActionError(null);
     try {
-      const restored = await api.restoreCollector(deleted.id);
+      await api.restoreCollector(deleted.id);
       setDeleted(null);
-      setPending({ id: restored.id, edit: false });
       collectors.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not undo the delete');
@@ -173,7 +166,7 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     setActionError(null);
     try {
       const copy = await api.duplicateCollector(selected.id);
-      setPending({ id: copy.id, edit: false });
+      setOpenWhenListed(copy.id);
       collectors.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not duplicate the collector');
@@ -189,46 +182,74 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     }
   };
 
-  if (editing && selected) {
+  const deleteDialog = deleteOpen && selected ? (
+    <DeleteCollectorDialog
+      collectorName={selected.name}
+      busy={deleting}
+      error={deleteError}
+      onConfirm={deleteCollector}
+      onClose={() => setDeleteOpen(false)}
+    />
+  ) : null;
+
+  if (selected) {
     return (
-      <div className="flex flex-1 flex-col gap-4">
+      <>
         <EditCollectorScreen
           key={selected.id}
           collector={selected}
-          onCancel={() => setEditing(false)}
+          onCancel={() => setEditingId(null)}
           onSaved={() => {
-            setEditing(false);
+            setEditingId(null);
             collectors.reload();
           }}
           onDelete={() => {
             setDeleteError(null);
             setDeleteOpen(true);
           }}
+          headerActions={
+            <CollectorActions
+              onDuplicate={duplicateCollector}
+              onDryRun={() => openDialog('dry')}
+              onRun={() => openDialog('run')}
+              runDisabled={anyRunning || !selected.active}
+            />
+          }
+          history={
+            <div className="flex flex-col gap-3">
+              {undoNotice}
+              {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
+              <RunHistory state={runs.state} onUndo={undoRun} />
+              {dialog ? (
+                <PlanDialog
+                  mode={dialog.mode}
+                  collectorName={selected.name}
+                  state={plan.state}
+                  confirming={confirming}
+                  error={dialogError}
+                  onConfirm={confirmRun}
+                  onClose={() => setDialog(null)}
+                />
+              ) : null}
+            </div>
+          }
         />
-        {deleteOpen ? (
-          <DeleteCollectorDialog
-            collectorName={selected.name}
-            busy={deleting}
-            error={deleteError}
-            onConfirm={deleteCollector}
-            onClose={() => setDeleteOpen(false)}
-          />
-        ) : null}
+        {deleteDialog}
         {newDialog}
-      </div>
+      </>
     );
   }
 
   return (
     <>
-    <AppShell
-      sidebar={
+      <div className="flex flex-1 flex-col gap-4">
+        {undoNotice}
+        {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
         <CollectorList
           state={collectors.state}
-          selectedId={selected?.id ?? null}
-          onSelect={(id) => {
+          onOpen={(id) => {
             setDeleted(null);
-            setSelectedId(id);
+            setEditingId(id);
           }}
           onToggle={toggleCollector}
           onRetry={collectors.reload}
@@ -237,45 +258,8 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
             setNewOpen(true);
           }}
         />
-      }
-      actions={
-        selected ? (
-          <CollectorActions
-            onEdit={() => setEditing(true)}
-            onDuplicate={duplicateCollector}
-            onDryRun={() => openDialog('dry')}
-            onRun={() => openDialog('run')}
-            runDisabled={anyRunning || !selected.active}
-          />
-        ) : null
-      }
-      main={
-        selected ? (
-          <div className="flex flex-1 flex-col gap-3">
-            {undoNotice}
-            {actionError ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{actionError}</p> : null}
-            <RunHistory state={runs.state} onUndo={undoRun} />
-            {dialog ? (
-              <PlanDialog
-                mode={dialog.mode}
-                collectorName={selected.name}
-                state={plan.state}
-                confirming={confirming}
-                error={dialogError}
-                onConfirm={confirmRun}
-                onClose={() => setDialog(null)}
-              />
-            ) : null}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {undoNotice}
-            <p className="text-body text-text-3">{collectors.state.status === 'error' ? 'Select a collector once the backend is reachable.' : 'Select a collector.'}</p>
-          </div>
-        )
-      }
-    />
-    {newDialog}
+      </div>
+      {newDialog}
     </>
   );
 }

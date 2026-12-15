@@ -40,18 +40,18 @@ describe('App sections', () => {
   it('switches to the Production board and back to Collection from the tabs', async () => {
     mockBoth();
     render(<App />);
-    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'New collector' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
     expect(await screen.findByRole('complementary', { name: 'Batches' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'New collector' })).toBeInTheDocument();
   });
 
   it('keeps one header that does not remount on a tab click', { tags: ['full'] }, async () => {
     mockBoth();
     render(<App />);
-    await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 });
+    await screen.findByRole('button', { name: /Coach Saturdays/ });
     expect(screen.getAllByRole('banner')).toHaveLength(1);
     const tab = screen.getByRole('button', { name: 'Production' });
     tab.focus();
@@ -65,11 +65,11 @@ describe('App sections', () => {
     mockBoth();
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /Class Tuesdays/ }));
-    expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Class Tuesdays');
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
     await screen.findByRole('complementary', { name: 'Batches' });
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(await screen.findByRole('heading', { name: 'Class Tuesdays', level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Class Tuesdays');
   });
 
   it('does not lose an unsaved collector edit when the user clicks another tab', { tags: ['full'] }, async () => {
@@ -81,7 +81,7 @@ describe('App sections', () => {
       '/api/production/batches': () => jsonResponse([]),
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     const name = await screen.findByLabelText('Name');
     fireEvent.change(name, { target: { value: 'Typed but not saved' } });
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
@@ -103,7 +103,7 @@ describe('App sections', () => {
         '/api/production/batches': () => jsonResponse([]),
       });
       render(<App />);
-      await screen.findByRole('heading', { name: 'Coach Saturdays', level: 2 });
+      await screen.findByRole('button', { name: /Coach Saturdays/ });
       fireEvent.click(screen.getByRole('button', { name: 'Production' }));
       await screen.findByRole('complementary', { name: 'Batches' });
       const seen = calls.runs;
@@ -146,9 +146,10 @@ describe('App', () => {
       '/api/collectors/1/runs': () => jsonResponse([]),
     });
     render(<App />);
-    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
+    expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Schedule' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
   });
 
   it('shows an error state when the backend is down', { tags: ['full'] }, async () => {
@@ -160,7 +161,7 @@ describe('App', () => {
   it('shows the empty state when there are no collectors', { tags: ['full'] }, async () => {
     mockBackend({ '/api/collectors': () => jsonResponse([]) });
     render(<App />);
-    expect(await screen.findByText('No collectors yet.')).toBeInTheDocument();
+    expect(await screen.findByText(/No collectors yet/)).toBeInTheDocument();
   });
 
   it('saves the schedule with the collector from the edit screen', { tags: ['full'] }, async () => {
@@ -171,7 +172,7 @@ describe('App', () => {
       '/api/collectors/1': () => jsonResponse(collector),
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save collector' }));
     await waitFor(() => {
       const saveCall = fetchMock.mock.calls.find(([url]) => url === '/api/collectors/1/schedule');
@@ -179,17 +180,17 @@ describe('App', () => {
     });
   });
 
-  it('opens the edit screen from the Edit button and returns on Cancel', { tags: ['full'] }, async () => {
+  it('opens the edit screen from the collector row and returns on Cancel', { tags: ['full'] }, async () => {
     mockBackend({
       '/api/collectors': () => jsonResponse([collector]),
       '/api/collectors/1/runs': () => jsonResponse([]),
       '/api/preview/folder': () => jsonResponse({ relativePath: '2026-11-14_Sat_coach', fullPath: '/x/2026-11-14_Sat_coach' }),
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'New collector' })).toBeInTheDocument();
   });
 
   const plan = {
@@ -213,6 +214,7 @@ describe('App', () => {
       '/api/collectors/1/dry-run': () => jsonResponse(plan),
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Dry run' }));
     expect(await screen.findByText('2026-11-14_Sat_coach')).toBeInTheDocument();
     expect(screen.getByText('Preview only')).toBeInTheDocument();
@@ -229,6 +231,7 @@ describe('App', () => {
       '/api/collectors/1/run': () => jsonResponse({ ...finishedRun, status: 'running' }, 202),
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Run now' }));
     const confirm = await screen.findByRole('button', { name: 'Move 2 clips' });
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/collectors/1/run')).toBe(false);
@@ -244,6 +247,7 @@ describe('App', () => {
       '/api/collectors/1/dry-run': () => jsonResponse({ detail: 'Input folder not found: /nope' }, 422),
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Dry run' }));
     expect(await screen.findByText('Input folder not found: /nope')).toBeInTheDocument();
   });
@@ -256,6 +260,7 @@ describe('App', () => {
       '/api/collectors/1/run': () => jsonResponse({ detail: 'SSH sources can’t be scanned yet' }, 422),
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Run now' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Move 2 clips' }));
     expect(await screen.findByText('SSH sources can’t be scanned yet')).toBeInTheDocument();
@@ -269,6 +274,7 @@ describe('App', () => {
       '/api/runs/5/undo': () => jsonResponse({ ...finishedRun, canUndo: false }),
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/runs/5/undo')).toBe(true));
   });
@@ -280,6 +286,7 @@ describe('App', () => {
       '/api/runs/5/undo': () => jsonResponse({ detail: 'This run can’t be undone' }, 409),
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('This run can’t be undone')).toBeInTheDocument();
   });
@@ -294,6 +301,7 @@ describe('App', () => {
       },
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     expect(await screen.findByText('Moving 1 of 2…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled();
     expect(await screen.findByText('Moved 2 clips into 1 folder', {}, { timeout: 4000 })).toBeInTheDocument();
@@ -309,7 +317,7 @@ describe('App', () => {
       '/api/preview/folder': () => jsonResponse({ relativePath: 'x', fullPath: '/x' }),
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     expect(await screen.findByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
     expect(screen.getByText(/every video file in the input folder is collected/)).toBeInTheDocument();
@@ -326,7 +334,7 @@ describe('App', () => {
       '/api/collectors/1': () => jsonResponse(old),
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save collector' }));
     expect(await screen.findByText(/backend is out of date/)).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();

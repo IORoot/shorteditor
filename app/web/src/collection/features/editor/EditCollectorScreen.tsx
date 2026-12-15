@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { browseLabel } from '../../lib/browseLabel';
@@ -27,9 +27,13 @@ export interface EditCollectorScreenProps {
   onCancel: () => void;
   onSaved: () => void;
   onDelete: () => void;
+  /** Run and copy buttons for this collector, in the header before Delete. */
+  headerActions?: ReactNode;
+  /** The run history, at the bottom of the form. */
+  history?: ReactNode;
 }
 
-export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: EditCollectorScreenProps) {
+export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete, headerActions, history }: EditCollectorScreenProps) {
   const [config, setConfig] = useState<CollectorConfig>(collector.config);
   const [picker, setPicker] = useState<PickerTarget>(null);
   const [saving, setSaving] = useState(false);
@@ -73,7 +77,8 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
     <div className="flex flex-1 flex-col gap-5 px-2">
       <div className="flex flex-wrap items-center justify-between gap-4">
           <Breadcrumbs crumbs={[{ label: 'Collectors', onOpen: onCancel }, { label: collector.name }]} />
-          <div className="flex gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {headerActions}
             <Button variant="danger" icon={<Trash2 size={15} aria-hidden="true" />} onClick={onDelete}>Delete</Button>
             <Button icon={<X size={15} aria-hidden="true" />} onClick={onCancel}>Cancel</Button>
             <Button variant="primary" icon={<Check size={15} aria-hidden="true" />} onClick={save} disabled={saving}>
@@ -99,6 +104,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
               onChange={setSchedule}
             />
           </SectionCard>
+          {history}
         </div>
         <div className="flex min-w-0 flex-col gap-5">
           <FilterPreviewCard preview={filterPreview} />
