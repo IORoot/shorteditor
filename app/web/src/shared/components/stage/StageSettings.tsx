@@ -126,6 +126,7 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
   const rows: ReactNode[] = [];
   let pair: Field[] = [];
   let presetsShown = false;
+  let overflowStarted = false;
   const presetRow = (field: Field): ReactNode => {
     const names = Object.keys(field.presets?.[0]?.values ?? {});
     const current = Object.fromEntries(names.map((name) => [name, problems[name] ? undefined : (step.settings[name] ?? fields.find((item) => item.name === name)?.defaultValue)]));
@@ -155,6 +156,12 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
       flush();
       presetsShown = true;
       rows.push(presetRow(field));
+    }
+    if (field.name.startsWith('overflow') && !overflowStarted) {
+      // the overflow section starts on its own row, below the main section, and its fields pair only with each other
+      flush();
+      overflowStarted = true;
+      rows.push(<h3 key="overflow-heading" className="border-t border-fill-2 pt-5 text-small font-semibold text-text-1">Overflow parts (part 2 onward)</h3>);
     }
     if (isShort(field)) {
       pair.push(field);
