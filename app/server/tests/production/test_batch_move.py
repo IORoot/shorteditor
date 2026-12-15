@@ -13,7 +13,9 @@ from collector_server.production.schema import ensure_schema
 from collector_server.production.service import ProductionService
 from collector_server.production.stage_api import StageStep
 from collector_server.production.worker_store import FixedWorkers
+from collector_server.shared.errors import StateError
 from collector_server.shared.worker import LocalWorker, TransferError
+from collector_server.shared.worker_files import LOCAL_FILES
 from tests.production.helpers import FakePipelines
 
 NOW = "2026-11-17T10:00:00+00:00"
@@ -198,3 +200,67 @@ def test_a_round_trip_leaves_the_cards_and_outputs_readable(world):
     with open(cards[0].output.path, "rb") as file:
         assert file.read() == b"F" * 25
     assert (back_in / "class-1" / "a.mp4").read_bytes() == b"A" * 40
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_a_move_is_refused_before_any_copy_while_a_card_is_queued_or_running(world, status):
+    service, mac, pc, tmp_path = world
+    batch, card, clips, final = make_normal_batch(service, tmp_path)
+    service._passes.update(card.id, status=status)
+    before = service._batches.get(batch.id)
+    before_card = service._passes.get(card.id)
+
+    with pytest.raises(StateError, match="This batch is waiting or running. Pause or stop it first"):
+        service.move_batch(batch.id, run_on="pc", output_root=str(nas_output(tmp_path)))
+
+    assert mac.copies == [] and pc.copies == []
+    assert not nas_output(tmp_path).exists()
+    assert service._batches.get(batch.id) == before
+    assert service._passes.get(card.id) == before_card
+    assert (clips / "class-1" / "a.mp4").read_bytes() == b"A" * 40
+    assert final.read_bytes() == b"F" * 25
+
+
+def test_a_paused_card_does_not_block_a_move(world):
+    service, _, _, tmp_path = world
+    batch, card, _, _ = make_normal_batch(service, tmp_path)
+    service._passes.update(card.id, status="paused")
+
+    moved = service.move_batch(batch.id, run_on="pc", output_root=str(nas_output(tmp_path)))
+
+    assert moved.run_on == "pc"
+
+
+def _bigger_clip(clips):
+    # 41 bytes: the aggregate need is 73 (66 plus 10 percent, rounded up), not 74 from rounding each copy's headroom apart
+    (clips / "class-1" / "a.mp4").write_bytes(b"A" * 41)
+
+
+def test_a_move_is_refused_before_any_copy_when_the_destination_has_less_room_than_needed(world, monkeypatch):
+    service, mac, pc, tmp_path = world
+    batch, card, clips, final = make_normal_batch(service, tmp_path)
+    _bigger_clip(clips)
+    monkeypatch.setattr(LOCAL_FILES, "free", lambda path: 72)  # a normal batch moves to the NAS first
+    before = service._batches.get(batch.id)
+    before_card = service._passes.get(card.id)
+
+    with pytest.raises(MoveError, match="needs 73 bytes free to take this move, but has 72"):
+        service.move_batch(batch.id, run_on="pc", output_root=str(nas_output(tmp_path)))
+
+    assert mac.copies == [] and pc.copies == []
+    assert not nas_output(tmp_path).exists()
+    assert service._batches.get(batch.id) == before
+    assert service._passes.get(card.id) == before_card
+    assert (clips / "class-1" / "a.mp4").read_bytes() == b"A" * 41
+    assert final.read_bytes() == b"F" * 25
+
+
+def test_a_move_goes_ahead_when_the_destination_has_exactly_the_room_needed(world, monkeypatch):
+    service, _, _, tmp_path = world
+    batch, card, clips, final = make_normal_batch(service, tmp_path)
+    _bigger_clip(clips)
+    monkeypatch.setattr(LOCAL_FILES, "free", lambda path: 73)
+
+    moved = service.move_batch(batch.id, run_on="pc", output_root=str(nas_output(tmp_path)))
+
+    assert moved.run_on == "pc"

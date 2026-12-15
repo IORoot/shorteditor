@@ -1113,6 +1113,8 @@ class ProductionService:
         with self._lock:
             batch = self._need_batch(batch_id)
             cards = self._passes.for_batch(batch_id)
+            if any(c.status in ("queued", "running") for c in cards):
+                raise StateError("This batch is waiting or running. Pause or stop it first")
             if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
                 raise InvalidInputError("Choose a worker to move this batch to")
             if batch.mode == NORMAL_MODE:  # to the NAS, then on to run_on

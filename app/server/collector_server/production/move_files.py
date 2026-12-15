@@ -26,6 +26,11 @@ class MovePlan:
     space_needed: int  # total_bytes plus headroom, the room the destination must have free
 
 
+def space_needed(total_bytes: int) -> int:
+    """The room a destination must have free for `total_bytes` of copies: the total plus the headroom, rounded up."""
+    return total_bytes + -(-total_bytes * HEADROOM_PERCENT // 100)
+
+
 def list_files(files: Files, root: str) -> list[str]:
     """Every visible file under `root`, as a sorted posix path relative to it. Hidden files and folders are left out."""
     found: list[str] = []
@@ -71,7 +76,7 @@ def move_files(
 
     sizes = {relative: source.size(posixpath.join(source_root, relative)) for relative in relatives}
     total = sum(sizes.values())
-    plan = MovePlan(count=len(relatives), total_bytes=total, space_needed=total + -(-total * HEADROOM_PERCENT // 100))
+    plan = MovePlan(count=len(relatives), total_bytes=total, space_needed=space_needed(total))
     if dry_run:
         return plan
 

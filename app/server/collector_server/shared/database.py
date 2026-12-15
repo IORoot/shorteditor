@@ -93,6 +93,8 @@ class Database:
         """Runs every write inside the block as one transaction: all of them commit together when the block ends, and all of
         them are undone if it raises. The lock is held for the whole block, so no other write runs in between."""
         with self._lock:
+            if self._in_transaction:  # an inner commit would also commit the outer block's writes early, and undo nothing
+                raise RuntimeError("transaction() cannot be nested: finish the outer transaction first")
             self._in_transaction = True
             try:
                 yield self

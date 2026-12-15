@@ -9,7 +9,7 @@ from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 from .final_copy import final_batch_dir
 from .models import NORMAL_MODE, PROCESS_ON_WORKER_MODE, Batch, Pass
-from .move_files import TO_NAS, TO_WORKER, MoveError, list_files, move_files
+from .move_files import TO_NAS, TO_WORKER, MoveError, list_files, move_files, space_needed
 from .path_rewrite import Move, rewrite_stored_paths
 from .output_paths import folder_name
 
@@ -81,10 +81,10 @@ def move_batch_files(
         groups.setdefault(base, []).append(_relative(path, base[0]))
     outputs = [(base, sorted(set(relatives))) for base, relatives in groups.items()]
 
-    # the room needed for everything, checked before the first copy
+    # the room needed for everything, checked before the first copy: one total, with the headroom added once
     plans = [_move(worker, direction, clip_base, new_input, clips, dry_run=True)]
     plans += [_move(worker, direction, base[0], base[1], relatives, dry_run=True) for base, relatives in outputs]
-    needed = sum(plan.space_needed for plan in plans)
+    needed = space_needed(sum(plan.total_bytes for plan in plans))
     free = dst.free(new_input)
     if free < needed:
         raise MoveError(f"The destination needs {needed} bytes free to take this move, but has {free}")
