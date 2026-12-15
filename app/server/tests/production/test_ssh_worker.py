@@ -6,7 +6,7 @@ import time
 import pytest
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
-from collector_server.shared.worker import SshWorker, WorkerUnreachable
+from collector_server.shared.worker import SshWorker, TransferError, WorkerUnreachable
 from tests.helpers import make_ssh_key_pem as make_pem
 
 # A stand-in for the system ssh client. It logs its arguments, refuses the hosts named in FAKE_SSH_DOWN
@@ -259,3 +259,82 @@ def test_a_run_records_the_address_that_answered_on_the_worker(fake_ssh, db):
     assert workers.worker(mac.id).run([sys.executable, "-c", "print('ok')"], lines.append) == 0
     assert lines == ["ok"]
     assert store.get(mac.id).last_address == "tailnet.example"
+
+
+RAW_BYTES = bytes(range(256)) * 400 + b"\r\n\x00\x1b[0m\n"  # every byte value, CR LF pairs and NULs: a text channel would mangle these
+
+
+def test_a_file_is_sent_to_the_worker_as_raw_bytes(fake_ssh, tmp_path):
+    source, remote = tmp_path / "source.mp4", tmp_path / "worker" / "clip.mp4"
+    source.write_bytes(RAW_BYTES)
+    make_worker().send_raw(str(source), str(remote), len(RAW_BYTES))
+    assert remote.read_bytes() == RAW_BYTES
+    assert not (tmp_path / "worker" / "clip.mp4.part").exists()
+
+
+def test_a_file_is_fetched_from_the_worker_as_raw_bytes(fake_ssh, tmp_path):
+    remote, local = tmp_path / "remote.mp4", tmp_path / "copies" / "remote.mp4"
+    remote.write_bytes(RAW_BYTES)
+    make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES))
+    assert local.read_bytes() == RAW_BYTES
+    assert not (tmp_path / "copies" / "remote.mp4.part").exists()
+
+
+def test_a_short_send_is_rejected_and_no_partial_file_is_left_on_the_worker(fake_ssh, tmp_path):
+    source, remote = tmp_path / "source.mp4", tmp_path / "worker" / "clip.mp4"
+    source.write_bytes(RAW_BYTES)
+    with pytest.raises(TransferError):
+        make_worker().send_raw(str(source), str(remote), len(RAW_BYTES) + 1000)  # the source is shorter than the size expected
+    assert not remote.exists() and not (tmp_path / "worker" / "clip.mp4.part").exists()
+
+
+def test_a_long_send_is_rejected_and_no_partial_file_is_left_on_the_worker(fake_ssh, tmp_path):
+    source, remote = tmp_path / "source.mp4", tmp_path / "worker" / "clip.mp4"
+    source.write_bytes(RAW_BYTES)
+    with pytest.raises(TransferError):
+        make_worker().send_raw(str(source), str(remote), len(RAW_BYTES) - 1)
+    assert not remote.exists() and not (tmp_path / "worker" / "clip.mp4.part").exists()
+
+
+def test_a_worker_file_that_is_not_the_expected_size_is_not_fetched(fake_ssh, tmp_path):
+    remote, local = tmp_path / "remote.mp4", tmp_path / "copies" / "remote.mp4"
+    remote.write_bytes(RAW_BYTES)
+    with pytest.raises(TransferError):
+        make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES) * 2)
+    assert not local.exists() and not (tmp_path / "copies" / "remote.mp4.part").exists()
+
+
+def test_a_raw_transfer_to_an_unreachable_worker_is_worker_unreachable(fake_ssh, tmp_path):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(RAW_BYTES)
+    fake_ssh.down("up.example")
+    with pytest.raises(WorkerUnreachable):
+        make_worker().send_raw(str(source), str(tmp_path / "clip.mp4"), len(RAW_BYTES))
+    with pytest.raises(WorkerUnreachable):
+        make_worker().fetch_raw(str(source), str(tmp_path / "copy.mp4"), len(RAW_BYTES))
+
+
+def test_raw_transfers_use_the_worker_key_host_key_and_address_order(fake_ssh, tmp_path):
+    known = tmp_path / "ssh_known_hosts"
+    known.write_text("tailnet.example key-1\n")
+    source = tmp_path / "source.mp4"
+    source.write_bytes(RAW_BYTES)
+    fake_ssh.down("lan.example")
+    reported = []
+    worker = make_worker(["lan.example", "tailnet.example"], key_text=lambda: make_pem(), known_hosts=str(known), on_connected=reported.append)
+    worker.send_raw(str(source), str(tmp_path / "clip.mp4"), len(RAW_BYTES))
+    assert reported == ["tailnet.example"]
+    args = fake_ssh.calls()[-1]
+    assert "BatchMode=yes" in args and "StrictHostKeyChecking=yes" in args
+    assert f"UserKnownHostsFile={known}" in args and "IdentitiesOnly=yes" in args
+    assert fake_ssh.key_modes()[-1] == "0o600"
+    assert not os.path.exists(args[args.index("-i") + 1])  # the key file is removed after the transfer
+
+
+def test_a_raw_transfer_to_a_worker_with_no_recorded_host_key_is_refused(fake_ssh, tmp_path):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(RAW_BYTES)
+    with pytest.raises(WorkerUnreachable) as error:
+        make_worker(known_hosts=str(tmp_path / "empty_known_hosts")).send_raw(str(source), str(tmp_path / "clip.mp4"), len(RAW_BYTES))
+    assert error.value.reason == "host_key_changed"
+    assert not (tmp_path / "clip.mp4").exists()
