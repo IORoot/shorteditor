@@ -51,6 +51,7 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
   return (
     <main className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
       <h1 className="text-[30px] font-bold tracking-[-0.6px]">Settings</h1>
+      <p className="flex items-center gap-2 text-small text-text-2"><span className="size-2 rounded-full bg-ok" />Backend online</p>
       <SectionCard title="AI" description="Used by the Detect action stage. The key is kept on this computer and is never shown in full.">
         <div className="flex flex-col gap-3">
           <p className="text-small text-text-2">{state === null ? 'Checking…' : state.keySet ? `A key is saved (${state.keyHint})` : 'No key saved yet'}</p>

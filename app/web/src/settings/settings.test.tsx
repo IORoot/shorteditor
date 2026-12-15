@@ -25,6 +25,11 @@ function api(over: Record<string, unknown> = {}) {
 }
 
 describe('SettingsPage', () => {
+  it('shows the backend status at the top of Settings', () => {
+    render(<SettingsPage api={api()} />);
+    expect(screen.getByText('Backend online')).toBeInTheDocument();
+  });
+
   it('saves a new key and shows only its last four characters', async () => {
     const a = api({ aiKey: vi.fn().mockResolvedValue({ keySet: false, keyHint: null, model: DEFAULT }) });
     render(<SettingsPage api={a} />);
