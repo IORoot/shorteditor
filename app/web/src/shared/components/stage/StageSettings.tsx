@@ -43,7 +43,11 @@ const isShort = (field: Field): boolean => field.kind === 'number' || field.kind
 export function StageSettings({ step, info, position, total, drafts, problems, onText, onValue, onToggle, onRemove }: StageSettingsProps) {
   const title = info?.title ?? 'Missing stage';
   const Icon = iconOf(step.key);
+  const schemaFields = info ? fieldsOf(info.settingsSchema) : [];
+  const isOverflow = (field: Field) => field.name.startsWith('overflow');
+  const overflowFields = schemaFields.filter(isOverflow);
   return (
+    <>
     <section aria-label="Settings" className="flex flex-col gap-5 rounded-[14px] bg-surface p-5">
       <header className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
@@ -65,7 +69,7 @@ export function StageSettings({ step, info, position, total, drafts, problems, o
       )}
       {info ? (
         <div className="flex flex-col gap-5 border-t border-fill-2 pt-5">
-          {fieldRows(fieldsOf(info.settingsSchema), step, drafts, problems, onText, onValue)}
+          {fieldRows(schemaFields.filter((field) => !isOverflow(field)), step, drafts, problems, onText, onValue)}
         </div>
       ) : null}
       <div className="flex justify-end border-t border-fill-2 pt-4">
@@ -75,6 +79,18 @@ export function StageSettings({ step, info, position, total, drafts, problems, o
         </button>
       </div>
     </section>
+    {overflowFields.length > 0 ? (
+      <section aria-label="Overflow parts" className="flex flex-col gap-5 rounded-[14px] bg-surface p-5">
+        <header className="flex flex-col gap-1">
+          <h2 className="text-h3 font-semibold">Overflow parts</h2>
+          <span className={HELP}>Part 2 onward of a split video. Each part card uses these settings.</span>
+        </header>
+        <div className="flex flex-col gap-5 border-t border-fill-2 pt-5">
+          {fieldRows(overflowFields, step, drafts, problems, onText, onValue)}
+        </div>
+      </section>
+    ) : null}
+    </>
   );
 }
 
@@ -126,7 +142,6 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
   const rows: ReactNode[] = [];
   let pair: Field[] = [];
   let presetsShown = false;
-  let overflowAt: number | null = null;  // where the overflow fields start in rows, so they can be wrapped in their own panel
   const presetRow = (field: Field): ReactNode => {
     const names = Object.keys(field.presets?.[0]?.values ?? {});
     const current = Object.fromEntries(names.map((name) => [name, problems[name] ? undefined : (step.settings[name] ?? fields.find((item) => item.name === name)?.defaultValue)]));
@@ -157,11 +172,6 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
       presetsShown = true;
       rows.push(presetRow(field));
     }
-    if (field.name.startsWith('overflow') && overflowAt === null) {
-      // the overflow fields are gathered into their own panel below the main section, and pair only with each other
-      flush();
-      overflowAt = rows.length;
-    }
     if (isShort(field)) {
       pair.push(field);
       if (pair.length === 2) flush();
@@ -177,15 +187,6 @@ export function fieldRows(fields: Field[], step: StageStep, drafts: Record<strin
     }
   }
   flush();
-  if (overflowAt !== null) {
-    const overflowRows = rows.splice(overflowAt);
-    rows.push(
-      <section key="overflow-panel" aria-label="Overflow parts" className="flex flex-col gap-4 rounded-[14px] border border-accent/40 bg-accent-soft/40 p-4">
-        <h3 className="text-small font-semibold text-text-1">Overflow parts (part 2 onward)</h3>
-        {overflowRows}
-      </section>,
-    );
-  }
   return rows;
 }
 
