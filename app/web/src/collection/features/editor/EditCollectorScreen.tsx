@@ -69,9 +69,8 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
   };
 
   return (
-    <div className="grid flex-1 grid-cols-[minmax(0,1fr)_380px] gap-6 px-2 max-[1100px]:grid-cols-1">
-      <div className="flex min-w-0 flex-col gap-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="flex flex-1 flex-col gap-5 px-2">
+      <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <button type="button" onClick={onCancel} className="flex items-center gap-1.5 text-small font-medium text-text-2">
               <ChevronLeft size={14} aria-hidden="true" />
@@ -86,37 +85,40 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
               {saving ? 'Saving…' : 'Save collector'}
             </Button>
           </div>
+      </div>
+      <div className="grid flex-1 grid-cols-[minmax(0,1fr)_380px] gap-6 max-[1100px]:grid-cols-1">
+        <div className="flex min-w-0 flex-col gap-5">
+          {error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
+          <SectionCard title="General" description="Name shown in the sidebar and on every Batch this Collector creates.">
+            <FormField label="Name" value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} />
+          </SectionCard>
+          <SourceSection config={config} onChange={setConfig} onBrowseInput={() => setPicker('input')} />
+          <FiltersSection config={config} onChange={setConfig} />
+          <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} browseDisabled={isWorker && !config.workerId} />
+          <SectionCard title="Schedule" description="Run on a timetable, or Auto-collect to take clips as they appear.">
+            <ScheduleSettings
+              draft={schedule}
+              summary={collector.schedule.summary}
+              nextRun={collector.schedule.nextRun}
+              waiting={waiting.state.status === 'ready' ? waiting.state.data.totalFiles + (waiting.state.data.heldBack ?? 0) : null}
+              onChange={setSchedule}
+            />
+          </SectionCard>
         </div>
-        {error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{error}</p> : null}
-        <SectionCard title="General" description="Name shown in the sidebar and on every Batch this Collector creates.">
-          <FormField label="Name" value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} />
-        </SectionCard>
-        <SourceSection config={config} onChange={setConfig} onBrowseInput={() => setPicker('input')} />
-        <FiltersSection config={config} onChange={setConfig} />
-        <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} browseDisabled={isWorker && !config.workerId} />
-        <SectionCard title="Schedule" description="Run on a timetable, or Auto-collect to take clips as they appear.">
-          <ScheduleSettings
-            draft={schedule}
-            summary={collector.schedule.summary}
-            nextRun={collector.schedule.nextRun}
-            waiting={waiting.state.status === 'ready' ? waiting.state.data.totalFiles + (waiting.state.data.heldBack ?? 0) : null}
-            onChange={setSchedule}
+        <div className="flex min-w-0 flex-col gap-5">
+          <FilterPreviewCard preview={filterPreview} />
+          <PreviewPanel state={preview} outputFolder={config.outputFolder} />
+        </div>
+        {picker ? (
+          <FolderPicker
+            startPath={picker === 'input' ? config.inputFolder : config.outputFolder}
+            browse={browse}
+            location={location}
+            onChoose={choose}
+            onClose={() => setPicker(null)}
           />
-        </SectionCard>
+        ) : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-5">
-        <FilterPreviewCard preview={filterPreview} />
-        <PreviewPanel state={preview} outputFolder={config.outputFolder} />
-      </div>
-      {picker ? (
-        <FolderPicker
-          startPath={picker === 'input' ? config.inputFolder : config.outputFolder}
-          browse={browse}
-          location={location}
-          onChoose={choose}
-          onClose={() => setPicker(null)}
-        />
-      ) : null}
     </div>
   );
 }
