@@ -13,6 +13,7 @@ from collector_server.production.pieces import Piece, PiecesData, VideoData
 from collector_server.production.postiz_client import Media
 from collector_server.production.registry import StageRegistry
 from collector_server.production.output_paths import output_paths
+from collector_server.production.path_rewrite import rewrite_stored_paths
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository, RunRepository
 from collector_server.production.runner import ROLLBACK, PassRunner, archived_cuts
 from collector_server.production.schema import ensure_schema
@@ -162,14 +163,30 @@ def test_a_card_run_on_its_own_pipeline_uses_those_steps_and_the_batch_keeps_its
     assert env.batches.get(env.card.batch_id).pipeline_id is None
 
 
-def test_a_card_whose_saved_output_is_gone_cannot_start_the_stage_after_it(env):
+def test_a_card_whose_saved_output_is_gone_renders_again_from_the_source_clips(env):
+    env.post.fail = False
     env.run()
-    os.remove(env.passes.get(env.card.id).stages[0].output.path)
-    assert env.service.cards()[0].can_resume_from == [True, False]
-    assert "saved output" in reasons(env)[1]
-    with pytest.raises(StateError, match="saved output"):
-        env.service.rerun_from(env.card.id, 1)
-    env.service.rerun_from(env.card.id, 0)  # the first stage is always a start point
+    os.remove(env.passes.get(env.card.id).stages[0].output.path)  # what a move leaves behind: the stored path, no file
+    assert env.service.cards()[0].can_resume_from == [True, True]
+    env.service.rerun_from(env.card.id, 1)
+    done = env.run()
+    assert done.status == "approved"
+    assert env.make.runs == 2  # the first stage ran again from the source clips, not from the missing file
+    assert [row.key for row in done.stages] == ["make", "post"]
+    assert os.path.exists(done.stages[0].output.path)
+
+
+def test_a_card_whose_intermediate_files_were_left_behind_reruns_into_the_batch_current_output_folder(env, db, tmp_path):
+    env.post.fail = False
+    env.run()
+    moved = str(tmp_path / "moved-out")
+    rewrite_stored_paths(db, [(env.out, moved)])  # what a move does to the stored paths: the files themselves are not copied
+    env.batches.update(env.card.batch_id, output_root=moved)
+    env.service.rerun_from(env.card.id, 1)
+    done = env.run()
+    assert done.status == "approved" and env.make.runs == 2
+    assert done.output.path.startswith(moved + os.sep)
+    assert os.path.exists(done.output.path)
 
 
 def test_a_card_that_is_not_finished_cannot_run_from_a_stage(env):

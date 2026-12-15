@@ -105,7 +105,7 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
     setEditing(true);
   };
   const saveEdit = async (patch: BatchUpdate, move?: BatchMove) => {
-    // the other settings first, then the move: a refused move leaves the saved settings in place, and a retry only re-sends the move
+    // the other settings first, then the move: a refused move leaves the saved settings in place, and a retry re-sends the settings (the PATCH) and the move
     if (await save.run(async () => {
       if (!move || Object.keys(patch).length > 0) await api.updateBatch(batchId, patch);
       if (move) await api.moveBatch(batchId, move);
