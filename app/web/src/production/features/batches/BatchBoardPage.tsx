@@ -105,10 +105,10 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
     setEditing(true);
   };
   const saveEdit = async (patch: BatchUpdate, move?: BatchMove) => {
-    // a move first: it copies the files and changes the batch's worker and folders; the rest of the edit is saved after it
+    // the other settings first, then the move: a refused move leaves the saved settings in place, and a retry only re-sends the move
     if (await save.run(async () => {
-      if (move) await api.moveBatch(batchId, move);
       if (!move || Object.keys(patch).length > 0) await api.updateBatch(batchId, patch);
+      if (move) await api.moveBatch(batchId, move);
     })) {
       setEditing(false);
       detail.reload();

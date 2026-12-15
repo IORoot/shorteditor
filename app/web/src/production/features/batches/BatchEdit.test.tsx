@@ -65,3 +65,43 @@ describe('editing a batch from its board', () => {
     expect(screen.getByRole('dialog', { name: 'Edit batch' })).toBeInTheDocument();
   });
 });
+
+/** Opens Edit on a batch running on Studio Mac, renames it, and asks to move it to PC with a NAS output folder. Stops at the Confirm move step. */
+async function editAndMoveToPc(api: ReturnType<typeof apiWith>) {
+  api.defaults.mockResolvedValue({ outputRoot: '/out', workers: [{ id: 'studio', label: 'Studio Mac' }, { id: 'pc', label: 'PC' }] });
+  api.batchDetail.mockResolvedValue({ batch: { ...batch, runOn: 'studio' }, passes: [] });
+  api.planMove.mockResolvedValue({ count: 2, totalBytes: 65, spaceNeeded: 72 });
+  render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={() => undefined} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit batch' });
+  await waitFor(() => expect(within(dialog).getByRole('option', { name: 'PC' })).toBeInTheDocument());
+  fireEvent.change(within(dialog).getByLabelText('Batch name'), { target: { value: 'Coach Tuesdays' } });
+  fireEvent.change(within(dialog).getByLabelText('Run on'), { target: { value: 'pc' } });
+  fireEvent.change(within(dialog).getByLabelText('Output folder on the NAS'), { target: { value: '/nas/out' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm move' }));
+  return dialog;
+}
+
+describe('saving a batch move with other edits', () => {
+  it('does not move the batch when saving the other edits is refused', async () => {
+    const api = apiWith();
+    api.updateBatch.mockRejectedValue(new Error('This batch is waiting or running.'));
+    const dialog = await editAndMoveToPc(api);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('waiting or running');
+    expect(api.moveBatch).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Edit batch' })).toBeInTheDocument();
+  });
+
+  it('shows the refusal of a move after the other edits saved, keeps them, and a retry moves the batch', async () => {
+    const api = apiWith();
+    api.moveBatch.mockRejectedValueOnce(new Error('The destination has no room.')).mockResolvedValueOnce(batch);
+    const dialog = await editAndMoveToPc(api);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('no room');
+    expect(api.updateBatch).toHaveBeenCalledWith(1, { name: 'Coach Tuesdays' });
+    expect(within(dialog).getByLabelText('Batch name')).toHaveValue('Coach Tuesdays');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm move' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit batch' })).toBeNull());
+    expect(api.moveBatch).toHaveBeenCalledTimes(2);
+  });
+});
