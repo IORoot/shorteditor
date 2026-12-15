@@ -10,7 +10,7 @@ export interface HeaderTab {
 export interface AppHeaderProps {
   tabs: HeaderTab[];
   activeTab: string;
-  status: ReactNode;
+  status?: ReactNode;
   onSelect?: (id: string) => void;
   /** The cog at the far right, opening Settings. */
   onSettings?: () => void;

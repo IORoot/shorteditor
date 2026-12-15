@@ -38,7 +38,6 @@ export default function App() {
       }}
       onSettings={() => setSection('settings')}
       settingsActive={section === 'settings'}
-      status={<span className="flex items-center gap-2"><span className="size-2 rounded-full bg-ok" />Backend online · Tailscale</span>}
     />
   );
   return (
