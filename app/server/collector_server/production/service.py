@@ -39,6 +39,8 @@ from .picture_cache import BATCH, CARD, STILL, PictureCache, PictureSpec
 from .proxy_cache import PROXY, STRIP, ProxyCache
 from .thumbnail import THUMB_WIDTH, clip_length, first_clip, make_thumbnail
 from .worker_store import ANY, LOCAL_ID, ListedWorkers, WorkerDirectory
+from .batch_move import move_batch_files, nas_source_folder, to_nas_moves, to_worker_moves
+from .move_files import TO_NAS, TO_WORKER
 
 
 
@@ -1100,6 +1102,52 @@ class ProductionService:
                 self._skip_settled(self._need_batch(batch_id), self.scan_folders(files_run_on(batch.run_on, batch.mode), batch.input_folder, compile_pattern(batch.folder_pattern)))
             if pipeline_id is not None and pipeline_id != batch.pipeline_id:
                 self._batches.set_pipeline(batch_id, pipeline_id)
+            return self._need_batch(batch_id)
+
+    def move_batch(self, batch_id: int, run_on: str, input_folder: str | None = None, output_root: str | None = None) -> Batch:
+        """Moves a batch between a worker and the NAS, through the NAS. A normal batch becomes a process-on-worker batch on run_on:
+        its clips and finished videos are copied to the NAS, to <output_root>/<batch folder>/source and <output_root>. A
+        process-on-worker batch becomes a normal batch on the worker run_on: its clips and videos are copied to input_folder and
+        output_root on that worker. Copies come first; the stored paths and the batch's mode change in one transaction; the
+        source copies are removed only after it commits. A failure leaves the batch as it was."""
+        with self._lock:
+            batch = self._need_batch(batch_id)
+            cards = self._passes.for_batch(batch_id)
+            if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
+                raise InvalidInputError("Choose a worker to move this batch to")
+            if batch.mode == NORMAL_MODE:  # to the NAS, then on to run_on
+                if not output_root or not os.path.isabs(output_root):
+                    raise InvalidInputError("The output folder on the NAS must be an absolute path")
+                try:
+                    check_root(output_root, LOCAL_FILES)
+                except OutputFolderError as error:
+                    raise InvalidInputError(str(error)) from error
+                source = self._worker_named(batch.run_on)
+                if source is None:
+                    raise InvalidInputError("This batch is not on a worker, so there is nothing to move from")
+                new_input = nas_source_folder(output_root, batch)
+                db_moves, outputs = to_nas_moves(batch, new_input, output_root)
+                move_batch_files(db=self._passes.db, update_batch=self._batches.update, batch=batch, cards=cards, direction=TO_NAS, worker=source,
+                                 clip_base=batch.input_folder, new_input=new_input, output_bases=outputs, db_moves=db_moves,
+                                 fields={"run_on": run_on, "mode": PROCESS_ON_WORKER_MODE, "input_folder": new_input, "output_root": output_root})
+            else:  # from the NAS to the chosen worker folders
+                target = self._worker_named(run_on)
+                if target is None:
+                    raise InvalidInputError(f"There is no worker called {run_on}")
+                if not input_folder or not output_root or not os.path.isabs(input_folder) or not os.path.isabs(output_root):
+                    raise InvalidInputError("Choose the input and output folders on the worker, as absolute paths")
+                disk = RemoteFiles(target)
+                if not disk.isdir(input_folder):
+                    raise InvalidInputError(f"The folder {input_folder} does not exist on the worker")
+                self._check_apart(input_folder, output_root, disk)
+                try:
+                    check_root(output_root, disk)
+                except OutputFolderError as error:
+                    raise InvalidInputError(str(error)) from error
+                db_moves, outputs = to_worker_moves(batch, input_folder, output_root, self._final_root)
+                move_batch_files(db=self._passes.db, update_batch=self._batches.update, batch=batch, cards=cards, direction=TO_WORKER, worker=target,
+                                 clip_base=batch.input_folder, new_input=input_folder, output_bases=outputs, db_moves=db_moves,
+                                 fields={"run_on": run_on, "mode": NORMAL_MODE, "input_folder": input_folder, "output_root": output_root})
             return self._need_batch(batch_id)
 
     # ---- pause, resume, stop, rerun, delete: one card, one batch, or many at once

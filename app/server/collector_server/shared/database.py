@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 _SCHEMA = """
@@ -71,6 +72,7 @@ class Database:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self._in_transaction = False  # set while transaction() is open: writes wait for its commit
         self.prepare()
 
     def prepare(self) -> None:
@@ -86,16 +88,33 @@ class Database:
                 self._conn.execute(f"ALTER TABLE collectors ADD COLUMN {name} {ddl}")
         self._conn.commit()
 
+    @contextmanager
+    def transaction(self) -> Iterator["Database"]:
+        """Runs every write inside the block as one transaction: all of them commit together when the block ends, and all of
+        them are undone if it raises. The lock is held for the whole block, so no other write runs in between."""
+        with self._lock:
+            self._in_transaction = True
+            try:
+                yield self
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
+            finally:
+                self._in_transaction = False
+
     def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
         with self._lock:
             cursor = self._conn.execute(sql, tuple(params))
-            self._conn.commit()
+            if not self._in_transaction:
+                self._conn.commit()
             return cursor
 
     def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
         with self._lock:
             self._conn.executemany(sql, [tuple(row) for row in rows])
-            self._conn.commit()
+            if not self._in_transaction:
+                self._conn.commit()
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
         with self._lock:
