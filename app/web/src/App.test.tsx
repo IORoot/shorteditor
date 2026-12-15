@@ -140,7 +140,7 @@ describe('App sections', () => {
 });
 
 describe('App', () => {
-  it('shows the collector, history and schedule once data loads', { tags: ['full'] }, async () => {
+  it('shows the collector and its history once data loads', { tags: ['full'] }, async () => {
     mockBackend({
       '/api/collectors': () => jsonResponse([collector]),
       '/api/collectors/1/runs': () => jsonResponse([]),
@@ -148,7 +148,7 @@ describe('App', () => {
     render(<App />);
     expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Schedule' })).not.toBeInTheDocument();
   });
 
   it('shows an error state when the backend is down', { tags: ['full'] }, async () => {
@@ -163,14 +163,16 @@ describe('App', () => {
     expect(await screen.findByText('No collectors yet.')).toBeInTheDocument();
   });
 
-  it('saves the schedule and reloads collectors', { tags: ['full'] }, async () => {
+  it('saves the schedule with the collector from the edit screen', { tags: ['full'] }, async () => {
     const fetchMock = mockBackend({
       '/api/collectors': () => jsonResponse([collector]),
       '/api/collectors/1/runs': () => jsonResponse([]),
       '/api/collectors/1/schedule': () => jsonResponse(collector),
+      '/api/collectors/1': () => jsonResponse(collector),
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Save schedule' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save collector' }));
     await waitFor(() => {
       const saveCall = fetchMock.mock.calls.find(([url]) => url === '/api/collectors/1/schedule');
       expect(saveCall).toBeDefined();

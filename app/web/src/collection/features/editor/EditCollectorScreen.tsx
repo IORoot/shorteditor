@@ -3,7 +3,10 @@ import { Check, ChevronLeft, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { browseLabel } from '../../lib/browseLabel';
 import { workersApi } from '../../../shared/lib/workersApi';
-import type { Collector, CollectorConfig } from '../../lib/types';
+import type { Collector, CollectorConfig, PlanResult, ScheduleDraft } from '../../lib/types';
+import { draftFrom } from '../../lib/scheduleDraft';
+import { useLoad } from '../../../shared/hooks/useLoad';
+import { ScheduleSettings } from '../schedule/ScheduleSettings';
 import { useFilterPreview } from '../../hooks/useFilterPreview';
 import { useFolderPreview } from '../../hooks/useFolderPreview';
 import { Button } from '../../../shared/components/ui/Button';
@@ -30,6 +33,9 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
   const [picker, setPicker] = useState<PickerTarget>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState<ScheduleDraft>(() => draftFrom(collector));
+  // under Auto-collect, how many matching clips the source already holds: the first run will take them
+  const waiting = useLoad<PlanResult>(schedule.mode === 'auto' ? () => api.dryRun(collector.id) : null, [collector.id, schedule.mode]);
   const preview = useFolderPreview(config, SAMPLE_DATE);
   const filterPreview = useFilterPreview(config);
 
@@ -38,6 +44,7 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
     setError(null);
     try {
       await api.saveConfig(collector.id, config);
+      await api.saveSchedule(collector.id, schedule);
       onSaved();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the collector');
@@ -87,6 +94,15 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete }: 
         <SourceSection config={config} onChange={setConfig} onBrowseInput={() => setPicker('input')} />
         <FiltersSection config={config} onChange={setConfig} />
         <OutputSection config={config} onChange={setConfig} onBrowseOutput={() => setPicker('output')} browseDisabled={isWorker && !config.workerId} />
+        <SectionCard title="Schedule" description="Run on a timetable, or Auto-collect to take clips as they appear.">
+          <ScheduleSettings
+            draft={schedule}
+            summary={collector.schedule.summary}
+            nextRun={collector.schedule.nextRun}
+            waiting={waiting.state.status === 'ready' ? waiting.state.data.totalFiles + (waiting.state.data.heldBack ?? 0) : null}
+            onChange={setSchedule}
+          />
+        </SectionCard>
       </div>
       <div className="flex min-w-0 flex-col gap-5">
         <FilterPreviewCard preview={filterPreview} />

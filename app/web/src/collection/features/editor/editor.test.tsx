@@ -203,12 +203,14 @@ describe('EditCollectorScreen', () => {
   it('saves the edited config and reports success', async () => {
     mockPreview();
     const save = vi.spyOn(api, 'saveConfig').mockResolvedValue(collector);
+    const saveSchedule = vi.spyOn(api, 'saveSchedule').mockResolvedValue(collector);
     const onSaved = vi.fn();
     render(<EditCollectorScreen onDelete={() => undefined} collector={collector} onCancel={() => undefined} onSaved={onSaved} />);
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Coach Sundays' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save collector' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(save).toHaveBeenCalledWith(1, expect.objectContaining({ name: 'Coach Sundays', folderTemplate: '{date:YYYY-MM-DD}_{weekday}_{suffix}' }));
+    expect(saveSchedule).toHaveBeenCalledWith(1, expect.objectContaining({ mode: collector.schedule.mode }));
   });
 
   it('shows the server validation message and does not leave the screen', { tags: ['full'] }, async () => {

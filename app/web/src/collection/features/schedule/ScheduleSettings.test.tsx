@@ -1,26 +1,23 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScheduleDraft } from '../../lib/types';
-import { SchedulePanel } from './SchedulePanel';
+import { ScheduleSettings } from './ScheduleSettings';
 
 const draft: ScheduleDraft = { enabled: true, kind: 'daily', time: '02:00', weekdays: [], dayOfMonth: 1, cron: '0 2 * * *', mode: 'schedule', pollSeconds: 60, settleSeconds: 120, maxFiles: 50 };
 
-function renderPanel(overrides: Partial<Parameters<typeof SchedulePanel>[0]> = {}) {
+function renderPanel(overrides: Partial<Parameters<typeof ScheduleSettings>[0]> = {}) {
   const props = {
     draft,
     summary: 'Every day at 02:00',
     nextRun: 'Sun 22 Nov, 02:00',
-    saving: false,
-    error: null,
     onChange: vi.fn(),
-    onSave: vi.fn(),
     ...overrides,
   };
-  render(<SchedulePanel {...props} />);
+  render(<ScheduleSettings {...props} />);
   return props;
 }
 
-describe('SchedulePanel', () => {
+describe('ScheduleSettings', () => {
   it('shows the summary and next run', { tags: ['full'] }, () => {
     renderPanel();
     expect(screen.getByText('Every day at 02:00')).toBeInTheDocument();
@@ -47,19 +44,6 @@ describe('SchedulePanel', () => {
     const props = renderPanel();
     fireEvent.click(screen.getByRole('radio', { name: 'Monthly' }));
     expect(props.onChange).toHaveBeenCalledWith({ ...draft, kind: 'monthly' });
-  });
-
-  it('calls onSave and disables the button while saving', { tags: ['full'] }, () => {
-    const props = renderPanel({ saving: true });
-    const button = screen.getByRole('button', { name: 'Saving…' });
-    expect(button).toBeDisabled();
-    fireEvent.click(button);
-    expect(props.onSave).not.toHaveBeenCalled();
-  });
-
-  it('shows a save error', { tags: ['full'] }, () => {
-    renderPanel({ error: 'Cron has 4 fields' });
-    expect(screen.getByRole('alert')).toHaveTextContent('Cron has 4 fields');
   });
 
   it('switches the collector between a schedule and Auto-collect', () => {

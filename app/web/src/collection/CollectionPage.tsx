@@ -1,23 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './lib/api';
-import type { Collector, PlanResult, Run, ScheduleDraft } from './lib/types';
+import type { PlanResult, Run } from './lib/types';
 import { useLoad } from '../shared/hooks/useLoad';
 import { AppShell } from '../shared/components/shell/AppShell';
 import { Button } from '../shared/components/ui/Button';
 import { CollectorList } from './features/collectors/CollectorList';
 import { RunHistory } from './features/runs/RunHistory';
-import { SchedulePanel } from './features/schedule/SchedulePanel';
 import { CollectorActions } from './features/collectors/CollectorActions';
 import { NewCollectorDialog } from './features/collectors/NewCollectorDialog';
 import { DeleteCollectorDialog } from './features/collectors/DeleteCollectorDialog';
 import { EditCollectorScreen } from './features/editor/EditCollectorScreen';
 import { PlanDialog, type PlanMode } from './features/transfer/PlanDialog';
-
-function draftFrom(collector: Collector): ScheduleDraft {
-  const { enabled, kind, time, weekdays, dayOfMonth, cron, mode, pollSeconds, settleSeconds, maxFiles } = collector.schedule;
-  return { enabled, kind, time, weekdays, dayOfMonth, cron, mode, pollSeconds, settleSeconds, maxFiles };
-}
-
 
 export interface CollectionPageProps {
   /** False while another section is on screen: the page stays mounted but stops refreshing. */
@@ -27,9 +20,6 @@ export interface CollectionPageProps {
 export function CollectionPage({ active = true }: CollectionPageProps) {
   const collectors = useLoad(() => api.listCollectors(), []);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [localDraft, setLocalDraft] = useState<ScheduleDraft | null>(null);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<{ mode: PlanMode; opened: number } | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -62,16 +52,8 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     }
   }, [pending, list]);
 
-  useEffect(() => {
-    setLocalDraft(null);
-    setSaveError(null);
-  }, [selected?.id]);
-
   const runs = useLoad<Run[]>(selected ? () => api.listRuns(selected.id) : null, [selected?.id]);
   const plan = useLoad<PlanResult>(dialog && selected ? () => api.dryRun(selected.id) : null, [dialog?.opened, selected?.id]);
-  // under Auto-collect, how many matching clips the source already holds: the first run will take them
-  const draftMode = (localDraft ?? (selected ? draftFrom(selected) : null))?.mode;
-  const waiting = useLoad<PlanResult>(selected && draftMode === 'auto' ? () => api.dryRun(selected.id) : null, [selected?.id, draftMode]);
   const anyRunning = runs.state.status === 'ready' && runs.state.data.some((run) => run.status === 'running');
 
   useEffect(() => {
@@ -186,23 +168,6 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
     />
   ) : null;
 
-  const draft = localDraft ?? (selected ? draftFrom(selected) : null);
-
-  const save = async () => {
-    if (!selected || !draft) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await api.saveSchedule(selected.id, draft);
-      setLocalDraft(null);
-      collectors.reload();
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : 'Could not save the schedule');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const duplicateCollector = async () => {
     if (!selected) return;
     setActionError(null);
@@ -308,20 +273,6 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
             <p className="text-body text-text-3">{collectors.state.status === 'error' ? 'Select a collector once the backend is reachable.' : 'Select a collector.'}</p>
           </div>
         )
-      }
-      panel={
-        selected && draft ? (
-          <SchedulePanel
-            draft={draft}
-            summary={selected.schedule.summary}
-            nextRun={selected.schedule.nextRun}
-            waiting={waiting.state.status === 'ready' ? waiting.state.data.totalFiles + (waiting.state.data.heldBack ?? 0) : null}
-            saving={saving}
-            error={saveError}
-            onChange={setLocalDraft}
-            onSave={save}
-          />
-        ) : null
       }
     />
     {newDialog}

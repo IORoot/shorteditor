@@ -1,22 +1,18 @@
-import { Check, Info, RotateCcw, Shield, PlugZap } from 'lucide-react';
+import { Info, RotateCcw, Shield, PlugZap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ScheduleDraft, ScheduleKind, ScheduleMode } from '../../lib/types';
-import { Button } from '../../../shared/components/ui/Button';
 import { FormField } from '../../../shared/components/ui/FormField';
 import { SegmentedControl } from '../../../shared/components/ui/SegmentedControl';
 import { Toggle } from '../../../shared/components/ui/Toggle';
 import { DayPicker } from './DayPicker';
 
-export interface SchedulePanelProps {
+export interface ScheduleSettingsProps {
   draft: ScheduleDraft;
   summary: string;
   nextRun: string | null;
   /** Matching clips already in the source, shown under Auto-collect so the first run is no surprise. */
   waiting?: number | null;
-  saving: boolean;
-  error: string | null;
   onChange: (draft: ScheduleDraft) => void;
-  onSave: () => void;
 }
 
 const KIND_OPTIONS: { value: ScheduleKind; label: string }[] = [
@@ -39,15 +35,15 @@ const RULES: { icon: ReactNode; text: string }[] = [
   { icon: <PlugZap size={16} aria-hidden="true" />, text: 'Unreachable source fails cleanly. Nothing is touched.' },
 ];
 
-export function SchedulePanel({ draft, summary, nextRun, waiting = null, saving, error, onChange, onSave }: SchedulePanelProps) {
+/** The schedule or Auto-collect settings of one Collector. The edit screen saves them with the rest of the Collector. */
+export function ScheduleSettings({ draft, summary, nextRun, waiting = null, onChange }: ScheduleSettingsProps) {
   const set = (patch: Partial<ScheduleDraft>) => onChange({ ...draft, ...patch });
   return (
-    <div className="flex flex-1 flex-col gap-4 rounded-[20px] bg-surface p-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-h3 font-semibold">{draft.mode === 'auto' ? 'Auto-collect' : 'Schedule'}</h2>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <SegmentedControl label="Run mode" options={MODE_OPTIONS} value={draft.mode} onChange={(mode) => set({ mode })} />
         {draft.mode === 'auto' ? null : <Toggle label="Schedule enabled" checked={draft.enabled} onChange={(enabled) => set({ enabled })} />}
       </div>
-      <SegmentedControl label="Run mode" options={MODE_OPTIONS} value={draft.mode} onChange={(mode) => set({ mode })} />
       <div className="flex flex-col gap-1.5">
         <p className="text-h2 font-semibold">{summary}</p>
         {draft.mode === 'auto' ? null : <p className="text-small font-medium text-primary">{nextRun ? `Next run ${nextRun}` : 'No next run'}</p>}
@@ -72,11 +68,7 @@ export function SchedulePanel({ draft, summary, nextRun, waiting = null, saving,
           )}
         </>
       )}
-      {error ? <p role="alert" className="text-caption text-bad">{error}</p> : null}
-      <Button variant="primary" icon={<Check size={15} aria-hidden="true" />} onClick={onSave} disabled={saving}>
-        {saving ? 'Saving…' : draft.mode === 'auto' ? 'Save' : 'Save schedule'}
-      </Button>
-      <ul className="mt-auto flex flex-col gap-2.5 border-t border-line pt-4">
+      <ul className="flex flex-col gap-2.5 border-t border-line pt-4">
         {RULES.map((rule) => (
           <li key={rule.text} className="flex items-start gap-2.5 text-caption text-text-2">
             <span className="mt-0.5 text-text-2">{rule.icon}</span>
