@@ -40,14 +40,12 @@ export function ScheduleSettings({ draft, summary, nextRun, waiting = null, onCh
   const set = (patch: Partial<ScheduleDraft>) => onChange({ ...draft, ...patch });
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <SegmentedControl label="Run mode" options={MODE_OPTIONS} value={draft.mode} onChange={(mode) => set({ mode })} />
-        {draft.mode === 'auto' ? null : <Toggle label="Schedule enabled" checked={draft.enabled} onChange={(enabled) => set({ enabled })} />}
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <p className="text-h2 font-semibold">{summary}</p>
+      <SegmentedControl label="Run mode" options={MODE_OPTIONS} value={draft.mode} onChange={(mode) => set({ mode })} />
+      <div className="flex flex-col gap-1">
+        <p className="text-body font-medium text-text">{summary}</p>
         {draft.mode === 'auto' ? null : <p className="text-small font-medium text-primary">{nextRun ? `Next run ${nextRun}` : 'No next run'}</p>}
       </div>
+      {draft.mode === 'auto' ? null : <Toggle label="Schedule enabled" checked={draft.enabled} onChange={(enabled) => set({ enabled })} />}
       {draft.mode === 'auto' ? (
         <>
           <FormField label="Check every (seconds)" type="number" min={30} value={draft.pollSeconds} onChange={(event) => set({ pollSeconds: number(event.target.value, draft.pollSeconds) })} helper="At least 30. Runs when the filters match clips and the folder has stopped changing." />
