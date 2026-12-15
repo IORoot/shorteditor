@@ -177,6 +177,20 @@ export interface BatchUpdate {
   watchMaxPerCheck?: number;
 }
 
+/** A move of a batch. To a worker: run_on is the worker and outputRoot a NAS folder. Back to a normal batch: run_on is the worker, with its input and output folders. */
+export interface BatchMove {
+  runOn: string;
+  inputFolder?: string;
+  outputRoot?: string;
+}
+
+/** What a move would copy, read before it runs. Copies nothing. */
+export interface MovePlan {
+  count: number;
+  totalBytes: number;
+  spaceNeeded: number;
+}
+
 export type StageRunStatus = 'running' | 'done' | 'failed' | 'blocked';
 
 /** One stage a pass has reached: when it started and, once it is over, when it ended. */

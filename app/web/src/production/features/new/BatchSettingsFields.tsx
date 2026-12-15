@@ -23,10 +23,17 @@ export interface BatchSettingsFieldsProps {
   inputFolder?: string;
   /** The batch already has a worker and stays on it: shown, not chosen. */
   runOnLocked?: boolean;
+  /** Hides the process-on-worker switch: the batch's mode changes only through a move. */
+  modeLocked?: boolean;
+  /** Names the output folder for a move, which the dialog explains. */
+  outputLabel?: string;
+  outputPlaceholder?: string;
+  /** Replaces the output folder hint. */
+  outputHint?: string;
 }
 
 /** What every batch in the form shares: its pipeline, where it runs and where the result goes. */
-export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '', runOnLocked = false }: BatchSettingsFieldsProps) {
+export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '', runOnLocked = false, modeLocked = false, outputLabel, outputPlaceholder, outputHint }: BatchSettingsFieldsProps) {
   return (
     <>
       {pipelines.length === 0 ? (
@@ -52,7 +59,7 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
           {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
         </Select>
       )}
-      {runOnLocked ? null : (
+      {runOnLocked || modeLocked ? null : (
         <label className="flex items-center gap-3 text-small text-text-2">
           <Toggle
             label="Process on worker"
@@ -66,8 +73,8 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
           </span>
         </label>
       )}
-      <FolderField label="Output folder" value={value.outputRoot} onChange={(outputRoot) => onChange({ outputRoot })} browse={browse} placeholder={outputBeside(inputFolder) || defaults.outputRoot} />
-      <p className="text-small text-text-2">Leave the output folder empty to use an “output” folder beside the input folder. It must be new or empty, and separate from the input folder.</p>
+      <FolderField label={outputLabel ?? 'Output folder'} value={value.outputRoot} onChange={(outputRoot) => onChange({ outputRoot })} browse={browse} placeholder={outputPlaceholder ?? (outputBeside(inputFolder) || defaults.outputRoot)} />
+      <p className="text-small text-text-2">{outputHint ?? 'Leave the output folder empty to use an “output” folder beside the input folder. It must be new or empty, and separate from the input folder.'}</p>
       {showFolderTemplate ? <FolderNameField value={value.folderTemplate} onChange={(folderTemplate) => onChange({ folderTemplate })} outputRoot={value.outputRoot} /> : null}
       {showAutoRun ? (
         <label className="flex items-center gap-3 text-small text-text-2">

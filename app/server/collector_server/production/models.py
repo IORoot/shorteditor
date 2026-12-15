@@ -108,6 +108,20 @@ class BatchUpdate(CamelModel):
     watch_max_per_check: int | None = None
 
 
+class BatchMove(CamelModel):
+    """A move to a worker (normal batch: run_on is the worker, output_root a NAS folder) or back to a normal batch (process-on-worker
+    batch: run_on is the worker, input_folder and output_root its folders on that worker)."""
+    run_on: str = Field(..., max_length=100)
+    input_folder: str | None = Field(None, max_length=1000)
+    output_root: str | None = Field(None, max_length=1000)
+
+
+class MovePlanResult(CamelModel):
+    count: int  # the files a move would copy
+    total_bytes: int  # their sizes on the source
+    space_needed: int  # the room the destination must have free, with headroom
+
+
 class BatchesDelete(CamelModel):
     batch_ids: Annotated[list[int], Field(min_length=1, max_length=500)]
 

@@ -9,7 +9,7 @@ from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 from .final_copy import final_batch_dir
 from .models import NORMAL_MODE, PROCESS_ON_WORKER_MODE, Batch, Pass
-from .move_files import TO_NAS, TO_WORKER, MoveError, list_files, move_files, space_needed
+from .move_files import TO_NAS, TO_WORKER, MoveError, MovePlan, list_files, move_files, space_needed
 from .path_rewrite import Move, rewrite_stored_paths
 from .output_paths import folder_name
 
@@ -46,7 +46,8 @@ def move_batch_files(
     output_bases: Sequence[Move],
     db_moves: Sequence[Move],
     fields: dict[str, str],
-) -> None:
+    dry_run: bool = False,
+) -> MovePlan | None:
     """Moves the batch's files in one direction, then commits the new paths. `clip_base` is the batch's input folder on the
     source side and `new_input` where its clips go; `output_bases` maps each old output root to its new one. `fields` is the
     batch's new run_on, mode, input_folder and output_root, written in the same transaction as the path rewrite."""
@@ -84,10 +85,13 @@ def move_batch_files(
     # the room needed for everything, checked before the first copy: one total, with the headroom added once
     plans = [_move(worker, direction, clip_base, new_input, clips, dry_run=True)]
     plans += [_move(worker, direction, base[0], base[1], relatives, dry_run=True) for base, relatives in outputs]
-    needed = space_needed(sum(plan.total_bytes for plan in plans))
+    total = sum(plan.total_bytes for plan in plans)
+    needed = space_needed(total)
     free = dst.free(new_input)
     if free < needed:
         raise MoveError(f"The destination needs {needed} bytes free to take this move, but has {free}")
+    if dry_run:  # the amount to copy, and the room it needs: nothing has been copied
+        return MovePlan(count=sum(plan.count for plan in plans), total_bytes=total, space_needed=needed)
 
     written: list[str] = []  # the destination paths the copies were asked to write
     source_paths = [posixpath.join(clip_base, relative) for relative in clips]
@@ -112,6 +116,7 @@ def move_batch_files(
     # the commit has happened: the source copies can go
     for path in source_paths:
         _remove_quietly(src, path)
+    return None
 
 
 def _move(worker: Worker, direction: str, source_root: str, destination_root: str, relatives: list[str], dry_run: bool = False):  # noqa: ANN202

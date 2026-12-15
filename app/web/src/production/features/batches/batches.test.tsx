@@ -52,6 +52,8 @@ function apiWith(cards: ReturnType<typeof makeCard>[]) {
     batchDetail: vi.fn().mockResolvedValue({ batch: { id: 1, name: 'Coach Saturdays', inputFolder: '/in', steps: [], runOn: 'any', outputRoot: '/out', createdAt: '' }, passes: [] }),
     runAgain: vi.fn().mockResolvedValue({ batch: {}, passes: [] }),
     updateBatch: vi.fn().mockResolvedValue({}),
+    moveBatch: vi.fn(),
+    planMove: vi.fn(),
     defaults: vi.fn().mockResolvedValue({ outputRoot: '/out', workers: [] }),
     pipelines: vi.fn().mockResolvedValue([]),
     batchActions: vi.fn().mockResolvedValue({ results: [] }),
@@ -69,7 +71,7 @@ describe('BatchBoardPage', () => {
       makeCard({ name: 'Coach Saturdays', status: 'review', batchId: 1, passId: 11, folder: '/in/a' }),
       makeCard({ name: 'Camera A', status: 'queued', batchId: 2, passId: 21 }),
     ]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Kanban' }));
     const review = await screen.findByRole('region', { name: 'Review' });
     expect(within(review).getByRole('button', { name: /Coach Saturdays/ })).toBeInTheDocument();
@@ -82,7 +84,7 @@ describe('BatchBoardPage', () => {
       list: vi.fn().mockResolvedValue([{ id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example'], sshUser: 'andy', port: 22, ffmpegPath: '', ffprobePath: '', position: 1, lastAddress: null, lastCheckedAt: new Date(Date.now() - 20000).toISOString(), lastCheckResult: 'unreachable' }]),
       check: vi.fn().mockResolvedValue({ result: 'unreachable', message: 'No address answered', address: null, checkedAt: '' }),
     };
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} workers={workers} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} workers={workers} />);
     expect((await screen.findAllByText('Waiting for Mac · checked 20s ago')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(workers.check).toHaveBeenCalledWith('ssh-1'));
@@ -90,14 +92,14 @@ describe('BatchBoardPage', () => {
 
   it('runs the batch again from its own page', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'approved', batchId: 1, passId: 11 })]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
     await waitFor(() => expect(api.runAgain).toHaveBeenCalledWith(1));
   });
 
   it('opens a card on the review page by its card id', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'review', batchId: 1, passId: 11 })]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     await waitFor(() => expect(window.location.hash).toBe('#/production/cards/11'));
   });
@@ -106,7 +108,7 @@ describe('BatchBoardPage', () => {
       makeCard({ name: 'Older', status: 'queued', batchId: 1, passId: 11, folder: '/in/older' }),
       makeCard({ name: 'Newer', status: 'running', batchId: 1, passId: 12, folder: '/in/newer', stageTitle: 'Stage 2' }),
     ]);
-    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
+    render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
     expect(await screen.findByRole('button', { name: 'Grid' })).toHaveAttribute('aria-pressed', 'true');
     const names = screen.getAllByRole('button', { name: /, (Queued|Running)$/ }).map((button) => button.getAttribute('aria-label'));
     expect(names).toEqual(['Newer, Running', 'Older, Queued']);
@@ -114,7 +116,7 @@ describe('BatchBoardPage', () => {
 
   it('lists the cards as full-width rows when List is chosen, and remembers the choice', { tags: ['full'] }, async () => {
     const api = apiWith([makeCard({ name: 'Coach Saturdays', status: 'review', batchId: 1, passId: 11, folder: '/in/a' })]);
-    const props = { api: api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>, batchId: 1, onDeleted: () => undefined };
+    const props = { api: api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>, batchId: 1, onDeleted: () => undefined };
     const { unmount } = render(<BatchBoardPage {...props} />);
     fireEvent.click(await screen.findByRole('button', { name: 'List' }));
     expect(screen.getByRole('button', { name: 'Coach Saturdays, Ready' })).toHaveTextContent('Ready');

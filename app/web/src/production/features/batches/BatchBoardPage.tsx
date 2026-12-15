@@ -14,7 +14,7 @@ import type { ProductionApi } from '../../lib/api';
 import { ACTION_LABEL, batchCan } from '../../lib/actions';
 import { lastSegment } from '../../lib/board';
 import { readBoardView, saveBoardView, type BoardView } from '../../lib/boardView';
-import type { ActionName, ActionResult, Batch, BatchUpdate, Defaults, PipelineChoice, WatchCheckResult } from '../../lib/types';
+import type { ActionName, ActionResult, Batch, BatchMove, BatchUpdate, Defaults, PipelineChoice, WatchCheckResult } from '../../lib/types';
 import { Board } from '../board/Board';
 import { BoardViewSwitch } from '../board/BoardViewSwitch';
 import { CardGrid, CardList } from '../board/CardViews';
@@ -27,7 +27,7 @@ import { ActionButtons, ChosenBar, ConfirmDialog, Outcome } from '../actions/Act
 export interface BatchBoardPageProps {
   /** Without it the buttons sit beside the batch's name; with it they are placed in the parent's header. */
   actionsHost?: HTMLElement | null;
-  api: Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
+  api: Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
   batchId: number;
   /** The Workers API, for the waiting line of a card. Defaults to the app's own. */
   workers?: Pick<WorkersApi, 'list' | 'check'>;
@@ -104,8 +104,12 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
     save.clear();
     setEditing(true);
   };
-  const saveEdit = async (patch: BatchUpdate) => {
-    if (await save.run(() => api.updateBatch(batchId, patch))) {
+  const saveEdit = async (patch: BatchUpdate, move?: BatchMove) => {
+    // a move first: it copies the files and changes the batch's worker and folders; the rest of the edit is saved after it
+    if (await save.run(async () => {
+      if (move) await api.moveBatch(batchId, move);
+      if (!move || Object.keys(patch).length > 0) await api.updateBatch(batchId, patch);
+    })) {
       setEditing(false);
       detail.reload();
       board.reload();
@@ -259,7 +263,8 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
             browse={browse}
             busy={save.busy}
             error={save.error}
-            onSave={(patch) => void saveEdit(patch)}
+            onSave={(patch, move) => void saveEdit(patch, move)}
+            planMove={(move) => api.planMove(batchId, move)}
             onClose={() => setEditing(false)}
           />
         ) : null}
