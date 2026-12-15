@@ -36,7 +36,7 @@ def test_template_is_the_five_stage_join_with_stage_defaults(svc):
     steps = svc.template()
     assert [s.key for s in steps] == TEMPLATE_KEYS
     limit = next(s for s in steps if s.key == "limit_length")
-    assert limit.settings["maxSeconds"] == 900 and "choice" not in limit.settings
+    assert limit.settings["maxSeconds"] == 600 and limit.settings["choice"] == "split" and limit.settings["minRemainderSeconds"] == 30
     assert next(s for s in steps if s.key == "render_output").settings["maxSizeMb"] == 150
 
 

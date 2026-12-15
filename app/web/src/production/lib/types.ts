@@ -63,6 +63,14 @@ export interface BatchCard {
   hasPreviousCut?: boolean;
   /** The SSH worker a queued card waits for, while that worker cannot be reached. Its name and last check come from the Workers API. */
   waitingWorker?: string | null;
+  /** A part card of a split video: the pass id of the card it was split from. Null otherwise. */
+  splitOf?: number | null;
+  /** A part card: the pass number of the card it was split from, shown as "from pass N". Null otherwise. */
+  splitOfPassNumber?: number | null;
+  /** Of a split video: this card's part, counting from 1. Null for a video that was not split. */
+  partNumber?: number | null;
+  /** Of a split video: how many parts there are. Null for a video that was not split. */
+  partCount?: number | null;
 }
 
 export interface WorkerInfo {
@@ -195,7 +203,7 @@ export interface CutClip {
 
 /** What a stage made: a list of clips, or the video it wrote. */
 export type StageDetails =
-  | { kind: 'clips'; clips: ClipDetail[]; total: number; before?: number | null; limit?: number; choice?: string | null; versions?: CutClip[] }
+  | { kind: 'clips'; clips: ClipDetail[]; total: number; before?: number | null; limit?: number; choice?: string | null; versions?: CutClip[]; parts?: number; dropped?: number }
   | { kind: 'video'; name: string; duration: number; sizeBytes: number; width: number | null; height: number | null; fps: number | null; attempts?: number; target?: { width: number; height: number; fps: number } };
 
 export interface StageRun {

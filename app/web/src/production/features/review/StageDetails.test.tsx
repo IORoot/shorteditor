@@ -17,6 +17,23 @@ describe('StageDetailsView', () => {
     expect(screen.getByText('20:00 before, cut to 15:00 against a 15:00 limit by keep the first clips and trim the last')).toBeInTheDocument();
   });
 
+  it('says how a split cut the batch and how many seconds were dropped', () => {
+    render(<StageDetailsView details={{ kind: 'clips', total: 1800, before: 1812, limit: 600, choice: 'split', parts: 3, dropped: 12, clips: [] }} />);
+    expect(screen.getByText('Split into 3 parts, 12.0 s dropped')).toBeInTheDocument();
+  });
+
+  it('shows no split when a split-choice batch was within the limit and so has no parts', () => {
+    render(<StageDetailsView details={{ kind: 'clips', total: 300, before: 300, limit: 600, choice: 'split', clips: [] }} />);
+    expect(screen.getByText('5:00 is within the 10:00 limit, so nothing is cut')).toBeInTheDocument();
+    expect(screen.queryByText(/Split into/)).not.toBeInTheDocument();
+  });
+
+  it('shows only the seconds dropped when a one-part split dropped a remainder', () => {
+    render(<StageDetailsView details={{ kind: 'clips', total: 60, before: 80, limit: 60, choice: 'split', dropped: 20, clips: [] }} />);
+    expect(screen.getByText('20.0 s dropped')).toBeInTheDocument();
+    expect(screen.queryByText(/Split into/)).not.toBeInTheDocument();
+  });
+
   it('says when a batch was already within the limit', { tags: ['full'] }, () => {
     render(<StageDetailsView details={{ kind: 'clips', total: 300, before: 300, limit: 900, clips: [] }} />);
     expect(screen.getByText('5:00 is within the 15:00 limit, so nothing is cut')).toBeInTheDocument();

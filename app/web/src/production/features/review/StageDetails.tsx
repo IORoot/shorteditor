@@ -7,6 +7,11 @@ const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
 
 const CHOICE: Record<string, string> = { drop_shortest: 'drop the shortest clips', keep_first: 'keep the first clips and trim the last' };
 
+/** A split limit: how many parts the batch was cut into, and the seconds dropped (one decimal, as the server's log writes them). */
+export function splitSummary(parts: number, dropped: number): string {
+  return `Split into ${parts} ${parts === 1 ? 'part' : 'parts'}, ${dropped.toFixed(1)} s dropped`;
+}
+
 /** The clips a stage found or kept, or the video it wrote: shown under the stage on the card's detail page. */
 export function StageDetailsView({ details, cuts }: { details: StageDetails; cuts?: Omit<CutVersionsProps, 'clips'> }) {
   if (details.kind === 'video') {
@@ -23,7 +28,11 @@ export function StageDetailsView({ details, cuts }: { details: StageDetails; cut
     );
   }
   const limit = details.limit;
-  const summary = limit === undefined
+  const summary = details.parts !== undefined
+    ? splitSummary(details.parts, details.dropped ?? 0)
+    : details.dropped !== undefined
+      ? `${details.dropped.toFixed(1)} s dropped`
+      : limit === undefined
     ? `${details.clips.length} ${details.clips.length === 1 ? 'clip' : 'clips'} · ${span(details.total * 1000)} in total`
     : details.before !== null && details.before !== undefined && details.before > limit
       ? `${span(details.before * 1000)} before, cut to ${span(details.total * 1000)} against a ${span(limit * 1000)} limit${details.choice ? ` by ${CHOICE[details.choice] ?? details.choice}` : ''}`

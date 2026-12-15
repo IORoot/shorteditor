@@ -453,3 +453,27 @@ def test_a_held_card_approved_after_a_choice_clears_the_choice_when_post_iz_fini
     done = env.run(queued)
     assert done.error is None and done.status == "review"
     assert done.overrides == {}
+
+
+def limit_row(done):
+    return next(row for row in done.stages if row.key == "limit_length")
+
+
+@requires_ffmpeg
+def test_split_details_are_recorded_on_the_limit_stage(env):
+    two_clips(env, seconds=3)
+    settings = {**SMALL, "limit_length": {"maxSeconds": 4, "choice": "split", "minRemainderSeconds": 0}}
+    done = env.run(env.queue(settings=settings))
+    details = limit_row(done).details
+    assert done.status == "review" and details["kind"] == "clips" and details["parts"] == 2 and details["choice"] == "split"
+    assert (details["before"], details["limit"], details["dropped"]) == (6, 4, 0)
+
+
+@requires_ffmpeg
+def test_stored_drop_shortest_still_drops_the_shortest_clip(env):
+    two_clips(env, seconds=3)
+    settings = {**SMALL, "limit_length": {"maxSeconds": 4, "choice": "drop_shortest"}}
+    done = env.run(env.queue(settings=settings))
+    assert done.status == "review" and abs(done.output.duration - 3.0) < 0.4
+    details = limit_row(done).details
+    assert details["choice"] == "drop_shortest" and "parts" not in details and "dropped" not in details

@@ -29,7 +29,14 @@ class Piece(CamelModel):
 
 
 class PiecesData(CamelModel):
+    """A cut list. items is the whole batch, or part 1 when the batch was split.
+
+    parts is empty unless a limit-length split cut an over-limit batch: then it lists every part in order, each as its own
+    list of pieces, and parts[0] equals items. A card for each later part is made from parts[1:] (ticket #136).
+    """
+
     items: list[Piece]
+    parts: list[list[Piece]] = Field(default_factory=list)
     kind: Literal["pieces"] = "pieces"
 
     @property
