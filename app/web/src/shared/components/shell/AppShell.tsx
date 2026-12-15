@@ -21,10 +21,10 @@ export function AppShell({ sidebar, sidebarLabel = 'Collectors', title, actions,
   return (
     <div className="flex flex-1 flex-col gap-5">
       {hasHeader ? (
-        <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col">{title}</div>
           <div className="flex flex-wrap items-center gap-2.5">{actions}</div>
-        </header>
+        </div>
       ) : null}
       <div className={`grid flex-1 gap-x-4 gap-y-5 ${columns}`}>
         <aside aria-label={sidebarLabel} className="col-start-1 row-start-1 row-span-2 flex flex-col gap-1.5">

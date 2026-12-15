@@ -49,9 +49,10 @@ describe('CollectionPage layout', () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' })]);
     render(<CollectionPage />);
     const heading = await screen.findByRole('heading', { level: 1, name: 'Coach Saturdays' });
-    const header = screen.getByRole('banner');
-    expect(header).toContainElement(heading);
-    expect(header.compareDocumentPosition(screen.getByRole('complementary', { name: 'Collectors' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const side = screen.getByRole('complementary', { name: 'Collectors' });
+    expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side).not.toContainElement(heading);
+    expect(screen.getByRole('main')).not.toContainElement(heading);
   });
 });
 
