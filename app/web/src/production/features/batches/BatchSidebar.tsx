@@ -1,6 +1,7 @@
 import { Check, CheckSquare, Plus } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
+import { SIDEBAR_CARD_META_CLASS, SIDEBAR_CARD_SUBLINE_CLASS, SIDEBAR_CARD_TITLE_CLASS, SIDEBAR_HEADING_CLASS, SIDEBAR_LIST_CLASS, sidebarCardClass } from '../../../shared/components/ui/sidebarCard';
 import type { Tone } from '../../../shared/lib/types';
 import { lastSegment } from '../../lib/board';
 import type { BatchListItem } from '../../lib/types';
@@ -50,9 +51,9 @@ export interface BatchSidebarProps {
 export function BatchSidebar({ items, selectedId, onSelect, onNew, newRef, chosen, onToggleChoosing, notices, footer }: BatchSidebarProps) {
   const choosing = chosen !== undefined;
   return (
-    <div className="flex flex-col gap-1.5 pt-2">
+    <div className={SIDEBAR_LIST_CLASS}>
       <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
-        <h2 className="text-small font-semibold uppercase tracking-wide text-text-2">Batches</h2>
+        <h2 className={SIDEBAR_HEADING_CLASS}>Batches</h2>
         <div className="flex items-center gap-1.5">
           <button type="button" aria-pressed={choosing} onClick={onToggleChoosing} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-caption font-semibold ${choosing ? 'bg-accent-soft text-primary' : 'bg-fill-2 text-text hover:bg-fill-3'}`}>
             <CheckSquare size={14} aria-hidden="true" />{choosing ? 'Done' : 'Select'}
@@ -74,7 +75,7 @@ export function BatchSidebar({ items, selectedId, onSelect, onNew, newRef, chose
             aria-pressed={choosing ? picked : undefined}
             aria-current={current ? 'true' : undefined}
             onClick={() => onSelect(item)}
-            className={`flex flex-col gap-2 rounded-[14px] border border-transparent p-3.5 text-left hover:border-primary ${current || picked ? 'bg-surface shadow-sm' : ''} ${picked ? 'outline outline-2 outline-primary' : ''}`}
+            className={`${sidebarCardClass({ highlighted: current || picked })} ${picked ? 'outline outline-2 outline-primary' : ''}`}
           >
             <span className="flex w-full items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2.5">
@@ -83,13 +84,13 @@ export function BatchSidebar({ items, selectedId, onSelect, onNew, newRef, chose
                     {picked ? <Check size={13} /> : null}
                   </span>
                 ) : null}
-                <span className="truncate text-body font-semibold">{item.name}</span>
+                <span className={SIDEBAR_CARD_TITLE_CLASS}>{item.name}</span>
               </span>
               <StatusChip tone={TONE[item.status]}>{LABEL[item.status]}</StatusChip>
             </span>
-            <span className="truncate text-caption text-text-2">{lastSegment(item.inputFolder)} · {item.pipelineName ?? 'No pipeline'}</span>
+            <span className={SIDEBAR_CARD_SUBLINE_CLASS}>{lastSegment(item.inputFolder)} · {item.pipelineName ?? 'No pipeline'}</span>
             {item.watching && item.watchLine ? <span className="truncate text-caption text-primary">{item.watchLine}</span> : null}
-            <span className="text-caption font-medium text-text-3">
+            <span className={SIDEBAR_CARD_META_CLASS}>
               {item.folderCount} {item.folderCount === 1 ? 'card' : 'cards'} · {item.approvedCount} approved{item.failedCount ? ` · ${item.failedCount} failed` : ''}
             </span>
           </button>

@@ -1,6 +1,7 @@
 import { Timer } from 'lucide-react';
 import type { Collector } from '../../lib/types';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
+import { SIDEBAR_CARD_SUBLINE_CLASS, SIDEBAR_CARD_TITLE_CLASS, sidebarCardClass } from '../../../shared/components/ui/sidebarCard';
 import { Toggle } from '../../../shared/components/ui/Toggle';
 
 export interface CollectorRowProps {
@@ -21,13 +22,13 @@ export function CollectorRow({ collector, selected, onSelect, onToggle }: Collec
   return (
     <div
       onClick={() => onSelect(collector.id)}
-      className={`flex cursor-pointer flex-col gap-2 rounded-2xl border border-transparent p-3.5 transition-colors hover:border-primary ${selected ? 'bg-surface shadow-[0_2px_12px_#0000000f]' : ''}`}
+      className={`cursor-pointer ${sidebarCardClass({ highlighted: selected })}`}
     >
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           aria-pressed={selected}
-          className={`truncate text-h3 text-left font-semibold ${active ? 'text-base-content' : 'text-text-3'}`}
+          className={`${SIDEBAR_CARD_TITLE_CLASS} text-left ${active ? 'text-base-content' : 'text-text-3'}`}
         >
           {collector.name}
         </button>
@@ -36,7 +37,7 @@ export function CollectorRow({ collector, selected, onSelect, onToggle }: Collec
           <Toggle label={`Turn on ${collector.name}`} checked={active} onChange={(enabled) => onToggle(collector.id, enabled)} />
         </div>
       </div>
-      <p className="truncate text-caption text-text-2">{collector.source}</p>
+      <p className={SIDEBAR_CARD_SUBLINE_CLASS}>{collector.source}</p>
       <div className="flex items-center justify-between gap-2">
         <span className={`flex items-center gap-1.5 text-caption font-medium ${schedule.enabled || schedule.mode === 'auto' ? 'text-base-content' : 'text-text-3'}`}>
           <Timer size={13} aria-hidden="true" className={schedule.enabled || schedule.mode === 'auto' ? 'text-primary' : 'text-text-3'} />
