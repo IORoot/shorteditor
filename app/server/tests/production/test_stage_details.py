@@ -49,3 +49,65 @@ def test_video_info_reads_the_picture_size_and_frame_rate():
     runner = FfmpegRunner(FakeWorker(["1080,1920,30000/1001"]), lambda line: None)
     assert runner.video_info("/x.mp4") == {"width": 1080, "height": 1920, "fps": 29.97}
     assert FfmpegRunner(FakeWorker([]), lambda line: None).video_info("/x.mp4") == {"width": None, "height": None, "fps": None}
+
+
+def test_limit_split_says_how_many_parts_and_how_many_seconds_were_dropped():
+    before = PiecesData(items=[Piece(clip="/in/a.mov", clip_duration=100), Piece(clip="/in/b.mov", clip_duration=40)])
+    after = PiecesData(
+        items=[Piece(clip="/in/a.mov", clip_duration=100, end=30)],
+        parts=[[Piece(clip="/in/a.mov", clip_duration=100, end=30)], [Piece(clip="/in/a.mov", clip_duration=100, start=30, end=60)]],
+    )
+    details = describe("limit_length", before, after, LimitSettings(max_seconds=60, choice="split"), None)
+    assert (details["parts"], details["dropped"], details["before"]) == (2, 80, 140)
+
+
+def test_split_under_the_limit_records_no_split_details(tmp_path):
+    from tests.production.helpers import make_ctx
+    from collector_server.production.stages.limit_length import STAGE as LIMIT
+
+    before = PiecesData(items=[Piece(clip="/in/a.mov", clip_duration=20), Piece(clip="/in/b.mov", clip_duration=30)])
+    settings = LimitSettings(max_seconds=600, choice="split")
+    after = LIMIT.run(before, settings, make_ctx(tmp_path, log=[]))  # a batch under the limit comes back as it went in
+    details = describe("limit_length", before, after, settings, None)
+    assert "parts" not in details and "dropped" not in details
+
+
+def test_split_counts_a_sub_epsilon_overhang_as_dropped(tmp_path):
+    from tests.production.helpers import make_ctx
+    from collector_server.production.stages.limit_length import STAGE as LIMIT
+
+    before = PiecesData(items=[Piece(clip="/in/a.mov", clip_duration=60.0005), Piece(clip="/in/b.mov", clip_duration=10)])
+    settings = LimitSettings(max_seconds=60, choice="split", min_remainder_seconds=0)
+    log = []
+    after = LIMIT.run(before, settings, make_ctx(tmp_path, log=log))
+    details = describe("limit_length", before, after, settings, None)
+    assert details["parts"] == 2 and details["dropped"] == 0.0  # the overhang is counted at one decimal, like every dropped figure
+    assert any("overhang" in line for line in log)
+
+
+def test_split_that_leaves_one_part_records_the_drop_but_no_split_count(tmp_path):
+    from tests.production.helpers import make_ctx
+    from collector_server.production.stages.limit_length import STAGE as LIMIT
+
+    before = PiecesData(items=[Piece(clip="/in/a.mov", clip_duration=60), Piece(clip="/in/b.mov", clip_duration=20)])
+    settings = LimitSettings(max_seconds=60, choice="split", min_remainder_seconds=30)
+    log = []
+    after = LIMIT.run(before, settings, make_ctx(tmp_path, log=log))
+    assert len(after.parts) == 1 and any("Dropped 20.0 s" in line for line in log)
+    details = describe("limit_length", before, after, settings, None)
+    assert "parts" not in details and details["dropped"] == 20.0
+
+
+def test_dropped_seconds_in_the_log_and_the_details_are_the_same_value(tmp_path):
+    import re
+    from tests.production.helpers import make_ctx
+    from collector_server.production.stages.limit_length import STAGE as LIMIT
+
+    before = PiecesData(items=[Piece(clip="/in/a.mov", clip_duration=100), Piece(clip="/in/b.mov", clip_duration=30.04)])
+    settings = LimitSettings(max_seconds=60, choice="split", min_remainder_seconds=30)
+    log = []
+    after = LIMIT.run(before, settings, make_ctx(tmp_path, log=log))
+    details = describe("limit_length", before, after, settings, None)
+    assert details["parts"] == 2 and details["dropped"] == 10.0
+    logged = next(line for line in log if line.startswith("Dropped"))
+    assert re.search(r"Dropped 10\.0 s", logged) and f"{details['dropped']:.1f}" == "10.0"

@@ -37,6 +37,30 @@ describe('BatchCard', () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it('labels a split video Part 1 of 3, and gives the later parts a highlighted pill', { tags: ['full'] }, () => {
+    const { rerender } = render(<BatchCard card={makeCard({ name: 'Coach', partNumber: 1, partCount: 3 })} selected={false} onOpen={() => undefined} />);
+    expect(screen.getByText('Part 1 of 3')).toBeInTheDocument();
+    expect(screen.getByText('Part 1 of 3')).not.toHaveAttribute('data-part-pill');
+    rerender(<BatchCard card={makeCard({ name: 'Coach', splitOf: 7, partNumber: 2, partCount: 3 })} selected={false} onOpen={() => undefined} />);
+    expect(screen.getByText('Part 2 of 3')).toHaveAttribute('data-part-pill', 'true');
+  });
+
+  it('says which card a part card was split from, next to its part label', { tags: ['full'] }, () => {
+    render(<BatchCard card={makeCard({ name: 'Coach', splitOf: 7, splitOfPassNumber: 4, partNumber: 2, partCount: 3 })} selected={false} onOpen={() => undefined} />);
+    expect(screen.getByText('Part 2 of 3')).toBeInTheDocument();
+    expect(screen.getByText('from pass 4')).toBeInTheDocument();
+  });
+
+  it('shows no from line on a card that was not split from another', { tags: ['full'] }, () => {
+    render(<BatchCard card={makeCard({ name: 'Coach', partNumber: 1, partCount: 3, splitOf: null, splitOfPassNumber: null })} selected={false} onOpen={() => undefined} />);
+    expect(screen.queryByText(/^from pass/)).not.toBeInTheDocument();
+  });
+
+  it('shows no part label on a video that was not split', { tags: ['full'] }, () => {
+    render(<BatchCard card={makeCard({ name: 'Coach', partNumber: null, partCount: null, splitOf: null })} selected={false} onOpen={() => undefined} />);
+    expect(screen.queryByText(/^Part \d+ of \d+$/)).not.toBeInTheDocument();
+  });
+
   it('says when a queued batch will start', { tags: ['full'] }, () => {
     const { rerender } = render(<BatchCard card={makeCard({ status: 'queued', queuePosition: 0 })} selected={false} onOpen={() => undefined} />);
     expect(screen.getByText('Next')).toBeInTheDocument();

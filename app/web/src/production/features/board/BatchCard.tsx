@@ -21,6 +21,11 @@ export interface BatchCardProps {
   picking?: Picking;
 }
 
+/** The part label of a card from a split video, such as "Part 2 of 3"; null for a video that was not split. */
+export function partLabel(card: Card): string | null {
+  return card.partCount ? `Part ${card.partNumber} of ${card.partCount}` : null;
+}
+
 /** The last export status as the board words it: the record's own status, capitalised. */
 function exportStatus(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
@@ -84,7 +89,14 @@ export function BatchCard({ card, selected, onOpen, picking }: BatchCardProps) {
       <Picture passId={card.passId} />
       <span className="flex min-w-0 flex-col gap-2 p-3.5">
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span title={card.folder} className="truncate text-body font-semibold">{lastSegment(card.folder)}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span title={card.folder} className="truncate text-body font-semibold">{lastSegment(card.folder)}</span>
+            {partLabel(card) ? (
+              // a later part is a solid pill, so it stands out from the main card; part 1 is plain text
+              <span data-part-pill={card.partNumber && card.partNumber > 1 ? 'true' : undefined} className={`shrink-0 text-caption font-semibold ${card.partNumber && card.partNumber > 1 ? 'rounded-full bg-primary px-2 py-0.5 text-on-accent' : 'text-text-2'}`}>{partLabel(card)}</span>
+            ) : null}
+            {card.splitOfPassNumber ? <span className="min-w-0 truncate text-caption text-text-3">from pass {card.splitOfPassNumber}</span> : null}
+          </span>
           <span className="truncate text-caption text-text-2">{card.name} · {card.pipelineName ?? 'Own steps'} · {card.pipeline.length} {card.pipeline.length === 1 ? 'stage' : 'stages'}</span>
         </span>
         <StageStrip segments={stageSegments(card)} />

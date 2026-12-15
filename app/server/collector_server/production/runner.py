@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from .models import Batch, Pass
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .final_copy import fetch_file, final_video_path
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
-from .pieces import VideoData
+from .pieces import Piece, PiecesData, VideoData
 from .registry import StageRegistry
 from .repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.shared.pipeline import PipelineSource
@@ -166,6 +167,25 @@ def _cut_index(plan: list) -> int | None:
     return max((index for index, (_, stage, _) in enumerate(plan) if not getattr(stage, "export", False) and "video" in getattr(stage, "transitions", {}).values()), default=None)
 
 
+def _part_overrides(overrides: dict) -> dict:
+    """A part card's choices: this card's, except those that were for one run only (a send again, a chosen version, a rollback,
+    picks, and a Post-iz choice)."""
+    kept = {}
+    for stage, setting in overrides.items():
+        if stage == ROLLBACK or "picks" in setting:
+            continue
+        setting = {name: value for name, value in setting.items() if name not in _ONE_RUN and not (stage == "postiz_export" and name == "choice")}
+        if setting:
+            kept[stage] = setting
+    return kept
+
+
+def _card_settings(stage, settings, part_number: int | None):  # noqa: ANN001
+    """The settings this card runs a stage with. A stage that keeps a section for later parts picks it here; others use their settings as they are."""
+    chooser = getattr(stage, "settings_for_part", None)
+    return chooser(settings, part_number) if chooser is not None else settings
+
+
 class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
@@ -218,7 +238,7 @@ class PassRunner:
             ctx = StageContext(claimed.folder or batch.input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if bound else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if bound else None, files=files, cache_root=cut_versions.store_root(self._final_root if bound else root), cache_scope=worker.id if bound else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
-                             overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"))
+                             overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number)
             copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if bound else None
             video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
@@ -427,6 +447,60 @@ class PassRunner:
         self._passes.update(pass_id, stages=stages)
         return data
 
+    def _sync_part_cards(self, card: Pass, steps: list[StageStep], ctx: StageContext, stages: list[dict], index: int, parts: list[list[Piece]] | None) -> None:
+        """Makes the cards of a split: one for each part after the first, each starting after the limit-length stage (at index) with its own
+        part as that stage's output, so the earlier stages are not run again. The card keeps part 1. A split that runs again replaces its part
+        cards in place, and a part card that is running keeps the split it started with. Parts that no longer exist are removed.
+        A run that does not split removes the part cards and the labels."""
+        if parts and card.split_of is not None:
+            raise StageError("This part is longer than the limit now, so it would split again. Run the first card of the split to split the video again")
+        existing = {child.part_number: child for child in self._passes.children(card.id)}
+        if not parts and not existing and card.part_count is None:
+            return  # a video that was never split: nothing to do
+        batch = self._batches.get(card.batch_id)
+        if batch is None:
+            raise StageError("The batch no longer exists")
+        count = len(parts) if parts else 1
+        root, files = batch.output_root, ctx.files
+        disk = ctx.scan_worker.id if ctx.scan_worker is not None else LOCAL_ID
+        if card.split_of is None:  # a part card keeps its "Part N of T" label and its link, whatever this run splits into
+            self._passes.update(card.id, part_number=1 if parts else None, part_count=count if parts else None)
+        for number, child in sorted(existing.items()):
+            if parts and 2 <= number <= count:
+                continue  # still a part: refreshed below
+            output_dir, _ = output_paths(batch, child.id, child.number)
+            if child.status == "running":
+                ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
+                continue
+            self._passes.delete(child.id)
+            self._discard(root, output_dir, files, disk)
+        if not parts:
+            return
+        now = self._now()
+        overrides = _part_overrides(self._passes.get(card.id).overrides)
+        steps_used = [step.model_dump() for step in steps]
+        for number in range(2, count + 1):
+            data = PiecesData(items=parts[number - 1])
+            rows = copy.deepcopy(stages)
+            rows[-1].update(output=data.model_dump(mode="json"), video=None)  # the limit stage's output is this part
+            fields = dict(stage_index=index + 1, stage_key="", stages=rows, resume_at=index + 1, steps_used=steps_used, overrides=overrides,
+                          pipeline_id=card.pipeline_id, split_of=card.id, part_number=number, part_count=count,
+                          output=None, error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], started_at=None, finished_at=None,
+                          waiting_worker=None, status="queued" if batch.auto_run else "held")
+            child = existing.get(number)
+            if child is None:
+                child = self._passes.create(batch.id, now, overrides, run_id=card.run_id, folder=card.folder, status=fields["status"])
+                child = self._passes.update(child.id, **fields)
+            else:
+                kept = None if child.status == "running" else self._passes.update(child.id, only_if_status=child.status, **fields)
+                if kept is None:
+                    ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
+                    continue
+                child = kept
+            output_dir, work_dir = output_paths(batch, child.id, child.number)
+            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{child.id}", files=files)  # its own result folder, which its run will keep
+        ctx.log(f"Made {count - 1} part card{'s' if count > 2 else ''} for the other parts of the split")
+
     def _execute(self, current: Pass, steps: list[StageStep], ctx: StageContext, resume: int = 0, copier: Callable[[VideoData], VideoData] | None = None) -> VideoData:
         errors = validate_pipeline(self._registry, steps)
         if errors:
@@ -472,6 +546,7 @@ class PassRunner:
                 continue
             if self._passes.get(current.id) is None or self._passes.get(current.id).status != "running":
                 raise _Cancelled()  # paused, stopped or deleted: no more stages
+            settings = _card_settings(stage, settings, current.part_number)  # a part card's own section of the stage's settings
             if (not resume or index > resume) and isinstance(data, VideoData) and getattr(stage, "holds_for_approval", lambda _: False)(settings):  # a run from a stage holds at a later stage, not at the one it starts from
                 raise _Held(data, stage.title)
             if getattr(stage, "export", False) and isinstance(data, VideoData):
@@ -500,6 +575,10 @@ class PassRunner:
                 self._passes.update(current.id, stages=stages)
                 raise
             details = self._details(step.key, before, data, settings, ctx)
+            parts = None
+            if step.key == "limit_length" and isinstance(data, PiecesData) and data.parts:
+                parts = data.parts if len(data.parts) > 1 else None  # more than one part: parts 2 onward become cards of their own
+                data = PiecesData(items=data.items)  # this card is part 1, so the stages after it see only part 1
             if isinstance(data, VideoData):
                 data = self._keep_video(data, ctx.work_dir, ctx.output_dir, index, ctx.files)
             if index == cut and isinstance(data, VideoData):
@@ -508,6 +587,8 @@ class PassRunner:
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
                               fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))
             self._passes.update(current.id, stages=stages)
+            if step.key == "limit_length":
+                self._sync_part_cards(current, steps, ctx, stages, index, parts)  # a split makes the part cards; a run that does not split removes them
             if step.key == "postiz_export":
                 self._clear_postiz_choice(current.id)  # the post or skip choice was for this run only
             ctx.log(f"{stage.title} done")

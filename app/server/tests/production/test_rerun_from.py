@@ -459,6 +459,91 @@ def test_a_stale_post_iz_choice_is_cleared_when_the_card_is_run_from_a_stage(rep
 # ---- earlier cuts, kept for a rollback by reposting one of them
 
 
+class Limit(FakeStage):
+    """Stands in for the limit-length stage: the video passes through, so only its place in the steps matters here."""
+
+    def __init__(self):
+        super().__init__("limit_length", "Limit length", {"video": "video"})
+
+
+@pytest.fixture
+def split_listing(db, tmp_path):
+    """A card through Make, Limit length and Post-iz, approved with no queued record, and its part 2 card: approved, with a queued
+    record in Postiz group g1 on the same two posts."""
+    from collector_server.production.export_repository import ExportRepository
+
+    make, limit, post = Make(), Limit(), Post()
+    post.key, post.fail = "postiz_export", False
+    client = FakeClient()
+    e = _environment(db, tmp_path, [make, limit, post], ["make", "limit_length", "postiz_export"], postiz=lambda: client)
+    e.make, e.post, e.client = make, post, client
+    assert e.run().status == "approved"
+    e.exports = ExportRepository(e.passes.db, lambda: NOW)
+    e.part = e.passes.create(e.card.batch_id, NOW, {}, run_id=e.passes.get(e.card.id).run_id, status="approved")
+    e.passes.update(e.part.id, split_of=e.card.id, part_number=2, part_count=2)
+    e.exports.update(e.exports.start(e.part.id, "abc", "caption"), status="queued", queue_id="q2", group_id="g1", media_id="m1",
+                     post_ids=[{"id": "p1", "integration": "c1"}, {"id": "p2", "integration": "c2"}])
+    return e
+
+
+def test_a_run_through_the_limit_stage_asks_to_confirm_when_a_part_card_has_a_queued_post(split_listing):
+    with pytest.raises(StateError, match="replaces the video on London Parkour and Studio queued in Postiz"):
+        split_listing.service.rerun_from(split_listing.card.id, 1)
+    assert split_listing.passes.get(split_listing.card.id).status == "approved"
+    assert split_listing.service.rerun_from(split_listing.card.id, 1, confirm=True).status == "queued"
+
+
+def test_a_run_through_the_limit_stage_is_refused_while_a_part_card_is_running(split_listing):
+    split_listing.passes.update(split_listing.part.id, status="running")
+    with pytest.raises(StateError, match="A part card of this card is running. Stop it first"):
+        split_listing.service.rerun_from(split_listing.card.id, 1, confirm=True)
+    assert split_listing.passes.get(split_listing.card.id).status == "approved"
+
+
+class DetectStub(FakeStage):
+    """Stands in for Detect action: the cut-point path only checks that the step is there, so it passes the video through."""
+
+    def __init__(self):
+        super().__init__("detect_action", "Detect action", {"video": "video"})
+
+
+@pytest.fixture
+def cut_listing(db, tmp_path):
+    """A split card through Make, Detect action, Limit length and Post-iz, stopped so a cut change needs no finish confirm, with its
+    part 2 card queued in Postiz group g1 on the same two posts."""
+    from collector_server.production.export_repository import ExportRepository
+
+    make, detect, limit, post = Make(), DetectStub(), Limit(), Post()
+    post.key, post.fail = "postiz_export", False
+    client = FakeClient()
+    e = _environment(db, tmp_path, [make, detect, limit, post], ["make", "detect_action", "limit_length", "postiz_export"],
+                     postiz=lambda: client)
+    e.make, e.post, e.client = make, post, client
+    assert e.run().status == "approved"
+    e.passes.update(e.card.id, status="stopped")
+    e.exports = ExportRepository(e.passes.db, lambda: NOW)
+    e.part = e.passes.create(e.card.batch_id, NOW, {}, run_id=e.passes.get(e.card.id).run_id, status="queued")
+    e.passes.update(e.part.id, split_of=e.card.id, part_number=2, part_count=2)
+    e.exports.update(e.exports.start(e.part.id, "abc", "caption"), status="queued", queue_id="q2", group_id="g1", media_id="m1",
+                     post_ids=[{"id": "p1", "integration": "c1"}, {"id": "p2", "integration": "c2"}])
+    return e
+
+
+def test_a_cut_change_on_a_split_card_is_refused_while_a_part_card_is_running(cut_listing):
+    cut_listing.passes.update(cut_listing.part.id, status="running")
+    with pytest.raises(StateError, match="A part card of this card is running. Stop it first"):
+        cut_listing.service.resend_cuts(cut_listing.card.id, None, confirm=True)
+    assert cut_listing.passes.get(cut_listing.card.id).status == "stopped"
+    assert cut_listing.passes.get(cut_listing.part.id).status == "running"
+
+
+def test_a_cut_change_on_a_split_card_with_a_queued_part_post_asks_to_confirm(cut_listing):
+    with pytest.raises(StateError, match="replaces the video on London Parkour and Studio queued in Postiz"):
+        cut_listing.service.resend_cuts(cut_listing.card.id, None)
+    assert cut_listing.passes.get(cut_listing.card.id).status == "stopped"
+    assert cut_listing.service.resend_cuts(cut_listing.card.id, None, confirm=True).status == "queued"
+
+
 def _output_dir(env):
     card = env.passes.get(env.card.id)
     return output_paths(env.batches.get(card.batch_id), card.id, card.number)[0]

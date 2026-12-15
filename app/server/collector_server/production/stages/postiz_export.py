@@ -36,6 +36,11 @@ class PostizSettings(CamelModel):
     source_pattern: str = Field(DEFAULT_FOLDER_REGEX, max_length=200, title="Folder regex", description="Matches the card's folder inside the scan folder, with / between folders. Each named part, such as (?P<session_date>\\d{4}-\\d{2}-\\d{2}), becomes a caption tag. Name and date are built in and cannot be used. The default matches the default collection folders, such as 2026-11-20_Fri-class.")
     approval: Literal["auto", "manual"] = Field("auto", title="Approval", description="Auto approves the card and posts as soon as it reaches this stage. Manual keeps the card in Review, and approving it posts.")
     post_type: Literal["schedule", "draft"] = Field("schedule", title="Post type", description="Schedule puts the post in the next free slot of the Postiz pipeline. Draft saves it for you to schedule in Postiz.")
+    overflow_pipeline_id: str | None = Field(None, max_length=100, title="Overflow pipeline", description="The Postiz pipeline for part 2 onward of a split video. Those parts block until one is set, and never use the main pipeline. Part 1 and unsplit clips use the main pipeline.", json_schema_extra={"widget": "postiz_pipeline"})
+    overflow_channels: list[ChannelChoice] = Field([], max_length=20, title="Overflow channels", description="The channels of the overflow pipeline, with their options. They come from the overflow pipeline.", json_schema_extra={"widget": "postiz_channels"})
+    overflow_caption: str = Field("{{name}}", max_length=2000, title="Overflow caption", description="The caption for part 2 onward. Uses the same tags as the caption.")
+    overflow_approval: Literal["auto", "manual"] = Field("auto", title="Overflow approval", description="Set separately for each part card. Auto posts a part as soon as it reaches this stage. Manual holds that part in Review until you approve it.")
+    overflow_post_type: Literal["schedule", "draft"] = Field("schedule", title="Overflow post type", description="Schedule puts the post in the next free slot of the overflow pipeline. Draft saves it for you to schedule in Postiz.")
     choice: str | None = Field(None, json_schema_extra={"hidden": True})  # set from the blocked card, not by hand
     caption_override: str | None = Field(None, max_length=2000, json_schema_extra={"hidden": True})  # the caption edited for one card
 
@@ -51,6 +56,16 @@ class PostizSettings(CamelModel):
             if name in _BUILT_IN:
                 raise ValueError(f"{name} is built in. Pick another name for that part of the folder regex")
         return value
+
+
+def for_part(settings: PostizSettings, part_number: int | None) -> PostizSettings:
+    """The settings a card posts with. Part 1 and unsplit clips use the main section; part 2 onward use the overflow section, which always queues."""
+    if part_number is None or part_number < 2:
+        return settings
+    return settings.model_copy(update={
+        "mode": "upload_and_queue", "pipeline_id": settings.overflow_pipeline_id, "channels": settings.overflow_channels, "caption": settings.overflow_caption,
+        "approval": settings.overflow_approval, "post_type": settings.overflow_post_type,
+    })
 
 
 def caption_labels(template: str, labels: dict[str, str], source_pattern: str, source_path: str) -> dict[str, str]:
@@ -152,12 +167,20 @@ class PostizExport:
     export = True  # an export stage comes after every other stage that must be last, and a pipeline may hold only one
 
     @staticmethod
+    def settings_for_part(settings: PostizSettings, part_number: int | None) -> PostizSettings:
+        """The card's own settings: the overflow section for part 2 onward. The runner uses these for the approval hold and the run."""
+        return for_part(settings, part_number)
+
+    @staticmethod
     def holds_for_approval(settings: PostizSettings) -> bool:
         """Manual: the runner stops the card in Review before this stage, and approving the card runs it."""
         return settings.approval == "manual"
 
     def run(self, data: VideoData, settings: PostizSettings, ctx: StageContext) -> VideoData:
         postiz, exports = ctx.postiz(), ctx.exports
+        settings = for_part(settings, ctx.part_number)
+        if ctx.part_number is not None and ctx.part_number >= 2 and not settings.pipeline_id:
+            raise BlockedError(f"Part {ctx.part_number} needs an overflow pipeline. Choose one under Overflow pipeline in the Post-iz settings, then run again. Nothing was sent to the main pipeline", [])
         if postiz is None or exports is None:
             raise StageError("Postiz is not set up. Add the address and key in Settings")
         sha = _sha256(_file(data))

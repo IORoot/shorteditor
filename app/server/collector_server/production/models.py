@@ -77,6 +77,9 @@ class Pass(CamelModel):
     pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
     waiting_worker: str | None = None  # the SSH worker a queued card is waiting for, while that worker cannot be reached
+    split_of: int | None = None  # a part card made by a split: the card it was split from (its part 1)
+    part_number: int | None = None  # of a split video: this card's part, counting from 1; None for a video that was not split
+    part_count: int | None = None  # of a split video: how many parts there are
     error: str | None = None
     output: VideoData | None = None
     created_at: str
@@ -228,6 +231,10 @@ class BatchCard(CamelModel):
     changed: list[bool] = []  # per stage: its settings or cut-point choice changed since its last run
     last_export: ExportRecord | None = None  # the card's newest Postiz record, for the board's Posted badge
     has_previous_cut: bool = False  # the card keeps a previous cut to roll back to
+    split_of: int | None = None  # a part card: the pass id of the card it was split from
+    split_of_pass_number: int | None = None  # a part card: the pass number of the card it was split from, shown as "from pass N"
+    part_number: int | None = None  # of a split video: this card's part, from 1
+    part_count: int | None = None  # of a split video: the number of parts
 
 
 class BatchDetail(CamelModel):

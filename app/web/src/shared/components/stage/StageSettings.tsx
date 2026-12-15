@@ -34,6 +34,9 @@ const sentence = (choice: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/** The pipeline each channels field follows: the overflow section has its own pipeline and channels. */
+const CHANNELS_PIPELINE: Record<string, string> = { channels: 'pipelineId', overflowChannels: 'overflowPipelineId' };
+
 /** Short fields (numbers, one-line text, lists) share a row two across; everything else takes the full width. */
 const isShort = (field: Field): boolean => field.kind === 'number' || field.kind === 'integer' || field.kind === 'list' || (field.kind === 'text' && !field.multiline);
 
@@ -193,7 +196,7 @@ function renderField(field: Field, step: StageStep, drafts: Record<string, strin
     return <PostizPipelineField key={field.name} label={field.label} help={field.help} value={(value as string | null | undefined) ?? null} onChange={(next) => onValue(field, next)} />;
   }
   if (field.kind === 'widget' && field.widget === 'postiz_channels') {
-    return <PostizChannelsField key={field.name} label={field.label} help={field.help} value={(value ?? field.defaultValue ?? []) as ChannelChoice[]} pipelineId={(step.settings.pipelineId as string | null | undefined) ?? null} onChange={(next) => onValue(field, next)} />;
+    return <PostizChannelsField key={field.name} label={field.label} help={field.help} value={(value ?? field.defaultValue ?? []) as ChannelChoice[]} pipelineId={(step.settings[CHANNELS_PIPELINE[field.name] ?? 'pipelineId'] as string | null | undefined) ?? null} onChange={(next) => onValue(field, next)} />;
   }
   if (field.kind === 'widget' && field.widget === 'color') {
     return <ColorField key={field.name} field={field} value={String(value ?? field.defaultValue ?? '#000000')} draft={drafts[field.name]} error={problems[field.name]} onText={(text) => onText(field, text)} />;

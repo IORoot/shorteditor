@@ -50,7 +50,7 @@ def test_summary_falls_back_to_the_stage_default_and_dashes_when_the_stage_is_ab
     bare = [StageStep(key=k) for k in ["scan_folder", "order_clips", "limit_length", "join_pieces", "render_output"]]
     make(service, "A", bare)
     row = service.list()[0]
-    assert (row.max_seconds, row.max_size_mb) == (900, 150)
+    assert (row.max_seconds, row.max_size_mb) == (600, 150)  # the schema default; a bare stored step runs at the legacy 900 s
     no_limit = [s for s in service.template() if s.key != "limit_length"]
     make(service, "B", no_limit)
     assert service.list()[1].max_seconds is None

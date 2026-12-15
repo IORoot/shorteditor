@@ -798,12 +798,27 @@ class ProductionService:
             raise StateError("This card has no Detect action stage")
         return step
 
+    def _part_cards_need_confirm(self, parts: list[Pass], steps: list[StageStep]) -> str | None:
+        """Call with the lock held. A run that makes the split again changes the part cards: refused while one is running, and the message
+        when a queued part card has a Postiz record that would be replaced. None when no part card needs a confirm."""
+        if any(part.status == "running" for part in parts):
+            raise StateError("A part card of this card is running. Stop it first")
+        return next((msg for part in parts if (msg := self._replace_needs_confirm(part, part.steps_used or steps, 0))), None)
+
     def _run_again_with_cuts(self, card: Pass, step: str, confirm: bool, **setting) -> Pass:  # noqa: ANN003
-        """Call with the lock held. The whole card runs again; Detect action reads the choice from the version store or the one-time resend."""
+        """Call with the lock held. The whole card runs again; Detect action reads the choice from the version store or the one-time resend.
+        The run makes the split again, so it gets the same part-card guards as a run through the limit stage."""
         if card.status not in self._CUTS_CHANGEABLE:
             raise StateError(f"A {card.status} card cannot change its cut points now")
         if card.status in ("review", "approved") and not confirm:
             raise StateError("This card is finished. Send confirm to run it again with different cut points")
+        batch = self._need_batch(card.batch_id)
+        steps = card.steps_used or self._steps_now(batch)
+        parts = self._passes.children(card.id)
+        if parts and any(s.enabled and s.key == "limit_length" for s in steps):
+            needs = self._part_cards_need_confirm(parts, steps)
+            if needs and not confirm:
+                raise StateError(needs)
         overrides = {**card.overrides, step: {**card.overrides.get(step, {}), **setting}} if setting else card.overrides
         updated = self._passes.update(card.id, only_if_status=card.status, status="queued", overrides=overrides, resume_at=None, **_FRESH)
         if updated is None:
@@ -926,6 +941,11 @@ class ProductionService:
             if not points.allowed[stage_index]:
                 raise StateError(points.reasons[stage_index])
             needs = self._replace_needs_confirm(card, steps, stage_index)
+            parts = self._passes.children(card.id)
+            limit = next((i for i, s in enumerate(active) if s.key == "limit_length"), None)
+            if parts and limit is not None and stage_index <= limit:  # a run through the limit stage makes the split again, so the part cards change too
+                part_needs = self._part_cards_need_confirm(parts, steps)  # always checked, so a running part card is refused even when the card asks too
+                needs = needs or part_needs
             if needs and not confirm:
                 raise StateError(needs)
             # the export record stays: the Post-iz stage decides from the newest record whether to replace, upload or post
@@ -1133,8 +1153,17 @@ class ProductionService:
         elif action == "delete":
             if status == "running":
                 raise StateError("A running card cannot be deleted. Stop it first")
+            parts = self._passes.children(card.id)
+            if any(part.status == "running" for part in parts):
+                raise StateError("A part card of this card is running. Stop it first")
+            for part in parts:  # the part cards of a split go with the card they were split from
+                self._clear_output(part)
+                self._passes.delete(part.id)
             self._clear_output(card)
             self._passes.delete(card.id)
+            if card.split_of is not None and (original := self._passes.get(card.split_of)) is not None:
+                # one part of the split is gone, so its first card is no longer labelled as part 1 of a whole split
+                self._passes.update(original.id, part_number=None, part_count=None)
             if card.folder:  # the watch forgets the folder, so one made there again is picked up
                 self._batches.unmark_seen(card.batch_id, card.folder)
             return "Deleted"
@@ -1197,6 +1226,13 @@ class ProductionService:
             return bool(archived_cuts(output_paths(batch, card.id, card.number)[0], self._files_for(batch)))
         return False
 
+    def _split_origin_number(self, card: Pass) -> int | None:
+        """The pass number of the card a part card was split from, or None for a card that was not split from another."""
+        if card.split_of is None:
+            return None
+        origin = self._passes.get(card.split_of)
+        return origin.number if origin is not None else None
+
     def cards(self) -> list[BatchCard]:
         """Every card of every batch's newest run, for the board."""
         waiting = [p.id for p in self._passes.queued()]
@@ -1224,6 +1260,8 @@ class ProductionService:
                     blocked_reason=latest.blocked_reason, blocked_choices=latest.blocked_choices, blocked_items=latest.blocked_items, error=latest.error, output=latest.output,
                     can_resume_from=points.allowed, start_reasons=points.reasons, changed=points.changed, last_export=self._exports.for_card(latest.id),
                     has_previous_cut=self._keeps_previous_cut(batch, latest, bound),
+                    split_of=latest.split_of, part_number=latest.part_number, part_count=latest.part_count,
+                    split_of_pass_number=self._split_origin_number(latest),
                 ))
         return cards
 

@@ -282,3 +282,67 @@ def test_join_rejects_unreasonable_canvas_sizes(fields):
 @pytest.mark.full
 def test_join_accepts_a_4k_canvas():
     assert JOIN.settings_model(width=2160, height=3840).height == 3840
+
+
+def split_lengths(data):
+    return [round(sum(piece.length for piece in part), 3) for part in data.parts]
+
+
+def test_split_cuts_over_limit_into_parts_that_fit_in_order(tmp_path):
+    data = limit(pieces(40, 40, 25), tmp_path, max_seconds=60, choice="split", min_remainder_seconds=0)
+    assert split_lengths(data) == [60, 45]
+    assert data.items == data.parts[0]
+    assert [(p.clip, p.start, p.end) for p in data.parts[0]] == [("/x/0.mp4", 0, None), ("/x/1.mp4", 0, 20)]
+    assert [(p.clip, p.start, p.end) for p in data.parts[1]] == [("/x/1.mp4", 20, None), ("/x/2.mp4", 0, None)]
+
+
+def test_split_keeps_a_remainder_at_or_above_the_minimum_as_its_own_part(tmp_path):
+    data = limit(pieces(60, 20), tmp_path, max_seconds=60, choice="split", min_remainder_seconds=20)
+    assert split_lengths(data) == [60, 20]
+
+
+def test_split_drops_a_remainder_under_the_minimum_and_logs_it(tmp_path):
+    log = []
+    data = LIMIT.run(pieces(60, 20), LIMIT.settings_model(max_seconds=60, choice="split", min_remainder_seconds=30), make_ctx(tmp_path, log=log))
+    assert split_lengths(data) == [60] and data.total == 60
+    assert any("Dropped 20.0 s" in line for line in log)
+
+
+def test_split_three_or_more_parts_with_a_dropped_remainder(tmp_path):
+    data = limit(pieces(100, 100), tmp_path, max_seconds=60, choice="split", min_remainder_seconds=30)
+    assert split_lengths(data) == [60, 60, 60]
+    assert [(p.clip, p.start, p.end) for p in data.parts[1]] == [("/x/0.mp4", 60, None), ("/x/1.mp4", 0, 20)]
+    assert [(p.clip, p.start, p.end) for p in data.parts[2]] == [("/x/1.mp4", 20, 80)]
+
+
+def test_split_four_parts_keeps_a_long_enough_last_part(tmp_path):
+    data = limit(pieces(70, 70, 70), tmp_path, max_seconds=60, choice="split", min_remainder_seconds=30)
+    assert split_lengths(data) == [60, 60, 60, 30]
+
+
+def test_split_under_the_limit_is_unchanged(tmp_path):
+    data = pieces(20, 30)
+    assert limit(data, tmp_path, max_seconds=60, choice="split") == data
+
+
+def test_split_is_the_default_for_new_stages_with_600_seconds_and_a_30_second_minimum():
+    from collector_server.pipeline.templates import defaults_from_schema
+
+    schema = LIMIT.settings_model.model_json_schema(by_alias=True)
+    assert defaults_from_schema(schema) == {"maxSeconds": 600.0, "choice": "split", "trimFrom": "end", "minRemainderSeconds": 30.0}
+
+
+def test_stored_settings_without_a_choice_still_ask_and_keep_900_seconds():
+    settings = LIMIT.settings_model()
+    assert (settings.max_seconds, settings.choice) == (900.0, None)
+
+
+def test_split_remainder_must_not_be_negative():
+    with pytest.raises(ValueError):
+        LIMIT.settings_model(min_remainder_seconds=-1)
+
+
+def test_split_parts_never_pass_the_limit_even_by_the_epsilon(tmp_path):
+    data = limit(pieces(60.0005, 10), tmp_path, max_seconds=60, choice="split", min_remainder_seconds=0)
+    assert all(sum(p.length for p in part) <= 60 for part in data.parts)
+    assert len(data.parts) == 2

@@ -61,6 +61,7 @@ class StageContext:
     files: Files = LOCAL_FILES  # the disk the batch's files are on: this computer's, or its worker's
     scan_worker: Worker | None = None  # the worker that holds the batch's clips: the scan reads its folders there. None reads this computer's disk
     source_path: str = ""  # the card's folder inside the batch's scan folder, with / between folders, for a stage's source pattern
+    part_number: int | None = None  # of a split video: this card's part, from 1; None for a video that was not split
 
 
 class ExportStore(Protocol):
