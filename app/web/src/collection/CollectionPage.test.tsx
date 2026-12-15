@@ -45,25 +45,13 @@ afterEach(() => {
 });
 
 describe('CollectionPage layout', () => {
-  it('puts the page title above the sidebar, in the header across the page', async () => {
-    mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' })]);
-    render(<CollectionPage />);
-    const heading = await screen.findByRole('heading', { level: 1, name: 'Collectors' });
-    const side = screen.getByRole('complementary', { name: 'Collectors' });
-    expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(side).not.toContainElement(heading);
-    expect(screen.getByRole('main')).not.toContainElement(heading);
-  });
-
-  it('keeps the title "Collectors" whichever collector is selected', async () => {
+  it('has no page heading, and the selected collector is marked in the sidebar', async () => {
     mockCollectors([makeCollector({ id: 1, name: 'Coach Saturdays' }), makeCollector({ id: 2, name: 'Class Tuesdays' })]);
     render(<CollectionPage />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Collectors' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /Coach Saturdays/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(await screen.findByRole('button', { name: /Class Tuesdays/ }));
     expect(await screen.findByRole('button', { name: /Class Tuesdays/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { level: 1, name: 'Collectors' })).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 });
 

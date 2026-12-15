@@ -49,11 +49,7 @@ export function PipelineList({ api, onOpen, onOpenStage, onNew }: PipelineListPr
 
   return (
     <main className="flex flex-1 flex-col gap-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-h1 font-bold tracking-[-0.6px]">Pipelines</h1>
-          <p className="text-small text-text-2">What happens to the clips. Production picks one for each folder.</p>
-        </div>
+      <div className="flex items-start justify-end gap-4">
         <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} onClick={onNew}>New pipeline</Button>
       </div>
       {action.error ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{action.error}</p> : null}

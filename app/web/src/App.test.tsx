@@ -40,12 +40,12 @@ describe('App sections', () => {
   it('switches to the Production board and back to Collection from the tabs', async () => {
     mockBoth();
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Production' }));
     expect(await screen.findByRole('complementary', { name: 'Batches' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
   });
 
   it('keeps one header that does not remount on a tab click', { tags: ['full'] }, async () => {
@@ -146,7 +146,7 @@ describe('App', () => {
       '/api/collectors/1/runs': () => jsonResponse([]),
     });
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
   });
@@ -187,7 +187,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(await screen.findByRole('heading', { name: 'Edit Collector' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('heading', { name: 'Collectors', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Collectors' })).toBeInTheDocument();
   });
 
   const plan = {
@@ -340,7 +340,7 @@ describe('Pipeline tab', () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Pipeline' }));
-    expect(await screen.findByRole('heading', { name: 'Pipelines', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'New pipeline' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pipeline' })).toHaveAttribute('aria-current', 'page');
   });
 });

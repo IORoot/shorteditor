@@ -33,16 +33,11 @@ describe('ProductionPage', () => {
     expect(sidebar().getByRole('button', { name: 'Camera A, Queued' })).toBeInTheDocument();
   });
 
-  it('puts the page title Production above the sidebar, and no batch name as a heading', async () => {
+  it('has no page heading, and the batch board is inside the main area', async () => {
     const cards = vi.fn().mockResolvedValue([makeCard({ name: 'A', batchId: 1 })]);
     page(apiOf(cards), 1);
-    const heading = await screen.findByRole('heading', { name: 'Production', level: 1 });
     expect(await within(screen.getByRole('main')).findByRole('region', { name: 'Batch' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Detail 1', level: 1 })).not.toBeInTheDocument();
-    const side = screen.getByRole('complementary', { name: 'Batches' });
-    expect(heading.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(side).not.toContainElement(heading);
-    expect(screen.getByRole('main')).not.toContainElement(heading);
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
   it('shows the first batch when the address names none', async () => {

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '../../../shared/components/shell/AppShell';
-import { PageTitle } from '../../../shared/components/shell/PageTitle';
 import { Button } from '../../../shared/components/ui/Button';
 import { useAction } from '../../../shared/hooks/useAction';
 import { useLoad } from '../../../shared/hooks/useLoad';
@@ -31,8 +30,6 @@ export interface ProductionPageProps {
   onManagePipelines?: () => void;
 }
 
-const PAGE_TITLE = 'Production';
-const PAGE_DESCRIPTION = 'Production turns a folder of clips into a batch of cards, and each card goes through the pipeline’s stages and waits for you in Review.';
 
 // Without the server's defaults the form still works: an empty output folder means "use the server's".
 const NO_DEFAULTS: Defaults = { outputRoot: '', workers: [] };
@@ -162,7 +159,6 @@ export function ProductionPage({ api, batchId, onSelect, browse = (path) => fsAp
     <>
       <AppShell
         sidebarLabel="Batches"
-        title={<PageTitle title={PAGE_TITLE} description={PAGE_DESCRIPTION} />}
         actions={<div ref={setActionsHost} className="contents" />}
         sidebar={
           <BatchSidebar

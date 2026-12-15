@@ -3,7 +3,6 @@ import { api } from './lib/api';
 import type { Collector, PlanResult, Run, ScheduleDraft } from './lib/types';
 import { useLoad } from '../shared/hooks/useLoad';
 import { AppShell } from '../shared/components/shell/AppShell';
-import { PageTitle } from '../shared/components/shell/PageTitle';
 import { Button } from '../shared/components/ui/Button';
 import { CollectorList } from './features/collectors/CollectorList';
 import { RunHistory } from './features/runs/RunHistory';
@@ -19,8 +18,6 @@ function draftFrom(collector: Collector): ScheduleDraft {
   return { enabled, kind, time, weekdays, dayOfMonth, cron, mode, pollSeconds, settleSeconds, maxFiles };
 }
 
-const PAGE_TITLE = 'Collectors';
-const PAGE_DESCRIPTION = 'A collector takes clips from a source folder, on a schedule or as they appear, and moves, copies or links them into the folders you set.';
 
 export interface CollectionPageProps {
   /** False while another section is on screen: the page stays mounted but stops refreshing. */
@@ -276,7 +273,6 @@ export function CollectionPage({ active = true }: CollectionPageProps) {
           }}
         />
       }
-      title={<PageTitle title={PAGE_TITLE} description={PAGE_DESCRIPTION} />}
       actions={
         selected ? (
           <CollectorActions
