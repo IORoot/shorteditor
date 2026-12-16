@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
+import { ConfirmDialog } from '../shared/components/ui/ConfirmDialog';
 import { type SettingsApi, type WorkerKeyState } from './lib/api';
 
 export interface WorkerKeyEditorProps {
@@ -15,6 +16,7 @@ export function WorkerKeyEditor({ workerName, workerId, state, keys, onChange }:
   const [pasted, setPasted] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const run = async (action: () => Promise<WorkerKeyState>) => {
     setBusy(true);
@@ -52,9 +54,23 @@ export function WorkerKeyEditor({ workerName, workerId, state, keys, onChange }:
       />
       <div className="flex gap-2">
         <Button variant="primary" disabled={busy || pasted.trim() === ''} onClick={save} aria-label={`Save key for ${workerName}`}>{state?.keySet ? 'Replace key' : 'Save key'}</Button>
-        {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => run(() => keys.removeWorkerKey(workerId))} aria-label={`Remove key for ${workerName}`}>Remove key</Button> : null}
+        {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => setRemoving(true)} aria-label={`Remove key for ${workerName}`}>Remove key</Button> : null}
       </div>
       {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}
+      {removing ? (
+        <ConfirmDialog
+          title={`Remove the key for ${workerName}?`}
+          body="The saved key is deleted. This worker cannot connect until a new key is saved."
+          confirmLabel="Remove key"
+          busy={busy}
+          error={null}
+          onConfirm={() => {
+            setRemoving(false);
+            void run(() => keys.removeWorkerKey(workerId));
+          }}
+          onClose={() => setRemoving(false)}
+        />
+      ) : null}
     </div>
   );
 }

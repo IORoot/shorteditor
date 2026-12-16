@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '../../../shared/components/ui/Button';
 import { FormField } from '../../../shared/components/ui/FormField';
 import type { BrowseResult } from '../../../shared/lib/types';
@@ -20,6 +21,8 @@ export interface EditBatchDialogProps {
   onSave: (patch: BatchUpdate, move?: BatchMove) => void;
   /** What a move would copy. Rejects with the server's message when the move is refused. */
   planMove: (move: BatchMove) => Promise<MovePlan>;
+  /** Asks to delete the batch. The dialog only starts the delete; the caller confirms it. Omit to hide the button. */
+  onDelete?: () => void;
   onClose: () => void;
 }
 
@@ -38,7 +41,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** Everything a batch is set up with: its name, input folder, pipeline, output folder, folder name, auto run, and its worker. */
-export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, error, onSave, planMove, onClose }: EditBatchDialogProps) {
+export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, error, onSave, planMove, onDelete, onClose }: EditBatchDialogProps) {
   const wasOnWorker = batch.mode === PROCESS_ON_WORKER_MODE;
   const onWorker = !notAWorker(batch.runOn);
   const workerChoices = defaults.workers.filter((worker) => !notAWorker(worker.id));
@@ -221,9 +224,12 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
         ) : null}
         <p className="text-caption text-text-3">The input folder and pipeline can change only while no card is waiting or running. The pipeline applies from the next run. {wasOnWorker ? 'The worker can change at any time: cards that start after you save use it, and part or resumed cards finish on the worker they started on.' : 'The worker changes only by a move, which copies the batch\u2019s files and asks you to confirm first.'} The output folder and folder name can change only before any card has a finished video.</p>
         {shownError ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{shownError}</p> : null}
-        <div className="flex justify-end gap-2.5">
-          <Button onClick={onClose}>Cancel</Button>
-          {planShown ? null : <Button variant="primary" type="submit" disabled={busy || checking || !valid}>{busy ? 'Saving…' : checking ? 'Checking…' : 'Save'}</Button>}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {onDelete && !planShown ? <Button type="button" variant="danger" icon={<Trash2 size={15} aria-hidden="true" />} disabled={busy} onClick={onDelete}>Delete batch</Button> : <span />}
+          <div className="flex justify-end gap-2.5">
+            <Button onClick={onClose}>Cancel</Button>
+            {planShown ? null : <Button variant="primary" type="submit" disabled={busy || checking || !valid}>{busy ? 'Saving…' : checking ? 'Checking…' : 'Save'}</Button>}
+          </div>
         </div>
       </form>
     </dialog>

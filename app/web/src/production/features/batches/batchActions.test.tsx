@@ -116,10 +116,13 @@ describe('BatchBoardPage actions', () => {
     const onDeleted = vi.fn();
     const api = apiWith([makeCard({ name: 'Coach', status: 'review', batchId: 1, passId: 11 })]);
     api.batchActions.mockResolvedValue({ results: [{ id: 1, ok: true, message: 'Deleted' }] });
+    api.batchDetail.mockResolvedValue({ batch: { id: 1, name: 'Coach', inputFolder: '/in', steps: [], runOn: 'any', outputRoot: '/out', folderTemplate: '{{name}}-{{id}}', createdAt: '', autoRun: false }, passes: [] });
     render(<BatchBoardPage api={api as unknown as Api} batchId={1} onDeleted={onDeleted} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit batch' })).getByRole('button', { name: 'Delete batch' }));
     expect(api.batchActions).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete batch' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: /Delete/ })).getByRole('button', { name: 'Delete batch' }));
     await waitFor(() => expect(onDeleted).toHaveBeenCalled());
     expect(api.batchActions).toHaveBeenCalledWith([1], 'delete');
   });

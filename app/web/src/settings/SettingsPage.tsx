@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
+import { ConfirmDialog } from '../shared/components/ui/ConfirmDialog';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type WorkersApi, workersApi } from '../shared/lib/workersApi';
@@ -22,6 +23,7 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
   const [modelDraft, setModelDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removingKey, setRemovingKey] = useState(false);
 
   useEffect(() => {
     api
@@ -58,8 +60,22 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
           <FormField label="OpenRouter API key" type="password" autoComplete="off" value={draft} onChange={(event) => setDraft(event.target.value)} helper="Paste a new key to replace the saved one." />
           <div className="flex gap-2">
             <Button variant="primary" disabled={busy || draft.trim() === ''} onClick={() => save(() => api.saveAiKey(draft), () => setDraft(''))}>Save key</Button>
-            {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => save(() => api.saveAiKey(''), () => setDraft(''))}>Remove key</Button> : null}
+            {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => setRemovingKey(true)}>Remove key</Button> : null}
           </div>
+          {removingKey ? (
+            <ConfirmDialog
+              title="Remove the OpenRouter key?"
+              body="The saved key is deleted. The Detect action stage cannot run until a new key is saved."
+              confirmLabel="Remove key"
+              busy={busy}
+              error={null}
+              onConfirm={() => {
+                setRemovingKey(false);
+                void save(() => api.saveAiKey(''), () => setDraft(''));
+              }}
+              onClose={() => setRemovingKey(false)}
+            />
+          ) : null}
           <FormField label="Model" autoComplete="off" value={modelDraft} onChange={(event) => setModelDraft(event.target.value)} helper={`The OpenRouter model that looks at the frames. Leave it empty to use ${DEFAULT_MODEL}.`} />
           <div className="flex gap-2">
             <Button variant="primary" disabled={busy || state === null || modelDraft.trim() === state.model} onClick={() => save(() => api.saveAiModel(modelDraft.trim() === DEFAULT_MODEL ? '' : modelDraft), () => undefined)}>Save model</Button>
