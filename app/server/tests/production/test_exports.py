@@ -186,3 +186,47 @@ def test_a_board_card_carries_its_newest_export_record(world, db):
     assert by_pass[sent.id]["lastExport"]["mediaId"] == "m1"
     assert by_pass[sent.id]["lastExport"]["status"] == "queued"
     assert by_pass[unsent.id]["lastExport"] is None
+
+
+def _run_card(world, run_id: int, folder: str):
+    return world.passes.create(world.batch.id, NOW, run_id=run_id, folder=folder)
+
+
+def test_a_card_of_the_same_run_is_never_replaced_but_an_earlier_run_is(db, world):
+    runs = RunRepository(db)
+    first_run = runs.create(world.batch.id, NOW)
+    second_run = runs.create(world.batch.id, NOW)
+    earlier = _run_card(world, first_run.id, "/in/sat-1")
+    same_run = _run_card(world, first_run.id, "/in/sat-1")
+    later = _run_card(world, second_run.id, "/in/sat-1")
+    world.exports.start(earlier.id, "abc", "")
+    assert world.exports.for_card(same_run.id) is None  # a second card of the same run posts as new
+    assert world.exports.for_card(later.id).card_id == earlier.id  # Run again replaces what the earlier run posted
+
+
+def test_forgetting_a_card_leaves_nothing_for_the_next_card_to_replace(db, world):
+    runs = RunRepository(db)
+    first_run = runs.create(world.batch.id, NOW)
+    second_run = runs.create(world.batch.id, NOW)
+    deleted = _run_card(world, first_run.id, "/in/sat-1")
+    world.exports.start(deleted.id, "abc", "")
+    world.exports.forget_card(deleted.id)
+    restarted = _run_card(world, second_run.id, "/in/sat-1")
+    assert world.exports.for_card(restarted.id) is None
+
+
+def test_run_again_keeps_the_record_of_a_card_its_run_removed(db, world):
+    runs = RunRepository(db)
+    first_run = runs.create(world.batch.id, NOW)
+    second_run = runs.create(world.batch.id, NOW)
+    old_card = _run_card(world, first_run.id, "/in/sat-1")
+    world.exports.start(old_card.id, "abc", "")
+    runs.delete_except(world.batch.id, second_run.id)  # Run again removes the older run's cards; their records stay
+    restarted = _run_card(world, second_run.id, "/in/sat-1")
+    assert world.exports.for_card(restarted.id).sha256 == "abc"
+
+
+def test_forget_batch_removes_every_record_of_the_batch(world):
+    world.exports.start(world.card.id, "abc", "")
+    world.exports.forget_batch(world.batch.id)
+    assert world.exports.for_card(world.card.id) is None

@@ -52,18 +52,28 @@ class ExportRepository:
         self._db.execute("DELETE FROM production_exports WHERE id = ?", (record_id,))
 
     def for_card(self, card_id: int, queued: bool = False) -> ExportRecord | None:
-        """The newest record of this card, or of an earlier card of the same batch and folder.
+        """The newest record of this card, or of an earlier run's card of the same batch and folder, which Run again starts from.
+        A record whose card was removed by Run again (its run was replaced) still matches; a card of the same run never does.
 
         queued: only the newest record that queued posts, the baseline a repost compares its cut against.
         """
         only_queued = " AND e.status = 'queued'" if queued else ""
         rows = self._db.query(
-            f"{_SELECT} WHERE (e.card_id = ? OR (e.batch_id, e.source_folder) = "
-            f"(SELECT c.batch_id, {_SOURCE} FROM production_cards c JOIN production_batches b ON b.id = c.batch_id WHERE c.id = ?)){only_queued} "
-            "ORDER BY e.id DESC LIMIT 1",
-            (card_id, card_id),
+            f"{_SELECT} WHERE (e.card_id = ? OR ((e.batch_id, e.source_folder) = "
+            f"(SELECT c.batch_id, {_SOURCE} FROM production_cards c JOIN production_batches b ON b.id = c.batch_id WHERE c.id = ?) "
+            "AND (e.card_id IS NULL OR e.card_id IN (SELECT o.id FROM production_cards o WHERE o.run_id IS NOT (SELECT r.run_id FROM production_cards r WHERE r.id = ?))))"
+            f"){only_queued} ORDER BY e.id DESC LIMIT 1",
+            (card_id, card_id, card_id),
         )
         return _record(rows[0]) if rows else None
+
+    def forget_card(self, card_id: int) -> None:
+        """A deleted card's records go with it: the next card for its folder posts as new, and Postiz keeps what was sent."""
+        self._db.execute("DELETE FROM production_exports WHERE card_id = ?", (card_id,))
+
+    def forget_batch(self, batch_id: int) -> None:
+        """A deleted batch's records go with it, for the same reason as a card's."""
+        self._db.execute("DELETE FROM production_exports WHERE batch_id = ?", (batch_id,))
 
     def mark_checked(self, card_id: int) -> None:
         """The user looked in Postiz after an unclear try: the next try may go ahead."""

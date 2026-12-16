@@ -1279,6 +1279,8 @@ class ProductionService:
                 self._clear_output(part)
                 self._passes.delete(part.id)
             self._clear_output(card)
+            for gone in [*parts, card]:
+                self._exports.forget_card(gone.id)  # a deleted card's Postiz records go with it: Postiz keeps its posts
             self._passes.delete(card.id)
             if card.split_of is not None and (original := self._passes.get(card.split_of)) is not None:
                 # one part of the split is gone, so its first card is no longer labelled as part 1 of a whole split
@@ -1308,6 +1310,7 @@ class ProductionService:
                     raise StateError("A batch that is waiting or running cannot be deleted. Wait for it to finish, then delete it")
             folders = [folder for batch_id in batch_ids for folder in self._output_folders(batch_id)]  # with the disk each is on, read before the rows go
             for batch_id in batch_ids:
+                self._exports.forget_batch(batch_id)  # Postiz keeps its posts; the app forgets them
                 self._batches.delete(batch_id)
                 if self._proxies is not None:
                     self._proxies.remove_batch(batch_id)
