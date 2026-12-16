@@ -131,7 +131,8 @@ class JobQueue:
         for running in stale:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
-            ran_on = running.worker_id if batch is not None and batch.run_on == FALLBACK else None
+            process = batch is not None and is_process_on_worker(batch)
+            ran_on = (running.worker_id or None) if process else None  # Run on may have been switched since it started
             if batch is not None and self._copies_to(batch, ran_on):  # its copies are in its scratch folder on the worker; the NAS folders are left alone
                 work_folder = running.work_folder or self._scratch_root  # where it started, whatever Settings says now
                 root, card_folder = scratch_paths(batch, running.id, work_folder)
@@ -142,7 +143,7 @@ class JobQueue:
                         remove_or_owe(self._cleanups, disk, root, folder, self._files_on(disk), batch.id)
             elif batch is not None:  # the dead run's half-made files, on the disk the batch uses
                 output_dir, work_dir = output_paths(batch, running.id, running.number)
-                disk = self._disk_of(batch.run_on)
+                disk = LOCAL_ID if process else self._disk_of(batch.run_on)  # a process_on_worker batch's folders are on the NAS
                 for folder in (work_dir, output_dir):  # a worker that is away is owed the cleanup, done when it answers
                     remove_or_owe(self._cleanups, disk, batch.output_root, folder, self._files_on(disk), batch.id)
         return len(stale)
@@ -172,13 +173,14 @@ class JobQueue:
 
     @staticmethod
     def _copies_to(batch: Batch, worker_id: str | None) -> bool:
-        """Whether a card of this batch on this worker is copied to it. A Fallback order card on This computer is not: the batch's folders are already there."""
-        return is_process_on_worker(batch) and not (batch.run_on == FALLBACK and worker_id == LOCAL_ID)
+        """Whether a card of this batch on this worker is copied to it. A card on This computer is not: the batch's folders are already there."""
+        return is_process_on_worker(batch) and worker_id != LOCAL_ID
 
     @staticmethod
     def _pinned(waiting: Pass, batch: Batch) -> str | None:
-        """The worker a Fallback order card has to go back to: a part's clips, or the results of a resumed card's earlier stages, are there."""
-        if batch.run_on != FALLBACK or not (waiting.split_of is not None or waiting.resume_at):
+        """The worker a process-on-worker or Fallback order card has to go back to, whatever Run on says now: a part's clips, or the
+        results of a resumed card's earlier stages, are there."""
+        if not (is_process_on_worker(batch) or batch.run_on == FALLBACK) or not (waiting.split_of is not None or waiting.resume_at):
             return None
         return waiting.worker_id or None
 

@@ -26,6 +26,8 @@ export interface BatchSettingsFieldsProps {
   runOnLocked?: boolean;
   /** Hides the process-on-worker switch: the batch's mode changes only through a move. */
   modeLocked?: boolean;
+  /** An existing process-on-worker batch: offers the SSH workers, Fallback order and Any worker. */
+  switchable?: boolean;
   /** Names the output folder for a move, which the dialog explains. */
   outputLabel?: string;
   outputPlaceholder?: string;
@@ -34,8 +36,9 @@ export interface BatchSettingsFieldsProps {
 }
 
 /** What every batch in the form shares: its pipeline, where it runs and where the result goes. */
-export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '', runOnLocked = false, modeLocked = false, outputLabel, outputPlaceholder, outputHint }: BatchSettingsFieldsProps) {
+export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '', runOnLocked = false, modeLocked = false, switchable = false, outputLabel, outputPlaceholder, outputHint }: BatchSettingsFieldsProps) {
   const otherWorker = defaults.workers.find((worker) => worker.id !== 'local')?.id;
+  const workerChoices = switchable ? defaults.workers.filter((worker) => !notAWorker(worker.id)) : defaults.workers;
   return (
     <>
       {pipelines.length === 0 ? (
@@ -57,9 +60,10 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
       ) : (
         <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange(runOn === FALLBACK_ID ? { runOn, processOnWorker: true } : { runOn })}>
           {defaults.workers.length === 0 ? <option value="any">NAS disk</option> : null}
-          {value.processOnWorker && notAWorker(value.runOn) ? <option value={value.runOn}>Choose a worker</option> : null}
-          {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
-          {!modeLocked && otherWorker ? <option value={FALLBACK_ID}>{FALLBACK_LABEL}</option> : null}
+          {!switchable && value.processOnWorker && notAWorker(value.runOn) ? <option value={value.runOn}>Choose a worker</option> : null}
+          {workerChoices.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
+          {(switchable || !modeLocked) && (otherWorker || value.runOn === FALLBACK_ID) ? <option value={FALLBACK_ID}>{FALLBACK_LABEL}</option> : null}
+          {switchable ? <option value="any">Any worker</option> : null}
         </Select>
       )}
       {runOnLocked || modeLocked ? null : (

@@ -205,8 +205,9 @@ def renders_on_worker(batch: Batch) -> bool:
 
 
 def on_this_computer(batch: Batch, local: bool) -> Batch:
-    """A Fallback order batch running on This computer is an ordinary local batch: its folders are on this disk, so nothing is copied."""
-    if local and batch.run_on == FALLBACK:
+    """A process-on-worker batch's card running on This computer (the end of the fallback order) is an ordinary local card: its
+    folders are on this disk, so nothing is copied."""
+    if local and (batch.run_on == FALLBACK or is_process_on_worker(batch)):
         return batch.model_copy(update={"mode": NORMAL_MODE, "run_on": LOCAL_ID})
     return batch
 
@@ -586,7 +587,7 @@ class PassRunner:
         batch = self._batches.get(card.batch_id)
         if batch is None:
             raise StageError("The batch no longer exists")
-        batch = on_this_computer(batch, ctx.scan_worker is None)
+        batch = on_this_computer(batch, ctx.scan_worker is None)  # a process-on-worker run always has a scan_worker unless it is on this computer
         count = len(parts) if parts else 1
         files = ctx.files
         disk = ctx.scan_worker.id if ctx.scan_worker is not None else LOCAL_ID
