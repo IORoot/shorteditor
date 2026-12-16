@@ -15,7 +15,7 @@ WorkerId = Annotated[str, Path(min_length=1, max_length=80)]
 
 
 class WorkerOrder(CamelModel):
-    ids: list[str] = Field(max_length=50)  # every SSH worker, in the order "any" tries them
+    ids: list[str] = Field(max_length=50)  # every SSH worker in order; This computer may follow them
 
 
 def build_worker_router(store: WorkerStore, checker: WorkerChecker) -> APIRouter:
@@ -29,6 +29,10 @@ def build_worker_router(store: WorkerStore, checker: WorkerChecker) -> APIRouter
     @router.post("/workers", response_model=WorkerRecord, status_code=201)
     def add_worker(body: WorkerSettings) -> WorkerRecord:
         return guarded(lambda: store.add(body))
+
+    @router.get("/workers/order", response_model=WorkerOrder)
+    def fallback_order() -> WorkerOrder:
+        return WorkerOrder(ids=store.fallback_order())
 
     @router.put("/workers/order", response_model=list[WorkerRecord])  # before /workers/{worker_id}, so "order" is not read as an id
     def reorder(body: WorkerOrder) -> list[WorkerRecord]:

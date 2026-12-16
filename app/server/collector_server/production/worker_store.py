@@ -139,8 +139,15 @@ class WorkerStore:
             raise StateError(f"{LOCAL_NAME} is always listed and cannot be removed")
         self._db.execute("DELETE FROM production_workers WHERE id = ?", (worker_id,))
 
+    def fallback_order(self) -> list[str]:
+        """The app-wide fallback order: the SSH workers in their listed order, then This computer, which is always last."""
+        return [record.id for record in self.list() if record.kind == "ssh"] + [LOCAL_ID]
+
     def reorder(self, worker_ids: list[str]) -> list[WorkerRecord]:
-        """Sets the order "any" tries the SSH workers in. The list must name each SSH worker exactly once."""
+        """Sets the order of the SSH workers, used by "any" and by the fallback order. The list must name each SSH worker exactly once.
+        This computer may be listed last, as fallback_order() returns it."""
+        if worker_ids[-1:] == [LOCAL_ID]:
+            worker_ids = worker_ids[:-1]
         ssh_ids = [record.id for record in self.list() if record.kind == "ssh"]
         if len(set(worker_ids)) != len(worker_ids) or sorted(worker_ids) != sorted(ssh_ids):
             raise InvalidInputError("List every SSH worker once, in the order to try them")

@@ -51,8 +51,16 @@ describe('WorkersSection', () => {
     const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, mac, spare]) }));
     const items = await within(region).findAllByRole('listitem');
     expect(items.map((item) => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Mac'), expect.stringContaining('Spare')]));
-    expect(items[1]).toHaveTextContent('lan.example');
-    expect(items[1]).toHaveTextContent('tailnet.example');
+    expect(items[0]).toHaveTextContent('lan.example');
+    expect(items[0]).toHaveTextContent('tailnet.example');
+  });
+
+  it('pins This computer at the bottom of the fallback order, with no way to move it', async () => {
+    const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, mac, spare]) }));
+    const items = await within(region).findAllByRole('listitem');
+    expect(items.map((item) => item.querySelector('span')?.textContent)).toEqual(['Mac', 'Spare', 'This computer']);
+    expect(within(region).queryByRole('button', { name: 'Move This computer up' })).toBeNull();
+    expect(within(region).getByRole('button', { name: 'Move Spare down' })).toBeDisabled();
   });
 
   it('shows the address that last worked', async () => {

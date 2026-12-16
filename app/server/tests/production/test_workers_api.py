@@ -195,3 +195,17 @@ def test_the_worker_a_card_runs_on_carries_its_saved_work_folder(db):
     store.update(record.id, WorkerSettings(name="Mac", addresses=["up.example"], ssh_user="andy", work_folder="/Volumes/Other"))
     assert started.work_folder == "/Volumes/Fast"  # a card that is running keeps the worker it started with
     assert build(store.get(record.id)).work_folder == "/Volumes/Other"
+
+
+def test_the_fallback_order_is_read_and_saved_with_this_computer_last(client):
+    mac, spare = add(client)["id"], add(client, name="Spare")["id"]
+    assert client.get(f"{WORKERS}/order").json() == {"ids": [mac, spare, "local"]}
+
+    assert client.put(f"{WORKERS}/order", json={"ids": [spare, mac, "local"]}).status_code == 200  # what was read can be saved back
+    third = add(client, name="Third")["id"]  # a worker added later goes to the end, above This computer
+    assert client.get(f"{WORKERS}/order").json() == {"ids": [spare, mac, third, "local"]}
+
+
+def test_this_computer_cannot_be_moved_from_the_end_of_the_fallback_order(client):
+    mac = add(client)["id"]
+    assert client.put(f"{WORKERS}/order", json={"ids": ["local", mac]}).status_code == 422

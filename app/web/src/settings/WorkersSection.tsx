@@ -99,6 +99,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
   };
 
   const sshWorkers = (list ?? []).filter((worker) => worker.kind === 'ssh');
+  const fallbackOrder = [...sshWorkers, ...(list ?? []).filter((worker) => worker.kind === 'local')];  // This computer is always last
   const startEditing = (worker: WorkerRecord | null) => {
     setError(null);
     setEditing(worker ? worker.id : 'new');
@@ -153,13 +154,13 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
   );
 
   return (
-    <SectionCard title="Workers" description="The computers that run the FFmpeg work. This computer is always here. An SSH worker is tried in the order listed when a batch runs on any worker.">
+    <SectionCard title="Workers" description="The computers that run the FFmpeg work. This is the fallback order. This computer is always here, and always last. SSH workers are also tried in this order when a batch runs on any worker.">
       <div className="flex flex-col gap-3">
         {list === null && !loadError ? <p className="text-small text-text-2">Checking…</p> : null}
         {loadError ? <p className="text-small text-text-3">Could not read the workers</p> : null}
         {list ? (
           <ul className="flex flex-col gap-2">
-            {list.map((worker) => {
+            {fallbackOrder.map((worker) => {
               const check = checks[worker.id];
               const position = sshWorkers.findIndex((item) => item.id === worker.id);
               return (
@@ -175,7 +176,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
                         <Button variant="danger" disabled={busy} onClick={() => run(() => workers.removeWorker(worker.id))} aria-label={`Remove ${worker.name}`}>Remove</Button>
                       </span>
                     ) : (
-                      <span className="text-caption text-text-3">Always listed</span>
+                      <span className="text-caption text-text-3">Always last</span>
                     )}
                   </div>
                   {worker.kind === 'ssh' ? (
