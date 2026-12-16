@@ -75,12 +75,12 @@ export function PostizSection({ api }: PostizSectionProps) {
           {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => setRemovingKey(true)}>Remove Postiz key</Button> : null}
           <Button disabled={busy || state === null || !state.url || !state.keySet || Object.keys(changes).length > 0} onClick={() => run(async () => setFound(await api.testPostiz()))}>Test connection</Button>
         </div>
-        <div className="flex flex-col gap-2 rounded-xl bg-fill-2 p-4">
+        <div className="flex flex-col gap-2">
           <p className="text-small text-text-2">
             {posted === null ? 'Checking the posted videos…' : `The app remembers ${posted} posted ${posted === 1 ? 'video' : 'videos'}. Postiz keeps its posts either way.`}
           </p>
           <div>
-            <Button variant="ghost" disabled={busy || !posted} onClick={() => setForgetting(true)}>Forget posted videos</Button>
+            <Button variant="secondary" disabled={busy || !posted} onClick={() => setForgetting(true)}>Forget posted videos</Button>
           </div>
         </div>
         {forgetting ? (
