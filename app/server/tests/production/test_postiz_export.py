@@ -726,3 +726,13 @@ def test_the_queued_baseline_skips_a_newer_upload_only_record(env):
     env.exports.update(newer, status="uploaded")
     assert env.exports.for_card(env.card.id).id == newer
     assert env.exports.for_card(env.card.id, queued=True).id == queued.id
+
+
+def test_part_and_parts_tags_render_the_part_number_and_the_total():
+    labels = {**LABELS, "part": "2", "parts": "3"}
+    assert render_caption("PART {{part}} of the video! ({{part}}/{{parts}})", labels) == "PART 2 of the video! (2/3)"
+
+
+def test_part_and_parts_are_built_in_names_a_folder_pattern_cannot_reuse():
+    with pytest.raises(ValueError, match="built in"):
+        STAGE.settings_model(source_pattern=r"(?P<part>\d+)$")
