@@ -1,5 +1,6 @@
 from collector_server.production.picture_cache import PictureCache
 import os
+import shutil
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -90,7 +91,7 @@ class Post(FakeStage):
         self.seen, self.fail = [], True
 
     def run(self, data, settings, ctx):
-        self.seen.append(data.path)
+        self.seen.append(data.nas_path or data.path)  # the real export reads the NAS copy first
         if self.fail:
             raise StageError("Postiz said no")
         return data
@@ -209,6 +210,25 @@ def test_a_card_whose_intermediate_files_were_left_behind_reruns_into_the_batch_
 def test_a_card_that_is_not_finished_cannot_run_from_a_stage(env):
     with pytest.raises(StateError, match="queued card"):
         env.service.rerun_from(env.card.id, 1)
+
+
+def test_a_post_stage_run_posts_from_the_nas_copy_when_the_result_folder_is_gone(env, tmp_path):
+    failed = env.run()
+    assert failed.status == "failed"
+    nas_copy = tmp_path / "nas-final.mp4"
+    nas_copy.write_bytes(b"video")
+    stages = [row.model_dump(mode="json") for row in failed.stages]
+    video = stages[0]["output"]
+    video["nas_path"] = str(nas_copy)  # the video was copied to the NAS before the post stage ran
+    stages[0]["video"] = video
+    env.passes.update(env.card.id, stages=stages)
+    shutil.rmtree(os.path.dirname(video["path"]))  # a blocked worker card loses its result folder
+    assert env.service.cards()[0].can_resume_from == [True, True]
+    env.post.fail = False
+    assert env.service.rerun_from(env.card.id, 1).status == "queued"
+    done = env.run()
+    assert done.status == "approved" and done.error is None
+    assert env.make.runs == 1 and env.post.seen[-1] == str(nas_copy)
 
 
 def test_a_card_from_before_stages_kept_their_video_uses_its_result(env):
