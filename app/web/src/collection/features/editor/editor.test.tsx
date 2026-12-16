@@ -37,6 +37,15 @@ describe('FolderField', () => {
 });
 
 describe('SourceSection', () => {
+  it('offers Fallback order for a worker source and saves it', async () => {
+    const onChange = vi.fn();
+    const workers = { list: vi.fn().mockResolvedValue([{ id: 'ssh-mac', name: 'Mac', kind: 'ssh' }]) };
+    render(<SourceSection config={makeConfig({ sourceType: 'worker', workerId: '' })} onChange={onChange} onBrowseInput={() => undefined} workers={workers as never} />);
+    expect(await screen.findByRole('option', { name: 'Fallback order' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Worker'), { target: { value: 'fallback' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ workerId: 'fallback' }));
+  });
+
   it('offers the Settings workers for a worker source and saves the chosen one', { tags: ['full'] }, async () => {
     const onChange = vi.fn();
     const workers = { list: vi.fn().mockResolvedValue([{ id: 'local', name: 'This computer', kind: 'local' }, { id: 'ssh-mac', name: 'Mac', kind: 'ssh' }, { id: 'ssh-2', name: 'Spare', kind: 'ssh' }]) };

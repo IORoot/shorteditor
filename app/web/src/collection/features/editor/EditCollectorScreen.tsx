@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { browseLabel } from '../../lib/browseLabel';
-import { workersApi } from '../../../shared/lib/workersApi';
+import { FALLBACK_ID, workersApi } from '../../../shared/lib/workersApi';
 import type { Collector, CollectorConfig, PlanResult, ScheduleDraft } from '../../lib/types';
 import { draftFrom } from '../../lib/scheduleDraft';
 import { useLoad } from '../../../shared/hooks/useLoad';
@@ -60,14 +60,14 @@ export function EditCollectorScreen({ collector, onCancel, onSaved, onDelete, he
 
   const isWorker = config.sourceType === 'worker';
   // A worker source's folders, input and output, are paths on the worker, so both pickers browse it.
-  const browse = (path?: string) => (isWorker ? api.browseWorker(config.workerId, path) : api.browse(path));
+  const browse = (path?: string) => (isWorker && config.workerId !== FALLBACK_ID ? api.browseWorker(config.workerId, path) : api.browse(path));
   const [workerName, setWorkerName] = useState<string | null>(null);
   useEffect(() => {
     if (!isWorker) return;
     workersApi.list().then((all) => setWorkerName(all.find((worker) => worker.id === config.workerId)?.name ?? null), () => setWorkerName(null));
   }, [isWorker, config.workerId]);
   // Until the name arrives, the worker's id still says it is a remote machine.
-  const location = browseLabel(isWorker ? (workerName ?? config.workerId) : null);
+  const location = browseLabel(isWorker && config.workerId !== FALLBACK_ID ? (workerName ?? config.workerId) : null);
   const choose = (path: string) => {
     setConfig(picker === 'input' ? { ...config, inputFolder: path } : { ...config, outputFolder: path });
     setPicker(null);

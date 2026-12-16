@@ -109,4 +109,18 @@ describe('PassFlow', () => {
     expect(screen.getByText('Own steps')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Own steps' })).toBeNull();
   });
+
+  const order = () => within(screen.getByRole('list', { name: 'Stages' })).getAllByRole('listitem').map((item) => /Copying (back from|to) worker|Scan folder|Order clips|Render|Post-iz/.exec(item.textContent ?? '')?.[0]);
+
+  it('puts the copy cards before the first stage that works on the clips and after the render stage', () => {
+    const card = makeCard({ status: 'queued', pipeline: ['Scan folder', 'Order clips', 'Render', 'Post-iz'], pipelineKeys: ['scan_folder', 'order_clips', 'render_output', 'postiz_export'] });
+    render(<PassFlow card={card} pass={undefined} now={0} copyCards />);
+    expect(order()).toEqual(['Scan folder', 'Copying to worker', 'Order clips', 'Render', 'Copying back from worker', 'Post-iz']);
+  });
+
+  it('shows no copy cards unless asked for', () => {
+    const card = makeCard({ status: 'queued', pipeline: ['Scan folder', 'Render'], pipelineKeys: ['scan_folder', 'render_output'] });
+    render(<PassFlow card={card} pass={undefined} now={0} />);
+    expect(order()).toEqual(['Scan folder', 'Render']);
+  });
 });

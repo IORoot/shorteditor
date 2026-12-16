@@ -288,3 +288,29 @@ def test_a_normal_worker_batch_still_keeps_its_files_on_the_worker(env):
     steps = [StageStep(key=k) for k in JOIN]
     normal = env.batches.create("Normal", str(env.inbox), None, steps, env.worker.id, str(env.out), NOW)
     assert files_on_worker(normal) is True and renders_on_worker(normal) is True
+
+
+def remote_commands(fake_ssh):  # noqa: F811
+    return [" ".join(call) for call in fake_ssh.calls()]
+
+
+@requires_ffmpeg
+def test_a_card_copies_and_renders_in_its_workers_work_folder(env, fake_ssh, tmp_path):  # noqa: F811
+    two_clips(env)
+    env.worker.work_folder = str(tmp_path / "fast disk")
+    queued = env.queue(settings=SMALL)
+    done = env.run(queued)
+
+    assert done.status == "review" and done.error is None
+    assert done.work_folder == str(tmp_path / "fast disk")
+    assert any(f"{tmp_path}/fast disk/{queued.batch_id}/{queued.id}/input/a.mp4" in command for command in remote_commands(fake_ssh))
+    assert not env.card_scratch(done).exists()  # nothing went to the runner's own default
+    assert not (tmp_path / "fast disk" / str(queued.batch_id) / str(queued.id)).exists()  # removed after the copy back
+
+
+def test_a_card_on_a_worker_with_a_relative_work_folder_fails_and_copies_nothing(env, fake_ssh):  # noqa: F811
+    env.worker.work_folder = "scratch/here"
+    (env.inbox / "a.mp4").write_bytes(b"x")
+    failed = env.run(env.queue())
+    assert failed.status == "failed" and "starting with /" in failed.error
+    assert not any("input/a.mp4" in command for command in remote_commands(fake_ssh))

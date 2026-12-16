@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from .log_sink import LogSink
-from .models import Batch, Pass
+from .models import NORMAL_MODE, Batch, Pass
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .final_copy import fetch_file, final_video_path
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
@@ -30,7 +30,7 @@ from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
-from collector_server.shared.worker import LocalWorker, Worker, WorkerUnreachable
+from collector_server.shared.worker import FALLBACK, LocalWorker, Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 _FFMPEG_BATCH = 50
@@ -204,6 +204,14 @@ def renders_on_worker(batch: Batch) -> bool:
     return _tied_to_worker(batch)
 
 
+def on_this_computer(batch: Batch, local: bool) -> Batch:
+    """A process-on-worker batch's card running on This computer (the end of the fallback order) is an ordinary local card: its
+    folders are on this disk, so nothing is copied."""
+    if local and (batch.run_on == FALLBACK or is_process_on_worker(batch)):
+        return batch.model_copy(update={"mode": NORMAL_MODE, "run_on": LOCAL_ID})
+    return batch
+
+
 class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
@@ -212,7 +220,7 @@ class PassRunner:
                  worker_scratch: str = SCRATCH_ROOT) -> None:
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # part-written folders a disk that was away could not give up
         self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
-        self._worker_scratch = worker_scratch  # the folder on a worker where a process_on_worker card keeps its copies while it runs
+        self._worker_scratch = worker_scratch  # where a process_on_worker card keeps its copies on a worker with no work folder of its own
         self._batches, self._passes, self._logs, self._registry, self._pipelines, self._now = batches, passes, logs, registry, pipelines, now
         self._ai_key = ai_key  # read at the start of each pass, so a key saved in Settings is used by the next pass
         self._ai_model = ai_model
@@ -226,7 +234,7 @@ class PassRunner:
         fresh = {} if resume else {"output": None, "stage_index": 0, "stages": []}  # a resumed run keeps what the earlier stages made
         claimed = self._passes.update(
             pass_id, only_if_status="queued", status="running", started_at=self._now(), finished_at=None,
-            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, waiting_worker=None, **fresh,
+            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, waiting_worker=None, worker_id=worker.id, **fresh,
         )
         if claimed is None:
             return  # someone else took it, or it is not waiting any more
@@ -242,6 +250,7 @@ class PassRunner:
             batch = self._batches.get(claimed.batch_id)
             if batch is None:
                 raise StageError("The batch no longer exists")
+            batch = on_this_computer(batch, worker.id == LOCAL_ID)
             process = is_process_on_worker(batch)
             if process and claimed.split_of is not None and not resume:
                 raise StageError("This part has no finished stage to start from. Run the first card of the split again")
@@ -256,7 +265,8 @@ class PassRunner:
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             if process:  # the card works in its own scratch folder on the worker, laid out like a local batch's folders
-                root, card_folder = scratch_paths(batch, pass_id, self._worker_scratch)
+                claimed = self._start_in_work_folder(claimed, batch, worker, files)
+                root, card_folder = scratch_paths(batch, pass_id, claimed.work_folder)
                 work_batch = batch.model_copy(update={"output_root": card_folder})
             else:
                 root, work_batch = batch.output_root, batch
@@ -268,7 +278,7 @@ class PassRunner:
             made_dir = output_dir  # only now is the result folder this run's own
             input_folder = claimed.folder or batch.input_folder
             if process and claimed.split_of is not None:  # a part renders from its first card's clips, which stay on the worker until the last part ends
-                input_folder = posixpath.join(scratch_paths(batch, claimed.split_of, self._worker_scratch)[1], INPUT_FOLDER)
+                input_folder = posixpath.join(scratch_paths(batch, claimed.split_of, claimed.work_folder)[1], INPUT_FOLDER)
                 if not files.isdir(input_folder):
                     raise StageError("The clips of this video are no longer on the worker, so this part cannot run. Run the first card of the split again")
             elif process:  # the whole source clips go to the worker first; the pipeline reads only those copies
@@ -322,6 +332,24 @@ class PassRunner:
                 pipeline.flush()
                 ffmpeg.flush()
 
+    def _start_in_work_folder(self, card: Pass, batch: Batch, worker: Worker, files: Files) -> Pass:
+        """Records the work folder a process_on_worker card uses, when it starts, so a later change in Settings does not move it.
+        A part uses its first card's, where the clips it renders from are; a split made before cards recorded a folder used the default."""
+        if card.split_of is not None:
+            first = self._passes.get(card.split_of)
+            folder = (first.work_folder if first is not None else "") or self._worker_scratch
+        else:
+            folder = getattr(worker, "work_folder", None) or self._worker_scratch
+        if not posixpath.isabs(folder):
+            raise StageError(f"The worker's work folder must be a full path starting with /, not {folder}. Change it in Settings")
+        if card.split_of is None:  # a split run again in a new folder leaves its clips and part folders in the old one
+            for old in (card, *self._passes.children(card.id)):
+                previous = old.work_folder or self._worker_scratch
+                if previous != folder:
+                    root, card_folder = scratch_paths(batch, old.id, previous)
+                    remove_or_owe(self._cleanups, worker.id, root, card_folder, files, card.batch_id)
+        return self._passes.update(card.id, work_folder=folder)
+
     @staticmethod
     def _prepare(root: str, output_dir: str, work_dir: str, owner: str, files: Files = LOCAL_FILES, keep_output: bool = False) -> None:
         try:
@@ -362,11 +390,11 @@ class PassRunner:
             pipeline("Result not saved: the pass was changed while it ran")
         return saved is not None
 
-    def _card_folders(self, batch: Batch, card_id: int, number: int) -> tuple[str, str, str]:
+    def _card_folders(self, batch: Batch, card_id: int, number: int, work_folder: str) -> tuple[str, str, str]:
         """A card's folders: the root they are removed within, its result folder and its work folder. A process_on_worker card's are
         in its scratch folder on the worker, in the layout a local batch uses; any other card's are in the batch's output folder."""
         if is_process_on_worker(batch):
-            root, card_folder = scratch_paths(batch, card_id, self._worker_scratch)
+            root, card_folder = scratch_paths(batch, card_id, work_folder or self._worker_scratch)
             output_dir, work_dir = output_paths(batch.model_copy(update={"output_root": card_folder}), card_id, number)
             return root, output_dir, work_dir
         output_dir, work_dir = output_paths(batch, card_id, number)
@@ -386,7 +414,7 @@ class PassRunner:
                     if name != INPUT_FOLDER:
                         remove_or_owe(self._cleanups, disk, root, posixpath.join(card_folder, name), files, card.batch_id)
         else:
-            remove_or_owe(self._cleanups, disk, root, scratch_paths(batch, split_id, self._worker_scratch)[1], files, card.batch_id)
+            remove_or_owe(self._cleanups, disk, root, scratch_paths(batch, split_id, card.work_folder or self._worker_scratch)[1], files, card.batch_id)
         if card.split_of is not None:
             remove_or_owe(self._cleanups, disk, root, card_folder, files, card.batch_id)
 
@@ -559,6 +587,7 @@ class PassRunner:
         batch = self._batches.get(card.batch_id)
         if batch is None:
             raise StageError("The batch no longer exists")
+        batch = on_this_computer(batch, ctx.scan_worker is None)  # a process-on-worker run always has a scan_worker unless it is on this computer
         count = len(parts) if parts else 1
         files = ctx.files
         disk = ctx.scan_worker.id if ctx.scan_worker is not None else LOCAL_ID
@@ -567,7 +596,7 @@ class PassRunner:
         for number, child in sorted(existing.items()):
             if parts and 2 <= number <= count:
                 continue  # still a part: refreshed below
-            child_root, output_dir, _ = self._card_folders(batch, child.id, child.number)
+            child_root, output_dir, _ = self._card_folders(batch, child.id, child.number, child.work_folder)
             if child.status == "running":
                 ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                 continue
@@ -583,7 +612,7 @@ class PassRunner:
             rows = copy.deepcopy(stages)
             rows[-1].update(output=data.model_dump(mode="json"), video=None)  # the limit stage's output is this part
             fields = dict(stage_index=index + 1, stage_key="", stages=rows, resume_at=index + 1, steps_used=steps_used, overrides=overrides,
-                          pipeline_id=card.pipeline_id, split_of=card.id, part_number=number, part_count=count,
+                          pipeline_id=card.pipeline_id, split_of=card.id, worker_id=card.worker_id, work_folder=card.work_folder, part_number=number, part_count=count,
                           output=None, error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], started_at=None, finished_at=None,
                           waiting_worker=None, status="queued" if batch.auto_run else "held")
             child = existing.get(number)
@@ -596,7 +625,7 @@ class PassRunner:
                     ctx.log(f"Part {number} of this card is running, so it is left with its earlier split")
                     continue
                 child = kept
-            child_root, output_dir, work_dir = self._card_folders(batch, child.id, child.number)
+            child_root, output_dir, work_dir = self._card_folders(batch, child.id, child.number, child.work_folder)
             self._prepare(child_root, output_dir, work_dir, owner=f"{batch.id}:{child.id}", files=files)  # its own result folder, which its run will keep
         ctx.log(f"Made {count - 1} part card{'s' if count > 2 else ''} for the other parts of the split")
 

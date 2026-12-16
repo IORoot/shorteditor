@@ -86,6 +86,8 @@ class Database:
         for name, ddl in _NEW_COLUMNS.items():
             if name not in existing:
                 self._conn.execute(f"ALTER TABLE collectors ADD COLUMN {name} {ddl}")
+        if "worker_id" not in {row["name"] for row in self._conn.execute("PRAGMA table_info(runs)")}:
+            self._conn.execute("ALTER TABLE runs ADD COLUMN worker_id TEXT NOT NULL DEFAULT ''")
         self._conn.commit()
 
     @contextmanager

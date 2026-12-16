@@ -16,6 +16,7 @@ def _to_record(row: sqlite3.Row) -> RunRecord:
         status=row["status"],
         outcome=row["outcome"],
         can_undo=bool(row["can_undo"]),
+        worker_id=row["worker_id"],
     )
 
 
@@ -31,10 +32,11 @@ class RunRepository:
         status: str,
         outcome: str,
         can_undo: bool = False,
+        worker_id: str = "",
     ) -> RunRecord:
         cursor = self._db.execute(
-            "INSERT INTO runs (collector_id, started_at, trigger, status, outcome, can_undo) VALUES (?,?,?,?,?,?)",
-            (collector_id, started_at.isoformat(), trigger, status, outcome, int(can_undo)),
+            "INSERT INTO runs (collector_id, started_at, trigger, status, outcome, can_undo, worker_id) VALUES (?,?,?,?,?,?,?)",
+            (collector_id, started_at.isoformat(), trigger, status, outcome, int(can_undo), worker_id),
         )
         rows = self._db.query("SELECT * FROM runs WHERE id = ?", (cursor.lastrowid,))
         return _to_record(rows[0])

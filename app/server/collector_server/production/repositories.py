@@ -13,8 +13,9 @@ from .stage_api import StageStep
 _PASS_FIELDS = {
     "status", "stage_index", "stage_key", "blocked_reason", "blocked_choices",
     "overrides", "error", "output", "started_at", "finished_at", "steps_used", "blocked_items", "stages", "resume_at", "pipeline_id", "waiting_worker", "waiting_reason",
-    "split_of", "part_number", "part_count",
+    "split_of", "part_number", "part_count", "work_folder", "worker_id",
 }
+_NOTE = "batch"  # the log kind of a note about the card's batch
 _JSON_FIELDS = {"blocked_choices", "blocked_items", "overrides", "output", "steps_used", "stages"}
 
 
@@ -217,7 +218,7 @@ class PassRepository:
             steps_used=[StageStep(**step) for step in json.loads(row["steps_used"])],
             stages=[StageRun(**stage) for stage in json.loads(row["stages"])],
             resume_at=row["resume_at"], pipeline_id=row["pipeline_id"], waiting_worker=row["waiting_worker"], waiting_reason=row["waiting_reason"],
-            split_of=row["split_of"], part_number=row["part_number"], part_count=row["part_count"],
+            split_of=row["split_of"], part_number=row["part_number"], part_count=row["part_count"], work_folder=row["work_folder"], worker_id=row["worker_id"],
             error=row["error"], output=VideoData.model_validate_json(row["output"]) if row["output"] else None,
             created_at=row["created_at"], started_at=row["started_at"], finished_at=row["finished_at"],
         )
@@ -233,13 +234,18 @@ class LogRepository:
             "INSERT INTO production_logs (card_id, kind, at, text) VALUES (?, ?, ?, ?)", [(pass_id, kind, at, text) for at, text in rows]
         )
 
+    def add_note(self, pass_id: int, at: str, text: str) -> None:
+        """A line about the card's batch. It reads as part of the pipeline log, and stays when the card runs again."""
+        self._db.execute("INSERT INTO production_logs (card_id, kind, at, text) VALUES (?, ?, ?, ?)", (pass_id, _NOTE, at, text))
+
     def clear(self, pass_id: int) -> None:
-        self._db.execute("DELETE FROM production_logs WHERE card_id = ?", (pass_id,))
+        self._db.execute("DELETE FROM production_logs WHERE card_id = ? AND kind != ?", (pass_id, _NOTE))
 
     def for_pass(self, pass_id: int, kind: LogKind) -> list[str]:
         return [at_text[1] for at_text in self.entries(pass_id, kind)]
 
     def entries(self, pass_id: int, kind: LogKind) -> list[tuple[str, str]]:
         """(time, text) pairs in the order they were written."""
-        rows = self._db.query("SELECT at, text FROM production_logs WHERE card_id = ? AND kind = ? ORDER BY id", (pass_id, kind))
+        kinds = (kind, _NOTE if kind == "pipeline" else kind)
+        rows = self._db.query("SELECT at, text FROM production_logs WHERE card_id = ? AND kind IN (?, ?) ORDER BY id", (pass_id, *kinds))
         return [(row["at"], row["text"]) for row in rows]

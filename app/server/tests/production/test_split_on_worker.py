@@ -282,3 +282,57 @@ def test_a_restart_clears_the_copies_of_a_split_whose_part_was_running(queue_env
     (split / "input" / "clip.mp4").write_bytes(b"x")
     queue.recover()
     assert not split.exists()  # the copies the running part used are removed with it
+
+
+@requires_ffmpeg
+def test_parts_render_where_their_first_card_left_the_clips_after_the_work_folder_changes(env, tmp_path):
+    three_clips(env)
+    env.worker.work_folder = str(tmp_path / "old")
+    first = env.run(env.queue(settings=SPLIT))
+    env.worker.work_folder = str(tmp_path / "new")
+    second, third = [env.run(part) for part in env.passes.children(first.id)]
+
+    assert [card.status for card in (second, third)] == ["review", "review"]
+    assert [card.work_folder for card in (second, third)] == [str(tmp_path / "old")] * 2
+    assert not (tmp_path / "old" / str(first.batch_id) / str(first.id)).exists()  # gone with the last part
+    assert not (tmp_path / "new").exists()
+
+
+def test_a_restart_clears_copies_from_the_folder_the_card_started_in(queue_env, tmp_path):
+    build, add, runner, passes, ssh = queue_env
+    queue = build("ssh-1", scratch_root=str(tmp_path / "new"))
+    card = passes.get(add())
+    passes.update(card.id, status="running", work_folder=str(tmp_path / "old"))
+    copies = tmp_path / "old" / str(card.batch_id) / str(card.id)
+    claim_root(str(copies.parent))
+    (copies / "input").mkdir(parents=True)
+    queue.recover()
+    assert not copies.exists()
+
+
+@requires_ffmpeg
+def test_running_the_first_card_again_in_a_new_work_folder_removes_the_copies_in_the_old_one(env, tmp_path):
+    three_clips(env)
+    env.worker.work_folder = str(tmp_path / "old")
+    first = env.run(env.queue(settings=SPLIT))
+    second, third = env.passes.children(first.id)
+    env.worker.work_folder = str(tmp_path / "new")
+    env.passes.update(first.id, status="queued")
+    again = env.run(first)
+
+    assert again.status == "review" and again.error is None
+    old = tmp_path / "old" / str(first.batch_id)
+    assert [card.id for card in (first, second, third) if (old / str(card.id)).exists()] == []  # no copies are left behind
+    assert [env.run(part).status for part in env.passes.children(first.id)] == ["review", "review"]
+
+
+@requires_ffmpeg
+def test_parts_split_before_work_folders_existed_render_from_the_default_folder(env, tmp_path):
+    three_clips(env)
+    first = env.run(env.queue(settings=SPLIT))
+    for card in (first, *env.passes.children(first.id)):
+        env.passes.update(card.id, work_folder="")  # as the upgrade leaves a split made before it
+    env.worker.work_folder = str(tmp_path / "new")
+
+    assert [env.run(part).status for part in env.passes.children(first.id)] == ["review", "review"]
+    assert not split_folder(env, first).exists()

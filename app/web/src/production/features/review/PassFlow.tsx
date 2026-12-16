@@ -1,5 +1,5 @@
-import { ArrowDownUp, ChevronRight, Play, Clapperboard, Film, FolderSearch, Hand, LucideIcon, Pencil, ScanEye, Scissors, ListOrdered, Circle } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowDownUp, ChevronRight, Play, Clapperboard, Film, FolderSearch, Hand, LucideIcon, Pencil, ScanEye, Scissors, ListOrdered, Circle, Upload, Download } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { formatMegabytes } from '../../../shared/lib/format';
 import { clock, elapsed, span, timelineRows, type TimelineRow } from '../../lib/passDetail';
@@ -46,16 +46,45 @@ export interface PassFlowProps {
   onOpenPipeline?: (pipelineId: number) => void;
   /** Opens a stage's settings for this card. The stage title is a button only when this is given. */
   onOpenStage?: (stageKey: string, title: string) => void;
+  /** Adds the thin cards that show where clips are copied to a worker and the video back. */
+  copyCards?: boolean;
+}
+
+function Chevron() {
+  return (
+    <span aria-hidden="true" className="flex w-6 shrink-0 items-center justify-center self-center">
+      <ChevronRight size={18} className="text-text-3" />
+    </span>
+  );
+}
+
+/** A thin card in the pipeline that only shows where a copy happens: it is not a stage and runs nothing. */
+function CopyCard({ label, icon: Icon, chevron }: { label: string; icon: LucideIcon; chevron: boolean }) {
+  return (
+    <li className="flex shrink-0 items-stretch">
+      <div className="flex h-44 w-16 flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-text-3 px-1.5 text-center">
+        <Icon size={15} aria-hidden="true" className="shrink-0 text-text-3" />
+        <span className="text-caption font-semibold text-text-2">{label}</span>
+      </div>
+      {chevron ? <Chevron /> : null}
+    </li>
+  );
 }
 
 /** The pipeline of the card as a row of stage boxes joined by chevrons, with the failure reason above it when the pass failed. */
-export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCuts, busy = false, onOpenPipeline, onOpenStage }: PassFlowProps) {
+export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCuts, busy = false, onOpenPipeline, onOpenStage, copyCards = false }: PassFlowProps) {
   const rows = timelineRows(pass?.stages ?? [], card.pipeline);
   const failed = pass?.stages.find((stage) => stage.status === 'failed');
   const running = card.status === 'running';
   const taken = pass?.startedAt && (pass.finishedAt || running) ? elapsed(pass.startedAt, pass.finishedAt, now) : null;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const open = rows.find((row) => row.key === openKey) ?? null;
+  // a stage not reached yet has no key of its own: the card's pipeline gives it, in the same order
+  const stageKeys = rows.map((row, index) => (row.status === 'waiting' ? (card.pipelineKeys[index] ?? null) : row.key));
+  // the clips go to the worker before the first stage that works on them, and the video comes back after the render
+  const copyBefore = copyCards ? stageKeys.findIndex((key) => key !== 'scan_folder') : -1;
+  const render = stageKeys.lastIndexOf('render_output');
+  const copyAfter = copyCards ? (render >= 0 ? render : rows.length - 1) : -1;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -90,83 +119,82 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
             const Icon = ICON[row.key] ?? Circle;
             const isOpen = open === row;
             const video = row.details?.kind === 'video' ? row.details : null;
-            // a stage not reached yet has no key of its own: the card's pipeline gives it, in the same order
-            const stageKey = row.status === 'waiting' ? (card.pipelineKeys[index] ?? null) : row.key;
+            const stageKey = stageKeys[index];
             const rerendered = video?.attempts !== undefined && video.attempts > 1;
             // detect action has one button: it sends the clips to the model again, in place of running from that stage
             const resend = !!onResendCuts && row.key === 'detect_action' && row.status === 'done' && CUTS_CHANGEABLE.includes(card.status);
             return (
-              <li key={`${row.key}-${index}`} aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-stretch">
-                <div className={`flex h-44 min-w-0 flex-1 flex-col gap-2 overflow-y-auto rounded-[14px] px-3 py-3.5 ${row.status === 'running' ? 'border-2 border-accent bg-accent-soft' : 'bg-fill-2'} ${isOpen ? 'ring-2 ring-accent' : ''}`}>
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Icon size={15} aria-hidden="true" className="shrink-0" />
-                      <span className="truncate text-small font-semibold">{row.title}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
-                      {onPlayFrom && card.canResumeFrom[index] && !resend ? (
-                        <button
-                          type="button"
-                          aria-label={`Run again from ${row.title}`}
-                          title={`Run again from ${row.title}, keeping the video already made`}
-                          disabled={busy}
-                          onClick={() => onPlayFrom(index)}
-                          className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white disabled:bg-fill-2 disabled:text-text-3"
-                        >
-                          <Play size={12} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                      {resend ? (
-                        <button
-                          type="button"
-                          aria-label="Send every clip in this card to the model again"
-                          title="Send every clip in this card to the model again, as a new version"
-                          disabled={busy}
-                          onClick={() => { if (!NEEDS_CONFIRM.includes(card.status) || window.confirm(CONFIRM_ASK)) onResendCuts(null, NEEDS_CONFIRM.includes(card.status)); }}
-                          className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white disabled:bg-fill-2 disabled:text-text-3"
-                        >
-                          <Play size={12} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </span>
-                  </div>
-                  <span className="text-caption text-text-2 tabular-nums">{stageSummary(row, now)}</span>
-                  {video ? <span className="text-caption font-semibold tabular-nums">{formatMegabytes(video.sizeBytes)}</span> : null}
-                  {rerendered ? <span className="text-caption font-semibold text-text-2">Re-rendered once to fit the limit</span> : null}
-                  {row.details || (onOpenStage && stageKey) ? (
-                    <div className="mt-auto flex items-end justify-between gap-2 pt-1">
-                      {row.details ? (
-                        <button
-                          type="button"
-                          aria-expanded={isOpen}
-                          aria-controls="stage-details-panel"
-                          onClick={() => setOpenKey(isOpen ? null : row.key)}
-                          className="self-start text-caption font-semibold text-accent"
-                        >
-                          {isOpen ? 'Hide details' : 'Details'}
-                        </button>
-                      ) : <span />}
-                      {onOpenStage && stageKey ? (
-                        <button
-                          type="button"
-                          aria-label={`Settings for ${row.title}`}
-                          title={`Settings for ${row.title} on this card`}
-                          onClick={() => onOpenStage(stageKey, row.title)}
-                          className="ml-auto rounded-full bg-fill-3 px-2.5 py-0.5 text-caption font-semibold text-text-2 hover:bg-surface"
-                        >
-                          Settings
-                        </button>
-                      ) : null}
+              <Fragment key={`${row.key}-${index}`}>
+                {index === copyBefore ? <CopyCard label="Copying to worker" icon={Upload} chevron /> : null}
+                <li aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-stretch">
+                  <div className={`flex h-44 min-w-0 flex-1 flex-col gap-2 overflow-y-auto rounded-[14px] px-3 py-3.5 ${row.status === 'running' ? 'border-2 border-accent bg-accent-soft' : 'bg-fill-2'} ${isOpen ? 'ring-2 ring-accent' : ''}`}>
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Icon size={15} aria-hidden="true" className="shrink-0" />
+                        <span className="truncate text-small font-semibold">{row.title}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <StatusChip tone={CHIP[row.status].tone}>{CHIP[row.status].label}</StatusChip>
+                        {onPlayFrom && card.canResumeFrom[index] && !resend ? (
+                          <button
+                            type="button"
+                            aria-label={`Run again from ${row.title}`}
+                            title={`Run again from ${row.title}, keeping the video already made`}
+                            disabled={busy}
+                            onClick={() => onPlayFrom(index)}
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white disabled:bg-fill-2 disabled:text-text-3"
+                          >
+                            <Play size={12} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                        {resend ? (
+                          <button
+                            type="button"
+                            aria-label="Send every clip in this card to the model again"
+                            title="Send every clip in this card to the model again, as a new version"
+                            disabled={busy}
+                            onClick={() => { if (!NEEDS_CONFIRM.includes(card.status) || window.confirm(CONFIRM_ASK)) onResendCuts(null, NEEDS_CONFIRM.includes(card.status)); }}
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white disabled:bg-fill-2 disabled:text-text-3"
+                          >
+                            <Play size={12} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </span>
                     </div>
-                  ) : null}
-                </div>
-                {index < rows.length - 1 ? (
-                  <span aria-hidden="true" className="flex w-6 shrink-0 items-center justify-center self-center">
-                    <ChevronRight size={18} className="text-text-3" />
-                  </span>
-                ) : null}
-              </li>
+                    <span className="text-caption text-text-2 tabular-nums">{stageSummary(row, now)}</span>
+                    {video ? <span className="text-caption font-semibold tabular-nums">{formatMegabytes(video.sizeBytes)}</span> : null}
+                    {rerendered ? <span className="text-caption font-semibold text-text-2">Re-rendered once to fit the limit</span> : null}
+                    {row.details || (onOpenStage && stageKey) ? (
+                      <div className="mt-auto flex items-end justify-between gap-2 pt-1">
+                        {row.details ? (
+                          <button
+                            type="button"
+                            aria-expanded={isOpen}
+                            aria-controls="stage-details-panel"
+                            onClick={() => setOpenKey(isOpen ? null : row.key)}
+                            className="self-start text-caption font-semibold text-accent"
+                          >
+                            {isOpen ? 'Hide details' : 'Details'}
+                          </button>
+                        ) : <span />}
+                        {onOpenStage && stageKey ? (
+                          <button
+                            type="button"
+                            aria-label={`Settings for ${row.title}`}
+                            title={`Settings for ${row.title} on this card`}
+                            onClick={() => onOpenStage(stageKey, row.title)}
+                            className="ml-auto rounded-full bg-fill-3 px-2.5 py-0.5 text-caption font-semibold text-text-2 hover:bg-surface"
+                          >
+                            Settings
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                  {index < rows.length - 1 || index === copyAfter ? <Chevron /> : null}
+                </li>
+                {index === copyAfter ? <CopyCard label="Copying back from worker" icon={Download} chevron={index < rows.length - 1} /> : null}
+              </Fragment>
             );
           })}
         </ol>

@@ -31,6 +31,7 @@ from .service import ProductionService
 from .watch_repository import WatchRepository
 from .batch_watch import BatchWatcher
 from .watch_conversion import convert_watches
+from .process_on_worker import smallest_reservation
 from .worker_api import build_worker_router
 from .worker_check import WorkerChecker
 from .worker_store import StoredWorkers, WorkerRecord, WorkerStore
@@ -89,7 +90,7 @@ def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Calla
         if record.kind == "local":
             return LocalWorker(record.id)
         return SshWorker(record.id, addresses=record.addresses, user=record.ssh_user, port=record.port, ffmpeg_path=record.ffmpeg_path, ffprobe_path=record.ffprobe_path,
-                         key_text=lambda: ssh_key(record.id), known_hosts=known_hosts, trust_new_host_key=trust_new_host_keys,
+                         key_text=lambda: ssh_key(record.id), known_hosts=known_hosts, work_folder=record.work_folder, trust_new_host_key=trust_new_host_keys,
                          on_connected=lambda address: store.record_result(record.id, CHECK_OK, address=address),
                          on_unreachable=lambda reason: store.record_result(record.id, reason))
 
@@ -107,7 +108,8 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     cleanups = StoredCleanups(db)
     store = WorkerStore(db, now=_now)
     known_hosts = os.path.join(data_dir, "ssh_known_hosts") if data_dir else None
-    checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda worker_id: ssh_key(worker_id) is not None)
+    checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda worker_id: ssh_key(worker_id) is not None,
+                            room_needed=lambda worker_id: smallest_reservation(passes, batches, worker_id))
     workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
     queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups), workers, _now, cleanups=cleanups)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers, proxies=proxies, final_root=final_root)
@@ -120,5 +122,5 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
     router = build_router(service, watcher.check)
-    router.include_router(build_worker_router(store, checker))
+    router.include_router(build_worker_router(store, checker, service.worker_removed))
     return Production(router, queue, watcher, prepare)

@@ -6,8 +6,8 @@ import { WorkersSection } from './WorkersSection';
 const SECRET_HINT = 'Set SHORT_EDITOR_SECRET before pasting a key, so that the key can be stored encrypted';
 const PEM = '-----BEGIN OPENSSH PRIVATE KEY-----\nkey-body-marker\n-----END OPENSSH PRIVATE KEY-----';
 
-const thisComputer: WorkerRecord = { id: 'local', name: 'This computer', kind: 'local', addresses: [], sshUser: '', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, position: 0, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
-const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example', 'tailnet.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, position: 1, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
+const thisComputer: WorkerRecord = { id: 'local', name: 'This computer', kind: 'local', addresses: [], sshUser: '', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, workFolder: '/tmp/short-editor-process', position: 0, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
+const mac: WorkerRecord = { id: 'ssh-1', name: 'Mac', kind: 'ssh', addresses: ['lan.example', 'tailnet.example'], sshUser: 'andy', port: 22, ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, workFolder: '/tmp/short-editor-process', position: 1, lastAddress: null, lastCheckedAt: null, lastCheckResult: null };
 const spare: WorkerRecord = { ...mac, id: 'ssh-2', name: 'Spare', addresses: ['spare.example'], position: 2 };
 
 function workers(over: Record<string, unknown> = {}) {
@@ -51,8 +51,16 @@ describe('WorkersSection', () => {
     const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, mac, spare]) }));
     const items = await within(region).findAllByRole('listitem');
     expect(items.map((item) => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Mac'), expect.stringContaining('Spare')]));
-    expect(items[1]).toHaveTextContent('lan.example');
-    expect(items[1]).toHaveTextContent('tailnet.example');
+    expect(items[0]).toHaveTextContent('lan.example');
+    expect(items[0]).toHaveTextContent('tailnet.example');
+  });
+
+  it('pins This computer at the bottom of the fallback order, with no way to move it', async () => {
+    const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, mac, spare]) }));
+    const items = await within(region).findAllByRole('listitem');
+    expect(items.map((item) => item.querySelector('span')?.textContent)).toEqual(['Mac', 'Spare', 'This computer']);
+    expect(within(region).queryByRole('button', { name: 'Move This computer up' })).toBeNull();
+    expect(within(region).getByRole('button', { name: 'Move Spare down' })).toBeDisabled();
   });
 
   it('shows the address that last worked', async () => {
@@ -69,7 +77,7 @@ describe('WorkersSection', () => {
     fireEvent.click(within(region).getByRole('button', { name: 'Save worker' }));
     await waitFor(() => expect(workerApi.add).toHaveBeenCalledWith({
       name: 'Studio Mac', addresses: ['lan.example', 'tailnet.example'], sshUser: 'andy', port: 22,
-      ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2,
+      ffmpegPath: '/opt/homebrew/bin/ffmpeg', ffprobePath: '/opt/homebrew/bin/ffprobe', concurrency: 2, workFolder: '/tmp/short-editor-process',
     }));
   });
 
@@ -101,6 +109,20 @@ describe('WorkersSection', () => {
     const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, { ...mac, concurrency: 4 }]) }));
     fireEvent.click(await within(region).findByRole('button', { name: 'Edit Mac' }));
     expect(within(region).getByLabelText('Cards at once')).toHaveValue('4');
+  });
+
+  it('pre-fills the default work folder for a worker that has none saved', async () => {
+    const { region } = renderSection(workers({ list: vi.fn().mockResolvedValue([thisComputer, { ...mac, workFolder: '' }]) }));
+    fireEvent.click(await within(region).findByRole('button', { name: 'Edit Mac' }));
+    expect(within(region).getByLabelText('Work folder')).toHaveValue('/tmp/short-editor-process');
+  });
+
+  it('saves a custom work folder', async () => {
+    const { region, workerApi } = renderSection();
+    fireEvent.click(await within(region).findByRole('button', { name: 'Edit Mac' }));
+    fireEvent.change(within(region).getByLabelText('Work folder'), { target: { value: ' /Volumes/Fast/scratch ' } });
+    fireEvent.click(within(region).getByRole('button', { name: 'Save worker' }));
+    await waitFor(() => expect(workerApi.update).toHaveBeenCalledWith('ssh-1', expect.objectContaining({ workFolder: '/Volumes/Fast/scratch' })));
   });
 
   it('edits a worker and saves the change to it', async () => {

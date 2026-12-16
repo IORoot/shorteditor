@@ -4,6 +4,7 @@ import { useLoad } from '../../../shared/hooks/useLoad';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
 import { lastSegment } from '../../lib/board';
+import { plansWorkerCopies } from '../../lib/presets';
 import type { Range } from '../../lib/trims';
 import type { ActionName, BatchCard, ExportRecord, Pass } from '../../lib/types';
 import { ClipSegments } from './ClipSegments';
@@ -21,7 +22,7 @@ type Cuts = Record<string, Range[]>;
 const HISTORY_LIMIT = 100;
 
 export interface ReviewRouteProps {
-  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cuts' | 'cards' | 'approve' | 'rerunFrom' |'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'> & Partial<Pick<ProductionApi, 'openTimeline'>>;
+  api: Pick<ProductionApi, 'exportRecord' | 'queuedExport' | 'cuts' | 'cards' | 'approve' | 'rerunFrom' |'chooseCutVersion' | 'resendCuts' | 'runAgain' | 'runCard' | 'resolve' | 'outputUrl' | 'pipelines' | 'batchDetail' | 'passLog' | 'cardActions' | 'saveTrims' | 'resetTrims' | 'clipUrl' | 'stageSettings' | 'saveStageSettings' | 'resetStageSettings'> & Partial<Pick<ProductionApi, 'openTimeline' | 'defaults'>>;
   /** The card whose review page this is. */
   cardId: number;
   /** Goes back to the batch's board; null when the card is no longer there. */
@@ -70,6 +71,9 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
   const cuts = useLoad(async () => api.cuts(cardId), [cardId, card?.status]);
   // the batch gives the middle crumb, and the pass gives the stages, the timeline and the clips
   const live = usePassLive(api, card);
+  // the workers there are, which says whether Any worker or Fallback order can copy anywhere
+  const defaults = useLoad(async () => api.defaults?.(), []);
+  const workers = defaults.state.status === 'ready' ? (defaults.state.data?.workers ?? []) : [];
   // the stage whose settings modal is open on this card
   const [settingsFor, setSettingsFor] = useState<{ key: string; title: string } | null>(null);
   // a run or an approval the server refused until the user confirms the replace in Postiz
@@ -246,7 +250,7 @@ export function ReviewRoute({ api, cardId, onBack, onOpenPipeline }: ReviewRoute
       clipCount={clipCount}
       flow={(
         <>
-          <PassFlow card={card} pass={live.pass} now={live.now} busy={action.busy} onPlayFrom={runFrom} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} onOpenStage={(key, title) => setSettingsFor({ key, title })} />
+          <PassFlow card={card} pass={live.pass} now={live.now} copyCards={live.batch !== undefined && plansWorkerCopies(live.batch, workers)} busy={action.busy} onPlayFrom={runFrom} onChooseCut={(clip, version, confirm) => act(() => api.chooseCutVersion(card.passId, clip, version, confirm))} onResendCuts={(clip, confirm) => act(() => api.resendCuts(card.passId, clip, confirm))} onOpenPipeline={onOpenPipeline} onOpenStage={(key, title) => setSettingsFor({ key, title })} />
           {settingsFor ? (
             <StageSettingsModal
               api={api}

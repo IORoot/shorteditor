@@ -1,3 +1,4 @@
+import { FALLBACK_ID } from '../../shared/lib/workersApi';
 import { DEFAULT_FOLDER_TEMPLATE } from './folderTemplate';
 import { PROCESS_ON_WORKER_MODE, type Batch, type BulkCreate, type FolderPreview, type PipelineChoice, type WorkerInfo } from './types';
 
@@ -45,7 +46,7 @@ export interface ManyForm extends SettingsForm {
 
 /** The "Run on" a new batch starts with. A new batch must name a worker once one is listed; "any" is kept only when there is none, or by an old batch the form does not touch. */
 export const runOnFor = (runOn: string, workers: WorkerInfo[]): string =>
-  workers.length === 0 || workers.some((worker) => worker.id === runOn) ? runOn : workers[0].id;
+  workers.length === 0 || workers.some((worker) => worker.id === runOn) || (runOn === FALLBACK_ID && workers.some((worker) => worker.id !== 'local')) ? runOn : workers[0].id;
 
 export function defaultManyForm(workers: WorkerInfo[] = []): ManyForm {
   return {
@@ -58,6 +59,13 @@ export function defaultManyForm(workers: WorkerInfo[] = []): ManyForm {
 
 /** The "Run on" values that name no worker: a batch that processes on a worker must have one of its own. */
 export const notAWorker = (runOn: string): boolean => runOn === 'any' || runOn === 'local';
+
+/** Whether the batch's settings plan to copy its clips to an SSH worker and the video back. Any worker and Fallback order need one to exist. */
+export function plansWorkerCopies(batch: Pick<Batch, 'mode' | 'runOn'>, workers: ReadonlyArray<{ id: string }>): boolean {
+  if (batch.mode !== PROCESS_ON_WORKER_MODE || batch.runOn === 'local') return false;
+  if (batch.runOn !== 'any' && batch.runOn !== FALLBACK_ID) return true;
+  return workers.some((worker) => !notAWorker(worker.id));
+}
 
 const settingsValid = (form: SettingsForm): boolean => form.pipelineId !== null && (!form.processOnWorker || !notAWorker(form.runOn));
 

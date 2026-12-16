@@ -58,7 +58,8 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
 
   // A normal batch on a worker moves when its worker changes, and becomes a process-on-worker batch through the NAS.
   // A process-on-worker batch moves back to a normal batch on a worker's folders when its switch is turned off.
-  const changingWorker = onWorker && (!wasOnWorker || movingBack);
+  const changingWorker = wasOnWorker ? movingBack : onWorker;
+  const switchable = wasOnWorker && !movingBack; // its folders stay on the NAS, so the worker changes like any other setting
   const moveToWorker = onWorker && !wasOnWorker && settings.runOn !== batch.runOn;
   const moveBack = wasOnWorker && movingBack;
   const moveFieldShown = moveToWorker || moveBack; // the output folder field then names where the move writes, not the batch's own folder
@@ -93,6 +94,8 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
     setMoveOutputRoot(null);
     if (on) {
       setInputFolder('');
+      // a move goes to one worker, so Fallback order and Any worker give way to the first of them
+      setSettings((current) => (workerChoices.some((worker) => worker.id === current.runOn) ? current : { ...current, runOn: workerChoices[0]?.id ?? current.runOn }));
     } else {
       setInputFolder(batch.inputFolder);
       setSettings((current) => ({ ...current, outputRoot: batch.outputRoot, runOn: batch.runOn }));
@@ -105,6 +108,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
     if (name.trim() !== batch.name) patch.name = name.trim();
     if (!movingFolders && inputFolder.trim() !== batch.inputFolder) patch.inputFolder = inputFolder.trim();
     if (settings.pipelineId !== null && settings.pipelineId !== batch.pipelineId) patch.pipelineId = settings.pipelineId;
+    if (switchable && settings.runOn !== batch.runOn) patch.runOn = settings.runOn;
     if (!movingFolders && settings.outputRoot.trim() !== '' && settings.outputRoot.trim() !== batch.outputRoot) patch.outputRoot = settings.outputRoot.trim();
     if (settings.folderTemplate.trim() !== '' && settings.folderTemplate !== batch.folderTemplate) patch.folderTemplate = settings.folderTemplate;
     if (settings.autoRun !== batch.autoRun) patch.autoRun = settings.autoRun;
@@ -186,7 +190,8 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
           showAutoRun
           showFolderTemplate
           inputFolder={batch.inputFolder}
-          runOnLocked={!changingWorker}
+          runOnLocked={!changingWorker && !switchable}
+          switchable={switchable}
           modeLocked
           outputLabel={moveToWorker ? 'Output folder on the NAS' : moveBack ? 'Output folder on the worker' : undefined}
           outputPlaceholder={moveToWorker || moveBack ? '' : undefined}
@@ -214,7 +219,7 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
             </div>
           </div>
         ) : null}
-        <p className="text-caption text-text-3">The input folder and pipeline can change only while no card is waiting or running. The pipeline applies from the next run. The worker changes only by a move, which copies the batch&apos;s files and asks you to confirm first. The output folder and folder name can change only before any card has a finished video.</p>
+        <p className="text-caption text-text-3">The input folder and pipeline can change only while no card is waiting or running. The pipeline applies from the next run. {wasOnWorker ? 'The worker can change at any time: cards that start after you save use it, and part or resumed cards finish on the worker they started on.' : 'The worker changes only by a move, which copies the batch\u2019s files and asks you to confirm first.'} The output folder and folder name can change only before any card has a finished video.</p>
         {shownError ? <p role="alert" className="break-words rounded-xl bg-bad-soft px-4 py-3 text-small text-bad">{shownError}</p> : null}
         <div className="flex justify-end gap-2.5">
           <Button onClick={onClose}>Cancel</Button>

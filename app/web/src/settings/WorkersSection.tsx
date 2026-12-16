@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
-import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY, MIN_CONCURRENCY, type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
+import { DEFAULT_CONCURRENCY, DEFAULT_WORK_FOLDER, MAX_CONCURRENCY, MIN_CONCURRENCY, type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
 import { type SettingsApi, type WorkerKeyState } from './lib/api';
 import { WorkerKeyEditor } from './WorkerKeyEditor';
 import { SshKeyPanel } from './SshKeyPanel';
@@ -23,13 +23,14 @@ interface Draft {
   ffmpegPath: string;
   ffprobePath: string;
   concurrency: string;
+  workFolder: string;
 }
 
 const CONCURRENCY_MESSAGE = `Cards at once must be a whole number from ${MIN_CONCURRENCY} to ${MAX_CONCURRENCY}`;
-const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE, concurrency: String(DEFAULT_CONCURRENCY) };
+const blankDraft: Draft = { name: '', addresses: '', sshUser: '', port: '22', ffmpegPath: DEFAULT_FFMPEG, ffprobePath: DEFAULT_FFPROBE, concurrency: String(DEFAULT_CONCURRENCY), workFolder: DEFAULT_WORK_FOLDER };
 
 function draftOf(worker: WorkerRecord): Draft {
-  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath, concurrency: String(worker.concurrency) };
+  return { name: worker.name, addresses: worker.addresses.join(', '), sshUser: worker.sshUser, port: String(worker.port), ffmpegPath: worker.ffmpegPath, ffprobePath: worker.ffprobePath, concurrency: String(worker.concurrency), workFolder: worker.workFolder || DEFAULT_WORK_FOLDER };
 }
 
 /** The cards-at-once limit typed, or null when it is not a whole number from MIN_CONCURRENCY to MAX_CONCURRENCY. */
@@ -48,6 +49,7 @@ function settingsOf(draft: Draft, concurrency: number): WorkerSettings {
     ffmpegPath: draft.ffmpegPath.trim(),
     ffprobePath: draft.ffprobePath.trim(),
     concurrency,
+    workFolder: draft.workFolder.trim(),
   };
 }
 
@@ -97,6 +99,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
   };
 
   const sshWorkers = (list ?? []).filter((worker) => worker.kind === 'ssh');
+  const fallbackOrder = [...sshWorkers, ...(list ?? []).filter((worker) => worker.kind === 'local')];  // This computer is always last
   const startEditing = (worker: WorkerRecord | null) => {
     setError(null);
     setEditing(worker ? worker.id : 'new');
@@ -142,6 +145,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
       <FormField label="FFmpeg path" value={draft.ffmpegPath} onChange={(event) => setDraft({ ...draft, ffmpegPath: event.target.value })} />
       <FormField label="FFprobe path" value={draft.ffprobePath} onChange={(event) => setDraft({ ...draft, ffprobePath: event.target.value })} />
       <FormField label="Cards at once" inputMode="numeric" value={draft.concurrency} onChange={(event) => setDraft({ ...draft, concurrency: event.target.value })} helper={`How many process-on-worker cards run on this worker at the same time, from ${MIN_CONCURRENCY} to ${MAX_CONCURRENCY}.`} />
+      <FormField label="Work folder" value={draft.workFolder} onChange={(event) => setDraft({ ...draft, workFolder: event.target.value })} helper={`The folder on this worker where process-on-worker cards copy their clips and render. Blank uses ${DEFAULT_WORK_FOLDER}. Test connection checks it.`} />
       <div className="flex gap-2">
         <Button variant="primary" disabled={busy} onClick={save}>Save worker</Button>
         <Button variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>
@@ -150,13 +154,13 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
   );
 
   return (
-    <SectionCard title="Workers" description="The computers that run the FFmpeg work. This computer is always here. An SSH worker is tried in the order listed when a batch runs on any worker.">
+    <SectionCard title="Workers" description="The computers that run the FFmpeg work. This is the fallback order. This computer is always here, and always last. SSH workers are also tried in this order when a batch runs on any worker.">
       <div className="flex flex-col gap-3">
         {list === null && !loadError ? <p className="text-small text-text-2">Checking…</p> : null}
         {loadError ? <p className="text-small text-text-3">Could not read the workers</p> : null}
         {list ? (
           <ul className="flex flex-col gap-2">
-            {list.map((worker) => {
+            {fallbackOrder.map((worker) => {
               const check = checks[worker.id];
               const position = sshWorkers.findIndex((item) => item.id === worker.id);
               return (
@@ -172,7 +176,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
                         <Button variant="danger" disabled={busy} onClick={() => run(() => workers.removeWorker(worker.id))} aria-label={`Remove ${worker.name}`}>Remove</Button>
                       </span>
                     ) : (
-                      <span className="text-caption text-text-3">Always listed</span>
+                      <span className="text-caption text-text-3">Always last</span>
                     )}
                   </div>
                   {worker.kind === 'ssh' ? (

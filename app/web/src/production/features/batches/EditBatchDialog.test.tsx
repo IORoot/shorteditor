@@ -47,6 +47,25 @@ describe('EditBatchDialog', () => {
     expect(screen.queryByRole('option', { name: 'This computer' })).not.toBeInTheDocument();
   });
 
+  it.each([['pc'], ['fallback'], ['any']])('switches a process-on-worker batch to %s and saves it with the other edits', (choice) => {
+    const props = show({ batch: { ...batch, runOn: 'studio', mode: 'process_on_worker' }, defaults: workerDefaults });
+    expect(screen.getByLabelText('Run on')).toHaveValue('studio');
+    expect(screen.queryByRole('option', { name: 'This computer' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Run on'), { target: { value: choice } });
+    fireEvent.change(screen.getByLabelText('Batch name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(props.onSave).toHaveBeenCalledWith({ name: 'Renamed', runOn: choice });
+    expect(props.planMove).not.toHaveBeenCalled();
+  });
+
+  it.each([['fallback'], ['any']])('switches a move back from a %s batch to one worker', (runOn) => {
+    show({ batch: { ...batch, runOn, mode: 'process_on_worker' }, defaults: workerDefaults });
+    fireEvent.click(screen.getByRole('switch', { name: 'Move back to a normal batch' }));
+    expect(screen.getByLabelText('Run on')).toHaveValue('studio');
+    expect(screen.queryByRole('option', { name: 'Fallback order' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Any worker' })).not.toBeInTheDocument();
+  });
+
   it('saves only what changed', () => {
     const props = show();
     fireEvent.change(screen.getByLabelText('Batch name'), { target: { value: 'Coach Tuesdays' } });
@@ -143,7 +162,7 @@ describe('EditBatchDialog', () => {
     it('a process-on-worker batch moves back to a normal batch on chosen worker folders', async () => {
       const onWorker = { ...batch, mode: 'process_on_worker' as const, runOn: 'studio', inputFolder: '/nas/source', outputRoot: '/nas/out' };
       const props = show({ batch: onWorker, defaults: workerDefaults });
-      expect(screen.queryByLabelText('Run on')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Run on')).toHaveValue('studio');
 
       fireEvent.click(screen.getByRole('switch', { name: 'Move back to a normal batch' }));
       expect(screen.getByLabelText('Run on')).toHaveValue('studio');

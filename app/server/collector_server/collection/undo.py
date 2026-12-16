@@ -28,6 +28,8 @@ class UndoService:
         self._worker_files = worker_files
 
     def _files_for(self, run: RunRecord) -> FileTransfer | WorkerTransfer:
+        if run.worker_id and self._worker_files:  # a Fallback order run is undone where it ran, whatever the order says now
+            return self._files if run.worker_id == "local" else self._worker_files(run.worker_id)
         collector = self._collectors.get(run.collector_id) if self._collectors else None
         return by_source(collector, self._files, self._worker_files) if collector else self._files
 

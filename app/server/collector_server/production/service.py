@@ -48,7 +48,7 @@ def files_run_on(run_on: str, mode: str) -> str:
     """The \"Run on\" choice that says where a batch's folders are read. A batch that processes on a worker keeps its folders on the NAS, so it reads them as \"any\" does."""
     return ANY if mode == PROCESS_ON_WORKER_MODE else run_on
 from . import worker_preview
-from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker import FALLBACK, Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from collector_server.shared.worker_listing import WorkerFolderMissing, list_folder
 
@@ -601,12 +601,25 @@ class ProductionService:
     def _require_worker(self, run_on: str, mode: BatchMode = NORMAL_MODE) -> None:
         """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works.
         A batch that processes on a worker must name one, even when none other rule would."""
+        if run_on == FALLBACK:
+            if mode != PROCESS_ON_WORKER_MODE:
+                raise InvalidInputError("Fallback order keeps the batch's folders on the NAS, so turn on Process on worker")
+            if not any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
+                raise InvalidInputError("Add a worker in Settings before choosing Fallback order")
+            return
         if mode == PROCESS_ON_WORKER_MODE:
             if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
                 raise InvalidInputError("Choose a worker to process this batch on")
             return
         if run_on == ANY and any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
             raise InvalidInputError("Choose a worker to run this batch on")
+
+    def _require_switch(self, run_on: str) -> None:
+        """What an existing process-on-worker batch can switch to: one SSH worker, Fallback order, or Any worker."""
+        if run_on != ANY:
+            self._require_worker(run_on, PROCESS_ON_WORKER_MODE)
+        elif not any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
+            raise InvalidInputError("Add a worker in Settings before choosing Any worker")
 
     def _check_settings(self, steps: list[StageStep], run_on: str, output_root: str | None, *paths: str, mode: BatchMode = NORMAL_MODE) -> str:
         """The checks every new batch needs, before anything is created. Returns the output folder to use."""
@@ -617,7 +630,7 @@ class ProductionService:
             check_root(root, self._files_on(files_run_on(run_on, mode)))
         except OutputFolderError as error:
             raise InvalidInputError(str(error)) from error
-        if run_on != ANY and not self._workers.has(run_on):
+        if run_on not in (ANY, FALLBACK) and not self._workers.has(run_on):
             raise InvalidInputError(f"There is no worker called {run_on}")
         self._require_valid(steps)
         return root
@@ -1029,12 +1042,36 @@ class ProductionService:
         self._need_pass(pass_id)
         return self._logs.entries(pass_id, kind)
 
+    def worker_removed(self, worker_id: str, name: str) -> None:
+        """Called as a worker is deleted. A batch that processes on it keeps its folders on the NAS, so it switches to Fallback order.
+        A normal batch's folders are on the worker itself: it is left pointing there, so its cards never run on another
+        machine's folders, and its watch is turned off. Either way each of its cards' logs says what happened."""
+        with self._lock:
+            for batch in self._batches.list():
+                if batch.run_on != worker_id:
+                    continue
+                if batch.mode == PROCESS_ON_WORKER_MODE:
+                    self._keep_old_worker(batch.id, worker_id)
+                    self._batches.update(batch.id, run_on=FALLBACK)
+                    note = f"Worker '{name}' was deleted. This batch switched to Fallback order."
+                else:
+                    self._batches.update(batch.id, watching=0)
+                    note = f"Worker '{name}' was deleted. This batch's files are on it, so it was not switched to Fallback order and cannot run."
+                for card in self._passes.for_batch(batch.id):
+                    self._logs.add_note(card.id, self._now(), note)
+
+    def _keep_old_worker(self, batch_id: int, worker_id: str) -> None:
+        """Cards from before a card recorded its worker, as their batch leaves that worker: what they left behind is on it."""
+        for card in self._passes.for_batch(batch_id):
+            if not card.worker_id and (card.split_of is not None or card.started_at):
+                self._passes.update(card.id, worker_id=worker_id)
+
     def update_batch(self, batch_id: int, name: str | None, output_root: str | None, auto_run: bool | None = None,
                      folder_template: str | None = None, pipeline_id: int | None = None, run_on: str | None = None,
                      watching: bool | None = None, watch_interval_minutes: int | None = None, watch_settle_minutes: int | None = None,
                      watch_max_per_check: int | None = None, input_folder: str | None = None) -> Batch:
         """Everything a batch is set up with changes at once. A new input folder starts the batch again on that folder, as Run again does, and needs no card to be waiting or running. The pipeline changes only while no card
-        is waiting or running, and takes effect on the next run. The worker never changes: a batch stays on the worker it was created on. The output folder and folder name can change only while no card
+        is waiting or running, and takes effect on the next run. A batch that processes on a worker can switch worker at any time (its folders stay on the NAS): cards that start afterwards use it, and part or resumed cards go back to the worker they started on. Any other batch stays on the worker it was created on. The output folder and folder name can change only while no card
         has a finished video, so every video that is kept can still be served from the folder it was made in."""
         with self._lock:
             batch = self._need_batch(batch_id)
@@ -1070,8 +1107,12 @@ class ProductionService:
                 # worked out before anything is written, so a folder with nothing to run leaves the batch unchanged
                 folders = self._batch_folders(batch.model_copy(update={"input_folder": input_folder}))
                 fields["input_folder"] = input_folder
-            if run_on is not None and run_on != batch.run_on:
-                raise StateError("A batch stays on the worker it was created on. Start a new batch to run on another worker")
+            worker_changes = run_on is not None and run_on != batch.run_on
+            if worker_changes:
+                if batch.mode != PROCESS_ON_WORKER_MODE:  # its folders are on that worker's disk
+                    raise StateError("A batch stays on the worker it was created on. Start a new batch to run on another worker")
+                self._require_switch(run_on)
+                fields["run_on"] = run_on
             changes_how_it_runs = pipeline_id is not None and pipeline_id != batch.pipeline_id
             if changes_how_it_runs and any(c.status in ("queued", "running") for c in self._passes.for_batch(batch_id)):
                 raise StateError("This batch is waiting or running. Pause or stop it before changing its pipeline")
@@ -1094,6 +1135,8 @@ class ProductionService:
                     run = self._runs.latest(batch_id)
                     for card in self._passes.for_run(run.id) if run else []:
                         self._passes.update(card.id, only_if_status="held", status="queued")
+            if worker_changes and batch.run_on not in (ANY, FALLBACK):
+                self._keep_old_worker(batch_id, batch.run_on)
             if fields:
                 self._batches.update(batch_id, **fields)
             if folders is not None:

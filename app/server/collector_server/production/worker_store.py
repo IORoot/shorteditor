@@ -11,7 +11,7 @@ from pydantic import Field
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
-from collector_server.shared.worker import CHECK_OK, Worker
+from collector_server.shared.worker import FALLBACK, CHECK_OK, Worker
 from datetime import datetime, timezone
 
 LOCAL_ID = "local"  # This computer: always listed, never removed
@@ -20,6 +20,7 @@ ANY = "any"  # a batch's "Run on" choice: the SSH workers in the order the user 
 MAX_ADDRESSES = 5
 DEFAULT_FFMPEG = "/opt/homebrew/bin/ffmpeg"
 DEFAULT_FFPROBE = "/opt/homebrew/bin/ffprobe"
+DEFAULT_WORK_FOLDER = "/tmp/short-editor-process"  # on the worker: where process-on-worker cards keep their copies
 DEFAULT_CONCURRENCY = 2  # process-on-worker cards that run on one worker at once, unless its settings say otherwise
 MAX_CONCURRENCY = 10
 
@@ -40,6 +41,7 @@ class WorkerSettings(CamelModel):
     ffmpeg_path: str = Field(default=DEFAULT_FFMPEG, max_length=500)
     ffprobe_path: str = Field(default=DEFAULT_FFPROBE, max_length=500)
     concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1, le=MAX_CONCURRENCY)  # process-on-worker cards that run on it at once
+    work_folder: str = Field(default="", max_length=500)  # blank saves DEFAULT_WORK_FOLDER; the worker check validates it
 
 
 class WorkerRecord(WorkerSettings):
@@ -69,6 +71,12 @@ def _check(settings: WorkerSettings, taken: set[str]) -> None:
     for label, path in (("FFmpeg", settings.ffmpeg_path), ("FFprobe", settings.ffprobe_path)):
         if not path.startswith("/") or _CONTROL.search(path):
             raise InvalidInputError(f"The {label} path must be the full path to the program, starting with /")
+    if _CONTROL.search(settings.work_folder):
+        raise InvalidInputError("The work folder cannot hold line breaks or other control characters")
+
+
+def _work_folder(settings: WorkerSettings) -> str:
+    return settings.work_folder.strip() or DEFAULT_WORK_FOLDER
 
 
 def _utc_now() -> str:
@@ -97,8 +105,8 @@ class WorkerStore:
         worker_id = f"ssh-{secrets.token_hex(4)}"
         [row] = self._db.query("SELECT COALESCE(MAX(position), 0) + 1 AS next FROM production_workers WHERE kind = 'ssh'")
         self._db.execute(
-            "INSERT INTO production_workers (id, name, kind, addresses, ssh_user, port, ffmpeg_path, ffprobe_path, concurrency, position) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?)",
-            (worker_id, settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, row["next"]),
+            "INSERT INTO production_workers (id, name, kind, addresses, ssh_user, port, ffmpeg_path, ffprobe_path, concurrency, work_folder, position) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (worker_id, settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, _work_folder(settings), row["next"]),
         )
         return self.get(worker_id)
 
@@ -121,8 +129,8 @@ class WorkerStore:
             raise StateError(f"{LOCAL_NAME} is always listed and cannot be changed")
         _check(settings, self._taken_names(own_id=worker_id))
         self._db.execute(
-            "UPDATE production_workers SET name = ?, addresses = ?, ssh_user = ?, port = ?, ffmpeg_path = ?, ffprobe_path = ?, concurrency = ? WHERE id = ?",
-            (settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, worker_id),
+            "UPDATE production_workers SET name = ?, addresses = ?, ssh_user = ?, port = ?, ffmpeg_path = ?, ffprobe_path = ?, concurrency = ?, work_folder = ? WHERE id = ?",
+            (settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, _work_folder(settings), worker_id),
         )
         return self.get(worker_id)
 
@@ -131,8 +139,15 @@ class WorkerStore:
             raise StateError(f"{LOCAL_NAME} is always listed and cannot be removed")
         self._db.execute("DELETE FROM production_workers WHERE id = ?", (worker_id,))
 
+    def fallback_order(self) -> list[str]:
+        """The app-wide fallback order: the SSH workers in their listed order, then This computer, which is always last."""
+        return [record.id for record in self.list() if record.kind == "ssh"] + [LOCAL_ID]
+
     def reorder(self, worker_ids: list[str]) -> list[WorkerRecord]:
-        """Sets the order "any" tries the SSH workers in. The list must name each SSH worker exactly once."""
+        """Sets the order of the SSH workers, used by "any" and by the fallback order. The list must name each SSH worker exactly once.
+        This computer may be listed last, as fallback_order() returns it."""
+        if worker_ids[-1:] == [LOCAL_ID]:
+            worker_ids = worker_ids[:-1]
         ssh_ids = [record.id for record in self.list() if record.kind == "ssh"]
         if len(set(worker_ids)) != len(worker_ids) or sorted(worker_ids) != sorted(ssh_ids):
             raise InvalidInputError("List every SSH worker once, in the order to try them")
@@ -154,7 +169,7 @@ class WorkerStore:
     def _record(row) -> WorkerRecord:  # noqa: ANN001 - a sqlite3.Row
         return WorkerRecord(
             id=row["id"], name=row["name"], kind=row["kind"], addresses=json.loads(row["addresses"]), ssh_user=row["ssh_user"], port=row["port"],
-            ffmpeg_path=row["ffmpeg_path"], ffprobe_path=row["ffprobe_path"], concurrency=row["concurrency"], position=row["position"],
+            ffmpeg_path=row["ffmpeg_path"], ffprobe_path=row["ffprobe_path"], concurrency=row["concurrency"], work_folder=row["work_folder"], position=row["position"],
             last_address=row["last_address"], last_checked_at=row["last_checked_at"], last_check_result=row["last_check_result"],
         )
 
@@ -175,11 +190,15 @@ class WorkerRoster(WorkerDirectory, Protocol):
     def available(self, worker_id: str) -> bool: ...  # False while its last check or connection failed
     def limit(self, worker_id: str) -> int: ...  # how many process-on-worker cards run on it at once
     def checked_at(self, worker_id: str) -> str | None: ...
-    def check(self, worker_id: str) -> None: ...  # one check now; available() then reports what it found
+    def check(self, worker_id: str) -> bool | None: ...  # one check now: whether it passed, or None when nothing can check it
+
+
+class _CheckResult(Protocol):
+    result: str
 
 
 class _Checker(Protocol):
-    def check(self, worker_id: str) -> object: ...
+    def check(self, worker_id: str) -> _CheckResult: ...
 
 
 class StoredWorkers:
@@ -192,6 +211,8 @@ class StoredWorkers:
         return [record.id for record in self._store.list()]
 
     def label(self, worker_id: str) -> str:
+        if worker_id == FALLBACK:
+            return "Fallback order"
         return next((record.name for record in self._store.list() if record.id == worker_id), worker_id)
 
     def has(self, worker_id: str) -> bool:
@@ -199,6 +220,8 @@ class StoredWorkers:
 
     def candidates(self, run_on: str) -> list[str]:
         records = self._store.list()
+        if run_on == FALLBACK:
+            return self._store.fallback_order()
         if run_on == ANY:
             return [record.id for record in records if record.kind == "ssh"] or [LOCAL_ID]  # never the NAS by itself, unless there is no Mac
         return [run_on] if any(record.id == run_on for record in records) else []
@@ -216,9 +239,8 @@ class StoredWorkers:
     def checked_at(self, worker_id: str) -> str | None:
         return self._store.get(worker_id).last_checked_at
 
-    def check(self, worker_id: str) -> None:
-        if self._checker is not None:
-            self._checker.check(worker_id)
+    def check(self, worker_id: str) -> bool | None:
+        return None if self._checker is None else self._checker.check(worker_id).result == CHECK_OK
 
 
 class FixedWorkers:
@@ -237,6 +259,8 @@ class FixedWorkers:
         return worker_id in self._workers
 
     def candidates(self, run_on: str) -> list[str]:
+        if run_on == FALLBACK:
+            return sorted(self._workers, key=lambda worker_id: worker_id == LOCAL_ID)  # This computer last
         if run_on == ANY:
             return list(self._workers)
         return [run_on] if self.has(run_on) else []

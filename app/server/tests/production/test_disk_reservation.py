@@ -226,3 +226,15 @@ def test_a_card_waiting_for_room_walks_its_nas_folder_once_not_on_every_tick(env
         assert queue.tick() == []
     assert len(walked) == 1  # the size is read once while the card waits, not on each tick
     assert WAITING in (passes.get(card).waiting_reason or "").lower()
+
+
+def test_the_room_check_asks_about_the_workers_own_work_folder(env, tmp_path):
+    build, add, runner, passes, ssh = env
+    ssh.free_space(10**9)
+    queue = build("ssh-1")
+    queue._workers.worker("ssh-1").work_folder = str(tmp_path / "custom")
+    card = add(input_bytes=10)
+    assert queue.tick() == [card]
+    runner.release(card)
+    queue.wait_idle()
+    assert any("free" in call[-1] and str(tmp_path / "custom") in call[-1] for call in ssh.calls())

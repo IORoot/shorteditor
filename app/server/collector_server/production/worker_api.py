@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Response
@@ -15,10 +16,10 @@ WorkerId = Annotated[str, Path(min_length=1, max_length=80)]
 
 
 class WorkerOrder(CamelModel):
-    ids: list[str] = Field(max_length=50)  # every SSH worker, in the order "any" tries them
+    ids: list[str] = Field(max_length=50)  # every SSH worker in order; This computer may follow them
 
 
-def build_worker_router(store: WorkerStore, checker: WorkerChecker) -> APIRouter:
+def build_worker_router(store: WorkerStore, checker: WorkerChecker, on_removed: Callable[[str, str], None] = lambda worker_id, name: None) -> APIRouter:
     """The Workers API. Paths start at /workers; the production router adds /api/production."""
     router = APIRouter()
 
@@ -29,6 +30,10 @@ def build_worker_router(store: WorkerStore, checker: WorkerChecker) -> APIRouter
     @router.post("/workers", response_model=WorkerRecord, status_code=201)
     def add_worker(body: WorkerSettings) -> WorkerRecord:
         return guarded(lambda: store.add(body))
+
+    @router.get("/workers/order", response_model=WorkerOrder)
+    def fallback_order() -> WorkerOrder:
+        return WorkerOrder(ids=store.fallback_order())
 
     @router.put("/workers/order", response_model=list[WorkerRecord])  # before /workers/{worker_id}, so "order" is not read as an id
     def reorder(body: WorkerOrder) -> list[WorkerRecord]:
@@ -44,7 +49,13 @@ def build_worker_router(store: WorkerStore, checker: WorkerChecker) -> APIRouter
 
     @router.delete("/workers/{worker_id}", status_code=204)
     def remove_worker(worker_id: WorkerId) -> Response:
-        guarded(lambda: store.remove(worker_id))
+        def remove() -> None:
+            record = store.get(worker_id)
+            if record.kind != "local":  # This computer is refused below, with nothing changed
+                on_removed(record.id, record.name)  # before the removal, so the queue never sees a batch naming a worker that is gone
+            store.remove(worker_id)
+
+        guarded(remove)
         return Response(status_code=204)
 
     return router

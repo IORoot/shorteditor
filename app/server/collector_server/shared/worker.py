@@ -21,6 +21,8 @@ class Worker(Protocol):
 class LocalWorker:
     """Runs commands on this computer. The argument list is never passed through a shell."""
 
+    work_folder: str | None = None  # this computer has no work folder of its own
+
     def __init__(self, id: str = "local") -> None:
         self.id = id
 
@@ -44,9 +46,13 @@ CONNECT_TIMEOUT_SECONDS = 5  # ssh gives up on an address after this long
 SSH_CONNECTION_ERROR = 255  # the exit code ssh uses for its own failures, not the remote command's
 
 
+FALLBACK = "fallback"  # a "Run on" or source choice: the first worker in the Settings order that passes its check, else This computer
+
+
 # What a check of a worker found. The reasons below are also results.
 CHECK_OK = "ok"
 PROGRAM_NOT_FOUND = "program_not_found"  # ffmpeg or ffprobe did not run at the path the worker has
+WORK_FOLDER_UNUSABLE = "work_folder_unusable"  # the folder for process-on-worker copies cannot be used, or has too little room
 # Why a worker could not be used.
 UNREACHABLE = "unreachable"  # no address answered, or the connection dropped
 KEY_REFUSED = "key_refused"  # the worker did not accept the SSH key
@@ -149,10 +155,12 @@ class SshWorker:
 
     def __init__(self, id: str, *, addresses: list[str], user: str, port: int, ffmpeg_path: str, ffprobe_path: str, key_text: Callable[[], str | None] = lambda: None,
                  known_hosts: str | None = None, trust_new_host_key: bool = False,
-                 on_connected: Callable[[str], None] = lambda address: None, on_unreachable: Callable[[str], None] = lambda reason: None) -> None:
+                 on_connected: Callable[[str], None] = lambda address: None, on_unreachable: Callable[[str], None] = lambda reason: None,
+                 work_folder: str | None = None) -> None:
         """trust_new_host_key is for Test connection only: it records a host key it has not seen before. Normal runs
         refuse any host key that is not already recorded, so the first check is the one that trusts the worker."""
         self.id = id
+        self.work_folder = work_folder  # where a process-on-worker card keeps its copies there; None leaves it to the caller's default
         self._addresses, self._user, self._port = list(addresses), user, port
         self._programs = {"ffmpeg": ffmpeg_path, "ffprobe": ffprobe_path}
         self._key_text, self._known_hosts, self._trust_new = key_text, known_hosts, trust_new_host_key
