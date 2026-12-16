@@ -66,3 +66,15 @@ def test_a_batch_whose_files_are_on_the_deleted_worker_is_not_moved_to_another(e
     assert (kept.run_on, kept.mode, kept.watching) == (gone, "normal", False)
     [line] = logs.for_pass(card, "pipeline")
     assert "Studio Mac" in line and "not switched" in line
+
+
+def test_a_part_from_before_cards_recorded_a_worker_is_tied_to_the_deleted_one(env):
+    client, batches, passes, _ = env
+    gone = add(client, name="Studio Mac")["id"]
+    _, first = make(batches, passes, gone)
+    part = passes.create(passes.get(first).batch_id, NOW).id
+    passes.update(part, split_of=first, status="held")
+
+    client.delete(f"{WORKERS}/{gone}")
+
+    assert passes.get(part).worker_id == gone  # its clips were there, so it is blocked, not run somewhere without them

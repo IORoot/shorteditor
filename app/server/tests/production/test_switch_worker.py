@@ -5,6 +5,7 @@ from collector_server.production.builtin import build_registry
 from collector_server.production.catalog import StageLibrary
 from collector_server.production.errors import InvalidInputError
 from collector_server.production.picture_cache import PictureCache
+from collector_server.production.queue import _Reservation
 from collector_server.production.repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.production.service import ProductionService
 from collector_server.production.stage_api import StageStep
@@ -81,3 +82,20 @@ def test_a_restart_cleans_the_worker_a_card_ran_on_not_the_one_switched_to(rende
     monkeypatch.setattr("collector_server.production.queue.remove_or_owe", lambda ledger, disk, *rest: cleaned.append(disk))
     queue_env.queue.recover()
     assert cleaned and set(cleaned) == {"a"}
+
+
+def test_a_split_run_again_on_another_worker_frees_the_old_workers_copies(queue_env, monkeypatch):  # noqa: F811
+    first = queue_env.add()
+    batch_id = queue_env.passes.get(first).batch_id
+    part = queue_env.passes.create(batch_id, NOW).id
+    queue_env.passes.update(part, split_of=first, worker_id="a", status="held")
+    queue_env.queue._reserved[first] = _Reservation("a", 10, batch_id, "/work")
+    cleaned = []
+    monkeypatch.setattr("collector_server.production.queue.RemoteFiles", lambda worker: None)
+    monkeypatch.setattr("collector_server.production.queue.remove_or_owe", lambda ledger, disk, root, folder, *rest: cleaned.append((disk, folder)))
+    queue_env.roster.down = {"a"}
+
+    queue_env.queue.tick()
+
+    assert started_on(queue_env, 1) == {first: "b"}
+    assert cleaned == [("a", f"/work/{batch_id}/{first}")]

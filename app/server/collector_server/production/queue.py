@@ -110,6 +110,9 @@ class JobQueue:
                 need = self._need(waiting, batch) if on_worker else None  # None for a normal card: its files are there already
                 self._wait_for(waiting, None)
                 self._say_no_space(waiting, short=False)
+                held = self._reserved.get(waiting.id)
+                if held is not None and held.worker_id != pick.worker_id:  # a split run again elsewhere: the old worker's copies go
+                    self._release(waiting.id, self._reserved.pop(waiting.id))
                 if need is not None:  # a split's first card reserves its copies; its parts use them and reserve nothing more
                     self._reserved[waiting.id] = _Reservation(pick.worker_id, need, batch.id, self._work_folder(pick.worker_id))
                 thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(pick.worker_id)), daemon=True)

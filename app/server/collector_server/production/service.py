@@ -1051,6 +1051,7 @@ class ProductionService:
                 if batch.run_on != worker_id:
                     continue
                 if batch.mode == PROCESS_ON_WORKER_MODE:
+                    self._keep_old_worker(batch.id, worker_id)
                     self._batches.update(batch.id, run_on=FALLBACK)
                     note = f"Worker '{name}' was deleted. This batch switched to Fallback order."
                 else:
@@ -1058,6 +1059,12 @@ class ProductionService:
                     note = f"Worker '{name}' was deleted. This batch's files are on it, so it was not switched to Fallback order and cannot run."
                 for card in self._passes.for_batch(batch.id):
                     self._logs.add_note(card.id, self._now(), note)
+
+    def _keep_old_worker(self, batch_id: int, worker_id: str) -> None:
+        """Cards from before a card recorded its worker, as their batch leaves that worker: what they left behind is on it."""
+        for card in self._passes.for_batch(batch_id):
+            if not card.worker_id and (card.split_of is not None or card.started_at):
+                self._passes.update(card.id, worker_id=worker_id)
 
     def update_batch(self, batch_id: int, name: str | None, output_root: str | None, auto_run: bool | None = None,
                      folder_template: str | None = None, pipeline_id: int | None = None, run_on: str | None = None,
@@ -1129,10 +1136,7 @@ class ProductionService:
                     for card in self._passes.for_run(run.id) if run else []:
                         self._passes.update(card.id, only_if_status="held", status="queued")
             if worker_changes and batch.run_on not in (ANY, FALLBACK):
-                # cards from before a card recorded its worker: what they left behind is on the old one
-                for card in self._passes.for_batch(batch_id):
-                    if not card.worker_id and (card.split_of is not None or card.started_at):
-                        self._passes.update(card.id, worker_id=batch.run_on)
+                self._keep_old_worker(batch_id, batch.run_on)
             if fields:
                 self._batches.update(batch_id, **fields)
             if folders is not None:
