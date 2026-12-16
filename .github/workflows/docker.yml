@@ -87,6 +87,7 @@ jobs:
           tags: shorteditor:under-test
           build-args: |
             SHORT_EDITOR_IMAGE_SHA=${{ github.sha }}
+            SHORT_EDITOR_BUILD_NUMBER=${{ github.run_number }}
           cache-from: type=gha
           # Pull requests cannot write to the cache, so only pushes save it.
           cache-to: ${{ github.event_name == 'pull_request' && '' || 'type=gha,mode=max' }}

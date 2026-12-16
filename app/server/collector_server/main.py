@@ -34,6 +34,7 @@ from .collection.undo import UndoService
 from .pipeline.wiring import build_pipeline
 from .settings.app_settings import OPENROUTER_KEY, OPENROUTER_MODEL, AppSettings, build_settings_router
 from .settings.backup import build_backup_router
+from .settings.version import DEV_IMAGE_SHA, IMAGE_SHA_ENV, build_version_router
 from .settings.ssh_key import SshKeySources, build_ssh_key_router
 from .production.repositories import PassRepository
 from .production.postiz_client import PostizClient
@@ -54,9 +55,7 @@ OUTPUT_ENV = "SHORT_EDITOR_OUTPUT"
 SEED_DEMO_ENV = "SHORT_EDITOR_SEED_DEMO"  # on unless set to an off value; the container sets it off
 CACHE_ENV = "SHORT_EDITOR_CACHE"
 BACKUPS_ENV = "SHORT_EDITOR_BACKUPS"
-IMAGE_SHA_ENV = "SHORT_EDITOR_IMAGE_SHA"  # baked into the image at build time
 UI_ENV = "SHORT_EDITOR_UI"  # the built web app's folder; set in the image, unset in development where Vite serves the UI
-DEV_IMAGE_SHA = "dev"  # marks a development build with no image. Never a real commit sha: backups made here name it so
 _OFF_VALUES = {"0", "false", "no", "off"}
 
 
@@ -162,6 +161,7 @@ def create_default_app() -> FastAPI:
     app.include_router(pipeline.router)
     app.include_router(production.router)
     app.include_router(build_settings_router(app_settings))
+    app.include_router(build_version_router())
     app.include_router(build_postiz_router(app_settings))
     app.include_router(build_ssh_key_router(ssh_keys, ssh_worker_ids=lambda: [w.id for w in worker_store.list() if w.kind == "ssh"]))
     app.include_router(build_backup_router(db, app_settings, backups_dir=backups_dir, now=clock.now, has_running_card=lambda: bool(PassRepository(db).running()), reload=reload_state))

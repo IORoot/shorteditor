@@ -20,6 +20,7 @@ function api(over: Record<string, unknown> = {}) {
     workerKeys: vi.fn().mockResolvedValue([]),
     pasteWorkerKey: vi.fn(),
     removeWorkerKey: vi.fn(),
+    version: vi.fn().mockResolvedValue({ commit: '3861e84a9c1f0d2b7e6a5f4c3b2a1908f7e6d5c4', build: 42 }),
     ...over,
   };
 }
