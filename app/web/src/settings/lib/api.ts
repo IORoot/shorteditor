@@ -57,6 +57,12 @@ export interface WorkerKeyState {
   error: string | null;
 }
 
+/** The build this server runs, from its Docker image. Both are null for a development build with no image. */
+export interface VersionInfo {
+  commit: string | null;
+  build: number | null;
+}
+
 export interface BackupImport {
   /** The copy of the database from before the import, in the backups folder. */
   backupName: string;
@@ -101,6 +107,10 @@ export class SettingsApi extends HttpClient {
 
   removeWorkerKey(workerId: string): Promise<WorkerKeyState> {
     return this.request<WorkerKeyState>(`${BASE}/ssh-key/workers/${encodeURIComponent(workerId)}`, { method: 'DELETE' });
+  }
+
+  version(): Promise<VersionInfo> {
+    return this.request<VersionInfo>(`${BASE}/version`);
   }
 
   postiz(): Promise<PostizState> {

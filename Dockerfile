@@ -12,6 +12,7 @@ RUN npm run build
 FROM python:3.14-slim AS runtime
 
 ARG SHORT_EDITOR_IMAGE_SHA=dev
+ARG SHORT_EDITOR_BUILD_NUMBER=
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TZ=Europe/London \
@@ -21,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SHORT_EDITOR_OUTPUT=/data/production_output \
     SHORT_EDITOR_CACHE=/data/cache \
     SHORT_EDITOR_BACKUPS=/data/backups \
-    SHORT_EDITOR_IMAGE_SHA=${SHORT_EDITOR_IMAGE_SHA}
+    SHORT_EDITOR_IMAGE_SHA=${SHORT_EDITOR_IMAGE_SHA} \
+    SHORT_EDITOR_BUILD_NUMBER=${SHORT_EDITOR_BUILD_NUMBER}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg openssh-client tzdata \
