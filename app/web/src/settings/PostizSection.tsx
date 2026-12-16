@@ -6,7 +6,7 @@ import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type PostizState, type PostizTest, type SettingsApi } from './lib/api';
 
 export interface PostizSectionProps {
-  api: Pick<SettingsApi, 'postiz' | 'savePostiz' | 'testPostiz'>;
+  api: Pick<SettingsApi, 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted'>;
 }
 
 export function PostizSection({ api }: PostizSectionProps) {
@@ -18,6 +18,12 @@ export function PostizSection({ api }: PostizSectionProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [removingKey, setRemovingKey] = useState(false);
+  const [posted, setPosted] = useState<number | null>(null);
+  const [forgetting, setForgetting] = useState(false);
+
+  useEffect(() => {
+    api.postedCount().then(setPosted).catch(() => setPosted(null));
+  }, [api]);
 
   useEffect(() => {
     api
@@ -69,6 +75,31 @@ export function PostizSection({ api }: PostizSectionProps) {
           {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => setRemovingKey(true)}>Remove Postiz key</Button> : null}
           <Button disabled={busy || state === null || !state.url || !state.keySet || Object.keys(changes).length > 0} onClick={() => run(async () => setFound(await api.testPostiz()))}>Test connection</Button>
         </div>
+        <div className="flex flex-col gap-2 rounded-xl bg-fill-2 p-4">
+          <p className="text-small text-text-2">
+            {posted === null ? 'Checking the posted videos…' : `The app remembers ${posted} posted ${posted === 1 ? 'video' : 'videos'}. Postiz keeps its posts either way.`}
+          </p>
+          <div>
+            <Button variant="ghost" disabled={busy || !posted} onClick={() => setForgetting(true)}>Forget posted videos</Button>
+          </div>
+        </div>
+        {forgetting ? (
+          <ConfirmDialog
+            title="Forget the posted videos?"
+            body={`The app forgets all ${posted ?? 0} posted ${posted === 1 ? 'video' : 'videos'}. Postiz keeps its posts. The next run of a folder posts its video as new, even if it was posted before.`}
+            confirmLabel="Forget posted videos"
+            busy={busy}
+            error={null}
+            onConfirm={() => {
+              setForgetting(false);
+              void run(async () => {
+                await api.forgetPosted();
+                setPosted(0);
+              });
+            }}
+            onClose={() => setForgetting(false)}
+          />
+        ) : null}
         {removingKey ? (
           <ConfirmDialog
             title="Remove the Postiz key?"

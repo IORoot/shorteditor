@@ -44,6 +44,8 @@ class Production:
     queue: JobQueue
     batch_watcher: BatchWatcher | None = None
     prepare: Callable[[], None] = lambda: None  # brings the database up to date for production; run at start-up and after an import
+    posted_count: Callable[[], int] = lambda: 0  # how many posted videos the app remembers
+    forget_posted: Callable[[], int] = lambda: 0  # forgets them all; refused while a card runs
 
     def tick(self) -> None:
         """Check the watches and start whatever can start."""
@@ -123,4 +125,4 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     watcher = BatchWatcher(service, batches, passes, time.time)
     router = build_router(service, watcher.check)
     router.include_router(build_worker_router(store, checker, service.worker_removed))
-    return Production(router, queue, watcher, prepare)
+    return Production(router, queue, watcher, prepare, posted_count=service.posted_count, forget_posted=service.forget_posted)

@@ -126,6 +126,14 @@ export class SettingsApi extends HttpClient {
     return this.send<PostizTest>(`${BASE}/postiz/test`, 'POST', {});
   }
 
+  postedCount(): Promise<number> {
+    return this.request<{ count: number }>(`${BASE}/postiz/posted`).then((row) => row.count);
+  }
+
+  forgetPosted(): Promise<number> {
+    return this.request<{ count: number }>(`${BASE}/postiz/posted/forget`, { method: 'POST' }).then((row) => row.count);
+  }
+
   postizChannels(): Promise<PostizChannel[]> {
     return this.request<PostizChannel[]>(`${BASE}/postiz/channels`);
   }

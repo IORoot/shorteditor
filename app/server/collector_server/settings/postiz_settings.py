@@ -47,6 +47,10 @@ class FolderView(CamelModel):
     name: str
 
 
+class PostedCount(CamelModel):
+    count: int
+
+
 class ConnectionTest(CamelModel):
     channels: list[ChannelView]
     folders: int
@@ -62,7 +66,8 @@ def _view(settings: AppSettings) -> PostizView:
     return PostizView(url=settings.get(POSTIZ_URL), local_url=settings.get(POSTIZ_LOCAL_URL), key_set=bool(key), key_hint=f"...{key[-4:]}" if key else None)
 
 
-def build_postiz_router(settings: AppSettings, make_client: Callable[[str, str], PostizClient] = PostizClient) -> APIRouter:
+def build_postiz_router(settings: AppSettings, make_client: Callable[[str, str], PostizClient] = PostizClient, posted_count: Callable[[], int] = lambda: 0,
+                        forget_posted: Callable[[], int] = lambda: 0) -> APIRouter:
     router = APIRouter(prefix="/api/settings/postiz", tags=["settings"])
 
     def client() -> PostizClient:
@@ -76,6 +81,17 @@ def build_postiz_router(settings: AppSettings, make_client: Callable[[str, str],
             return action(client())
         except PostizError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
+
+    @router.get("/posted", response_model=PostedCount)
+    def posted() -> PostedCount:
+        return PostedCount(count=posted_count())
+
+    @router.post("/posted/forget", response_model=PostedCount)
+    def forget() -> PostedCount:
+        try:
+            return PostedCount(count=forget_posted())
+        except RuntimeError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
 
     @router.get("", response_model=PostizView)
     def read() -> PostizView:

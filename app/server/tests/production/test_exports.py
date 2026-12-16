@@ -33,6 +33,7 @@ def world(db, tmp_path):
 
     w = World()
     w.exports, w.passes, w.batch, w.card, w.clock, w.client = exports, passes, batch, card, clock, TestClient(app)
+    w.service = service
     return w
 
 
@@ -230,3 +231,20 @@ def test_forget_batch_removes_every_record_of_the_batch(world):
     world.exports.start(world.card.id, "abc", "")
     world.exports.forget_batch(world.batch.id)
     assert world.exports.for_card(world.card.id) is None
+
+
+def test_forget_all_removes_every_record_and_counts_them(world):
+    world.exports.start(world.card.id, "abc", "")
+    world.exports.start(world.card.id, "def", "")
+    assert world.exports.count_all() == 2
+    assert world.exports.forget_all() == 2
+    assert world.exports.count_all() == 0
+    assert world.exports.for_card(world.card.id) is None
+
+
+def test_forget_posted_is_refused_while_a_card_runs_and_forgets_nothing(world):
+    world.exports.start(world.card.id, "abc", "")
+    world.passes.update(world.card.id, status="running")
+    with pytest.raises(RuntimeError, match="running"):
+        world.service.forget_posted()
+    assert world.exports.count_all() == 1

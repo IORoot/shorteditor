@@ -122,6 +122,15 @@ class ProductionService:
     def exports(self) -> list[ExportRecord]:
         return self._exports.list_all()
 
+    def posted_count(self) -> int:
+        return self._exports.count_all()
+
+    def forget_posted(self) -> int:
+        """Forgets every posted video, so each folder's next run posts as new. Refused while a card runs, since its export may be writing a record now."""
+        if self._passes.running():
+            raise RuntimeError("A card is running. Wait for it to finish, then forget the posted videos")
+        return self._exports.forget_all()
+
     def export_for_pass(self, pass_id: int) -> ExportRecord | None:
         """The newest export record of a card, as the Output tab shows it."""
         self._need_pass(pass_id)

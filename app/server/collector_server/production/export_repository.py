@@ -71,6 +71,15 @@ class ExportRepository:
         """A deleted card's records go with it: the next card for its folder posts as new, and Postiz keeps what was sent."""
         self._db.execute("DELETE FROM production_exports WHERE card_id = ?", (card_id,))
 
+    def count_all(self) -> int:
+        return self._db.query("SELECT COUNT(*) AS n FROM production_exports")[0]["n"]
+
+    def forget_all(self) -> int:
+        """Every record goes: the next card of any folder posts as new. Postiz keeps what was sent."""
+        count = self.count_all()
+        self._db.execute("DELETE FROM production_exports")
+        return count
+
     def forget_batch(self, batch_id: int) -> None:
         """A deleted batch's records go with it, for the same reason as a card's."""
         self._db.execute("DELETE FROM production_exports WHERE batch_id = ?", (batch_id,))

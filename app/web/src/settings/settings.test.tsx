@@ -12,6 +12,8 @@ function api(over: Record<string, unknown> = {}) {
     postiz: vi.fn().mockResolvedValue({ url: null, localUrl: null, keySet: false, keyHint: null }),
     savePostiz: vi.fn().mockResolvedValue({ url: 'https://postiz.example/api', localUrl: null, keySet: true, keyHint: '...9876' }),
     testPostiz: vi.fn().mockResolvedValue({ channels: [{ id: 'c1', name: 'London Parkour', identifier: 'instagram' }], folders: 4 }),
+    postedCount: vi.fn().mockResolvedValue(0),
+    forgetPosted: vi.fn().mockResolvedValue(0),
     exportBackup: vi.fn().mockResolvedValue({ blob: new Blob(['database']), fileName: 'short_editor-export-2026-12-14_101500.db' }),
     importBackup: vi.fn().mockResolvedValue({ backupName: 'short_editor-import-2026-12-14_101500000000.db' }),
     sshKey: vi.fn().mockResolvedValue({ source: 'none', keyType: null, fingerprint: null, error: null, pasteBlocked: null }),
@@ -104,6 +106,18 @@ describe('SettingsPage', () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
       await waitFor(() => expect(a.savePostiz).toHaveBeenCalledWith({ key: '' }));
       expect(await screen.findByText('No Postiz key saved yet')).toBeInTheDocument();
+    });
+
+    it('forgets the posted videos after a confirmation that says how many', async () => {
+      const a = api({ postiz: vi.fn().mockResolvedValue(saved), postedCount: vi.fn().mockResolvedValue(3), forgetPosted: vi.fn().mockResolvedValue(3) });
+      render(<SettingsPage api={a} />);
+      expect(await screen.findByText(/remembers 3 posted videos/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Forget posted videos' }));
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.getByText(/forgets all 3 posted videos/)).toBeInTheDocument();
+      fireEvent.click(dialog.getByRole('button', { name: 'Forget posted videos' }));
+      await waitFor(() => expect(a.forgetPosted).toHaveBeenCalledTimes(1));
+      expect(await screen.findByText(/remembers 0 posted videos/)).toBeInTheDocument();
     });
 
     it('is not testable until an address and key are saved', async () => {
