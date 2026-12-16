@@ -63,25 +63,33 @@ def for_part(settings: PostizSettings, part_number: int | None) -> PostizSetting
     return settings.model_copy(update={"mode": "upload_and_queue", "caption": settings.overflow_caption, "approval": settings.overflow_approval})
 
 
-def part_time(first_record, postiz, gap_minutes: int, now: datetime) -> tuple[datetime, bool]:  # noqa: ANN001
-    """When a part 2 goes out: part 1's publish time plus the gap, or now when that time has passed (the flag says so). Raises when part 1 was not queued."""
+def part_slot(first_record, postiz, gap_minutes: int, now: datetime) -> tuple[datetime, str, str | None]:  # noqa: ANN001
+    """When and how a part 2 goes out. Part 1 has a real slot only once Postiz queues it (state QUEUE); a pipeline post stays a DRAFT with the time it was made, so that is no slot.
+
+    With a slot in the future, part 2 is scheduled at slot + gap, as part 1's post type. With no slot yet, part 2 is saved as a draft to place by hand, which never publishes. A slot that has passed blocks, never posts now.
+    Returns (when, post type, a line for the card log or None). Raises when part 1 was not queued.
+    """
     if first_record is None or first_record.status != "queued" or not first_record.group_id:
         raise BlockedError("Part 1 was not queued in Postiz, so part 2 has no time to follow. Nothing was sent", [])
     try:
         posts = postiz.group_posts(first_record.group_id)
     except PostizError as error:
         raise StageError(str(error)) from None
-    times = []
+    queued = []
     for post in posts:
+        if post.state != "QUEUE":
+            continue
         try:
             when = datetime.fromisoformat(post.publish_date.replace("Z", "+00:00"))
         except ValueError:
             continue
-        times.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
-    if not times:
-        raise BlockedError("Postiz gave no time for part 1, so part 2 has no time to follow. Nothing was sent", [])
-    target = min(times) + timedelta(minutes=gap_minutes)
-    return (target, False) if target > now else (now, True)
+        queued.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+    if not queued:
+        return now, "draft", "Part 1 has no scheduled time in Postiz yet, so this part is saved as a draft to place by hand. It is not posted"
+    slot = min(queued)
+    if slot <= now:
+        raise BlockedError("Part 1's time in Postiz has passed, so part 2 was not sent. Nothing was sent", [])
+    return slot + timedelta(minutes=gap_minutes), first_record.post_type, None
 
 
 def caption_labels(template: str, labels: dict[str, str], source_pattern: str, source_path: str) -> dict[str, str]:
@@ -217,10 +225,10 @@ class PostizExport:
         when = None
         if ctx.part_number is not None and ctx.part_number >= 2:
             first = exports.for_card(ctx.first_card_id) if ctx.first_card_id else None
-            when, passed = part_time(first, postiz, settings.part_gap_minutes, datetime.now(timezone.utc))
-            settings = settings.model_copy(update={"post_type": first.post_type})  # part 2 follows part 1's post type
-            if passed:
-                ctx.log("Part 1's time has passed, so this part is posted now")
+            when, post_type, note = part_slot(first, postiz, settings.part_gap_minutes, datetime.now(timezone.utc))
+            settings = settings.model_copy(update={"post_type": post_type})  # part 2 follows part 1's post type, or is a draft while part 1 has no slot
+            if note:
+                ctx.log(note)
         caption = settings.caption_override or render_caption(settings.caption, caption_labels(settings.caption, ctx.labels, settings.source_pattern, ctx.source_path))
         record = exports.start(ctx.card_id, sha, caption)
         try:

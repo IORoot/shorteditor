@@ -78,13 +78,21 @@ def test_the_gap_after_part_one_is_a_setting(env):
     assert when == datetime(2030, 1, 1, 10, 5, tzinfo=timezone.utc)
 
 
-def test_part_two_posts_now_and_says_so_when_part_one_time_has_passed(env):
+def test_part_two_blocks_when_part_one_slot_has_passed_and_never_posts_now(env):
     queue_part_one(env, publish="2020-01-01T10:00:00Z")
-    before = datetime.now(timezone.utc)
+    with pytest.raises(BlockedError) as blocked:
+        post_as_part(env, 2, card=env.other, **OVERFLOW)
+    assert "has passed" in blocked.value.reason
+    assert not any(name in ("schedule", "enqueue", "upload") for name in [call[0] for call in env.client.calls])
+
+
+def test_part_two_is_a_draft_when_part_one_has_no_scheduled_time_yet(env):
+    queue_part_one(env)
+    env.client.posts = [replace(INSTAGRAM_POST, state="DRAFT", publish_date="2026-12-16T16:20:09.684Z")]
     post_as_part(env, 2, card=env.other, **OVERFLOW)
-    [(_, _, when, *_)] = calls(env, "schedule")
-    assert before <= when <= datetime.now(timezone.utc)
-    assert any("time has passed" in line for line in env.log)
+    [(_, post_type, _, _, _, _)] = calls(env, "schedule")
+    assert post_type == "draft"
+    assert any("saved as a draft" in line for line in env.log)
 
 
 def test_part_two_blocks_when_part_one_was_not_queued_and_sends_nothing(env):
