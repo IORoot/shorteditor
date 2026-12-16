@@ -256,7 +256,7 @@ class PassRunner:
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
             if process:  # the card works in its own scratch folder on the worker, laid out like a local batch's folders
-                claimed = self._start_in_work_folder(claimed, worker)
+                claimed = self._start_in_work_folder(claimed, batch, worker, files)
                 root, card_folder = scratch_paths(batch, pass_id, claimed.work_folder)
                 work_batch = batch.model_copy(update={"output_root": card_folder})
             else:
@@ -323,13 +323,22 @@ class PassRunner:
                 pipeline.flush()
                 ffmpeg.flush()
 
-    def _start_in_work_folder(self, card: Pass, worker: Worker) -> Pass:
+    def _start_in_work_folder(self, card: Pass, batch: Batch, worker: Worker, files: Files) -> Pass:
         """Records the work folder a process_on_worker card uses, when it starts, so a later change in Settings does not move it.
-        A part uses its first card's, where the clips it renders from are."""
-        first = self._passes.get(card.split_of) if card.split_of is not None else None
-        folder = (first.work_folder if first is not None else "") or getattr(worker, "work_folder", None) or self._worker_scratch
+        A part uses its first card's, where the clips it renders from are; a split made before cards recorded a folder used the default."""
+        if card.split_of is not None:
+            first = self._passes.get(card.split_of)
+            folder = (first.work_folder if first is not None else "") or self._worker_scratch
+        else:
+            folder = getattr(worker, "work_folder", None) or self._worker_scratch
         if not posixpath.isabs(folder):
             raise StageError(f"The worker's work folder must be a full path starting with /, not {folder}. Change it in Settings")
+        if card.split_of is None:  # a split run again in a new folder leaves its clips and part folders in the old one
+            for old in (card, *self._passes.children(card.id)):
+                previous = old.work_folder or self._worker_scratch
+                if previous != folder:
+                    root, card_folder = scratch_paths(batch, old.id, previous)
+                    remove_or_owe(self._cleanups, worker.id, root, card_folder, files, card.batch_id)
         return self._passes.update(card.id, work_folder=folder)
 
     @staticmethod
