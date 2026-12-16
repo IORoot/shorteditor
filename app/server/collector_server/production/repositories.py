@@ -174,8 +174,14 @@ class PassRepository:
         self._db.execute("DELETE FROM production_cards WHERE id = ?", (pass_id,))  # its logs go with it; output files stay
 
     def queued(self) -> list[Pass]:
-        # Oldest first. A card put back in the queue after a block keeps its place.
-        return self._many("SELECT * FROM production_cards WHERE status = 'queued' ORDER BY id")
+        # Split parts go first, in the order their splits started (the first card's start), then part order: a split's parts
+        # run one after another and do not wait behind other videos. Every other card is oldest first, and a card put back in
+        # the queue after a block keeps its place.
+        return self._many(
+            "SELECT p.* FROM production_cards p LEFT JOIN production_cards f ON f.id = p.split_of "
+            "WHERE p.status = 'queued' "
+            "ORDER BY CASE WHEN p.split_of IS NULL THEN 1 ELSE 0 END, f.started_at, p.split_of, p.part_number, p.id"
+        )
 
     def running(self) -> list[Pass]:
         return self._many("SELECT * FROM production_cards WHERE status = 'running' ORDER BY id")
