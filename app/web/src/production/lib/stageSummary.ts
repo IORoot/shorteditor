@@ -8,6 +8,13 @@ interface Summarised {
   details?: StageDetails | null;
 }
 
+/** How long a stage that shows what it made has taken. Null for one whose summary line already gives its time. */
+export function stageTime(row: Summarised, now: number): string | null {
+  const made = row.details?.kind === 'clips' || row.details?.kind === 'video';
+  if (!made || !row.startedAt) return null;
+  return row.finishedAt ? `took ${span(elapsed(row.startedAt, row.finishedAt, now))}` : `${span(elapsed(row.startedAt, null, now))} so far`;
+}
+
 /** The line under a stage's name: what it made, in the card's own numbers, or how long it has taken. */
 export function stageSummary(row: Summarised, now: number): string {
   const details = row.details;

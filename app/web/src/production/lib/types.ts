@@ -310,6 +310,8 @@ export interface Pass {
   /** Per-stage settings the user set: the trims of each clip sit under apply_trims. */
   overrides: Record<string, Record<string, unknown>>;
   stages: StageRun[];
+  /** When a process-on-worker card copied its clips to the worker, and its video back. */
+  copyTimes?: Partial<Record<'to' | 'back', { startedAt: string; finishedAt: string | null }>>;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

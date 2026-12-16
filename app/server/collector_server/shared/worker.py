@@ -4,8 +4,10 @@ import os
 import re
 import shlex
 import subprocess
-from collections.abc import Callable
-from contextlib import nullcontext
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from subprocess import DEVNULL, PIPE, STDOUT
 from typing import ContextManager, Protocol
 
@@ -16,6 +18,53 @@ class Worker(Protocol):
     id: str
 
     def run(self, argv: list[str], on_line: Callable[[str], None]) -> int: ...
+
+
+class Stopped(BaseException):
+    """The running command was killed because its card was stopped or deleted. Not an Exception, so no stage takes it for its own failure."""
+
+
+STOP_POLL_SECONDS = 0.5
+_should_stop: ContextVar[Callable[[], bool] | None] = ContextVar("should_stop", default=None)
+
+
+@contextmanager
+def stop_when(check: Callable[[], bool]) -> Iterator[None]:
+    """While this is open, a command or copy a worker runs on this thread is killed once check() is true, and raises Stopped."""
+    token = _should_stop.set(check)
+    try:
+        yield
+    finally:
+        _should_stop.reset(token)
+
+
+@contextmanager
+def _stoppable(process: subprocess.Popen) -> Iterator[None]:
+    check = _should_stop.get()
+    if check is None:
+        yield
+        return
+    done, killed = threading.Event(), threading.Event()
+
+    def watch() -> None:
+        while True:
+            if check():
+                killed.set()
+                process.kill()  # ssh's terminal closes with it, which hangs up the command on the worker
+                return
+            if done.wait(STOP_POLL_SECONDS):
+                return
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
+        if killed.is_set():
+            process.wait()
+            raise Stopped()  # whatever the kill broke is not the answer
 
 
 class LocalWorker:
@@ -31,14 +80,15 @@ class LocalWorker:
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
         )
         assert process.stdout is not None
-        try:
-            for line in process.stdout:
-                on_line(line.rstrip("\n"))
-        except BaseException:
-            process.kill()  # nobody reads the pipe any more, so it would hang
-            process.wait()
-            raise
-        return process.wait()
+        with _stoppable(process):
+            try:
+                for line in process.stdout:
+                    on_line(line.rstrip("\n"))
+            except BaseException:
+                process.kill()  # nobody reads the pipe any more, so it would hang
+                process.wait()
+                raise
+            return process.wait()
 
 
 TERMINAL_CLOSING = re.compile(r"^Connection to \S+ closed\.$")  # what ssh prints when a forced terminal ends
@@ -177,17 +227,18 @@ class SshWorker:
             command = " ".join(shlex.quote(part) for part in self._remote_argv(argv))
             process = subprocess.Popen(self._ssh_argv(address, command, path, tty=True), stdin=DEVNULL, stdout=PIPE, stderr=STDOUT, text=True, errors="replace")
             assert process.stdout is not None
-            try:
-                for line in process.stdout:
-                    text = line.rstrip("\r\n")  # a terminal ends lines with CR LF
-                    if TERMINAL_CLOSING.match(text):
-                        continue  # ssh's own goodbye, not the command's output: a length probe would read it as the answer
-                    on_line(text)
-            except BaseException:
-                process.kill()  # ends ssh; with a terminal, the remote command gets a hang-up too
-                process.wait()
-                raise
-            code = process.wait()
+            with _stoppable(process):
+                try:
+                    for line in process.stdout:
+                        text = line.rstrip("\r\n")  # a terminal ends lines with CR LF
+                        if TERMINAL_CLOSING.match(text):
+                            continue  # ssh's own goodbye, not the command's output: a length probe would read it as the answer
+                        on_line(text)
+                except BaseException:
+                    process.kill()  # ends ssh; with a terminal, the remote command gets a hang-up too
+                    process.wait()
+                    raise
+                code = process.wait()
             # 255 is ssh's own error code, but a remote command can exit 255 too. It is a lost connection only if
             # the worker no longer answers, so a separate login checks.
             if code == SSH_CONNECTION_ERROR and self._login_fails(address, path):
@@ -208,7 +259,8 @@ class SshWorker:
             with source:
                 command = " ".join(shlex.quote(part) for part in ["python3", "-c", SEND_RAW_SCRIPT, remote_path, str(expected_size)])
                 process = subprocess.Popen(self._ssh_argv(address, command, path), stdin=source, stdout=PIPE, stderr=PIPE)
-                output, errors = process.communicate()  # stdin is the file itself: the bytes never pass through this process
+                with _stoppable(process):
+                    output, errors = process.communicate()  # stdin is the file itself: the bytes never pass through this process
             try:
                 code = self._transfer_code(process.returncode, address, path)
             except WorkerUnreachable:
@@ -240,19 +292,20 @@ class SshWorker:
             assert process.stdout is not None
             received, finished = 0, False
             try:
-                with open(part, "wb") as out:
-                    while True:
-                        chunk = process.stdout.read(RAW_CHUNK)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        received += len(chunk)
-                errors = process.stderr.read() if process.stderr else b""
-                code = self._transfer_code(process.wait(), address, path)
-                if code != 0 or received != expected_size:
-                    raise TransferError(f"the copy from the worker is {received} bytes, expected {expected_size} ({_last_line(errors)})")
-                os.replace(part, local_path)
-                finished = True
+                with _stoppable(process):
+                    with open(part, "wb") as out:
+                        while True:
+                            chunk = process.stdout.read(RAW_CHUNK)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            received += len(chunk)
+                    errors = process.stderr.read() if process.stderr else b""
+                    code = self._transfer_code(process.wait(), address, path)
+                    if code != 0 or received != expected_size:
+                        raise TransferError(f"the copy from the worker is {received} bytes, expected {expected_size} ({_last_line(errors)})")
+                    os.replace(part, local_path)
+                    finished = True
             finally:
                 if not finished:
                     process.kill()  # ends ssh if it is still sending

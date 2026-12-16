@@ -3,7 +3,7 @@ import { Fragment, useState } from 'react';
 import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { formatMegabytes } from '../../../shared/lib/format';
 import { clock, elapsed, span, timelineRows, type TimelineRow } from '../../lib/passDetail';
-import { stageSummary } from '../../lib/stageSummary';
+import { stageSummary, stageTime } from '../../lib/stageSummary';
 import type { BatchCard, Pass } from '../../lib/types';
 import { StageDetailsView } from './StageDetails';
 import { CONFIRM_ASK, NEEDS_CONFIRM } from './CutVersions';
@@ -59,12 +59,13 @@ function Chevron() {
 }
 
 /** A thin card in the pipeline that only shows where a copy happens: it is not a stage and runs nothing. */
-function CopyCard({ label, icon: Icon, chevron }: { label: string; icon: LucideIcon; chevron: boolean }) {
+function CopyCard({ label, icon: Icon, chevron, time }: { label: string; icon: LucideIcon; chevron: boolean; time: string | null }) {
   return (
     <li className="flex shrink-0 items-stretch">
       <div className="flex h-44 w-16 flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-text-3 px-1.5 text-center">
         <Icon size={15} aria-hidden="true" className="shrink-0 text-text-3" />
         <span className="text-caption font-semibold text-text-2">{label}</span>
+        {time ? <span className="text-caption text-text-2 tabular-nums">{time}</span> : null}
       </div>
       {chevron ? <Chevron /> : null}
     </li>
@@ -77,6 +78,12 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
   const failed = pass?.stages.find((stage) => stage.status === 'failed');
   const running = card.status === 'running';
   const taken = pass?.startedAt && (pass.finishedAt || running) ? elapsed(pass.startedAt, pass.finishedAt, now) : null;
+  const copyTime = (way: 'to' | 'back') => {
+    const copy = pass?.copyTimes?.[way];
+    if (!copy || (!copy.finishedAt && !running)) return null; // a copy that was cut short has no time to show
+    const time = span(elapsed(copy.startedAt, copy.finishedAt, now));
+    return copy.finishedAt ? `took ${time}` : `${time} so far`;
+  };
   const [openKey, setOpenKey] = useState<string | null>(null);
   const open = rows.find((row) => row.key === openKey) ?? null;
   // a stage not reached yet has no key of its own: the card's pipeline gives it, in the same order
@@ -125,7 +132,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
             const resend = !!onResendCuts && row.key === 'detect_action' && row.status === 'done' && CUTS_CHANGEABLE.includes(card.status);
             return (
               <Fragment key={`${row.key}-${index}`}>
-                {index === copyBefore ? <CopyCard label="Copying to worker" icon={Upload} chevron /> : null}
+                {index === copyBefore ? <CopyCard label="Copying to worker" icon={Upload} chevron time={copyTime('to')} /> : null}
                 <li aria-current={row.status === 'running' ? 'step' : undefined} className="flex min-w-[150px] flex-1 items-stretch">
                   <div className={`flex h-44 min-w-0 flex-1 flex-col gap-2 overflow-y-auto rounded-[14px] px-3 py-3.5 ${row.status === 'running' ? 'border-2 border-accent bg-accent-soft' : 'bg-fill-2'} ${isOpen ? 'ring-2 ring-accent' : ''}`}>
                     <div className="flex min-w-0 items-center justify-between gap-2">
@@ -162,6 +169,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                       </span>
                     </div>
                     <span className="text-caption text-text-2 tabular-nums">{stageSummary(row, now)}</span>
+                    {stageTime(row, now) ? <span className="text-caption text-text-2 tabular-nums">{stageTime(row, now)}</span> : null}
                     {video ? <span className="text-caption font-semibold tabular-nums">{formatMegabytes(video.sizeBytes)}</span> : null}
                     {rerendered ? <span className="text-caption font-semibold text-text-2">Re-rendered once to fit the limit</span> : null}
                     {row.details || (onOpenStage && stageKey) ? (
@@ -193,7 +201,7 @@ export function PassFlow({ card, pass, now, onPlayFrom, onChooseCut, onResendCut
                   </div>
                   {index < rows.length - 1 || index === copyAfter ? <Chevron /> : null}
                 </li>
-                {index === copyAfter ? <CopyCard label="Copying back from worker" icon={Download} chevron={index < rows.length - 1} /> : null}
+                {index === copyAfter ? <CopyCard label="Copying back from worker" icon={Download} chevron={index < rows.length - 1} time={copyTime('back')} /> : null}
               </Fragment>
             );
           })}

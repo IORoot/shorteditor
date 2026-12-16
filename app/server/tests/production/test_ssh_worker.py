@@ -7,7 +7,7 @@ import pytest
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 import collector_server.shared.worker as worker_module
-from collector_server.shared.worker import SshWorker, TransferError, WorkerUnreachable
+from collector_server.shared.worker import LocalWorker, SshWorker, Stopped, TransferError, WorkerUnreachable, stop_when
 from tests.helpers import make_ssh_key_pem as make_pem
 
 # A stand-in for the system ssh client. It logs its arguments, refuses the hosts named in FAKE_SSH_DOWN
@@ -440,3 +440,25 @@ def test_a_fetch_dropped_with_the_worker_gone_leaves_no_partial_file_here(fake_s
     with pytest.raises(WorkerUnreachable):
         make_worker().fetch_raw(str(remote), str(local), len(RAW_BYTES))
     assert not local.exists() and not (tmp_path / "copies" / "remote.mp4.part").exists()
+
+
+SLEEP = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+
+@pytest.mark.parametrize("make", [LocalWorker, make_worker], ids=["local", "ssh"])
+def test_a_running_command_is_killed_when_its_card_stops(fake_ssh, make):
+    worker, started = make(), time.monotonic()
+    with pytest.raises(Stopped), stop_when(lambda: time.monotonic() - started > 0.3):
+        worker.run(SLEEP, lambda line: None)
+    assert time.monotonic() - started < 10
+
+
+def test_a_copy_of_a_stopped_card_is_not_taken(fake_ssh, tmp_path):
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"x" * 100)
+    with stop_when(lambda: True):
+        with pytest.raises(Stopped):
+            make_worker().send_raw(str(source), str(tmp_path / "there.mp4"), 100)
+        with pytest.raises(Stopped):
+            make_worker().fetch_raw(str(source), str(tmp_path / "back.mp4"), 100)
+    assert not (tmp_path / "back.mp4").exists() and not (tmp_path / "back.mp4.part").exists()
