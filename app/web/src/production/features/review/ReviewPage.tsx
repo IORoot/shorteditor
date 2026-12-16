@@ -71,7 +71,7 @@ function CardActions({ card, busy, onAct, onRunCard }: { card: BatchCard; busy: 
       {confirming ? (
         <ConfirmDialog
           title="Delete this card?"
-          body="The card leaves the board with its logs. Its output folder on disk is deleted too. This can’t be undone."
+          body="The card leaves the board with its logs. Its output folder on disk is deleted too. This can’t be undone. Posts already sent to Postiz stay there; remove them in Postiz if you want them gone."
           confirmLabel="Delete card"
           busy={busy}
           error={null}
