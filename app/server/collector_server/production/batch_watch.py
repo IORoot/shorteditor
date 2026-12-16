@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .errors import InvalidInputError
 from .pattern import compile_pattern
 from .repositories import BatchRepository, PassRepository, folder_id
-from .service import ProductionService
+from .service import ProductionService, files_run_on
 from collector_server.shared.worker import WorkerUnreachable
 
 _log = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ class BatchWatcher:
         result = WatchCheck()
         problems: list[str] = []
         try:
-            scan = self._service.scan_folders(batch.run_on, batch.input_folder, compile_pattern(batch.folder_pattern))
+            scan = self._service.scan_folders(files_run_on(batch.run_on, batch.mode), batch.input_folder, compile_pattern(batch.folder_pattern))  # where the input folder is: the NAS for a process-on-worker batch
             with self._service.lock:  # the decision and the cards are one step
                 seen = self._batches.seen(batch_id)
                 replaced = self._tidy_seen(batch_id, seen)

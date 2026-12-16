@@ -325,3 +325,35 @@ def test_an_input_folder_that_cannot_be_read_forgets_nothing(world, tmp_path):
     os.rename(world.parent, tmp_path / "unplugged")
     assert world.watcher.check(batch.id).error
     assert folder in world.batches.seen(batch.id)
+
+
+def test_check_now_reads_a_process_on_worker_batch_from_the_nas_not_the_worker(world, monkeypatch):
+    world.folder("2026-11-07_a")
+    batch = world.make()
+    world.batches.update(batch.id, mode="process_on_worker", run_on="studio")  # its folders stay on the NAS; only the render is on the worker
+    read_from = []
+    real = world.service.scan_folders
+
+    def record(run_on, *args, **kwargs):
+        read_from.append(run_on)
+        return real("any", *args, **kwargs)  # the test machine has no worker named studio
+
+    monkeypatch.setattr(world.service, "scan_folders", record)
+    world.watcher.check(batch.id)
+    assert read_from == ["any"]
+
+
+def test_check_now_reads_a_normal_batch_from_its_own_worker(world, monkeypatch):
+    world.folder("2026-11-07_a")
+    batch = world.make()
+    world.batches.update(batch.id, run_on="studio")  # a normal batch's folders are on its worker's disk
+    read_from = []
+    real = world.service.scan_folders
+
+    def record(run_on, *args, **kwargs):
+        read_from.append(run_on)
+        return real("local", *args, **kwargs)
+
+    monkeypatch.setattr(world.service, "scan_folders", record)
+    world.watcher.check(batch.id)
+    assert read_from == ["studio"]
