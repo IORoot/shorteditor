@@ -1,5 +1,6 @@
 import io
 import json
+from datetime import datetime, timezone
 import urllib.error
 import urllib.parse
 
@@ -134,6 +135,26 @@ def test_enqueue_sends_schedule_type_when_asked():
     postiz, opener = client({"id": "q1", "group": "g1"})
     postiz.enqueue("p1", "schedule", "Hi", Media("m1", "p"), [])
     assert body_of(opener.requests[0])["post"]["type"] == "schedule"
+
+
+def test_schedule_posts_at_a_fixed_time_on_the_calendar_not_a_pipeline():
+    postiz, opener = client([{"postId": "sp1", "integration": {"id": "c1"}, "group": "g9"}])
+    when = datetime(2030, 1, 1, 10, 2, tzinfo=timezone.utc)
+    result = postiz.schedule("draft", when, "Hello", Media("m1", "https://x/m1.mp4"), [
+        ChannelPost("c1", "instagram", {"post_type": "post", "collaborators": [], "is_trial_reel": False}),
+    ])
+    request = opener.requests[0]
+    assert request.full_url.endswith("/api/public/v1/posts")
+    body = body_of(request)
+    assert body["type"] == "draft" and body["date"] == "2030-01-01T10:02:00.000Z" and "pipelineId" not in body
+    assert body["posts"][0]["integration"] == {"id": "c1"}
+    assert (result.group, [post.id for post in result.posts]) == ("g9", ["sp1"])
+
+
+def test_schedule_with_no_post_back_is_unclear():
+    postiz, _ = client([])
+    with pytest.raises(PostizUnclear):
+        postiz.schedule("schedule", datetime(2030, 1, 1, tzinfo=timezone.utc), "Hi", Media("m1", "p"), [])
 
 
 def test_http_error_is_postiz_error_without_key():

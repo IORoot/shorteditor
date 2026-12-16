@@ -157,27 +157,4 @@ describe('Post-iz settings in the stage form', () => {
     expect(screen.queryByText(/This setting cannot be edited here yet/)).toBeNull();
   });
 
-  it('edits the overflow section on its own pipeline, approval and post type', async () => {
-    vi.spyOn(postizLookup, 'folders').mockResolvedValue(FOLDERS);
-    vi.spyOn(postizLookup, 'pipelines').mockResolvedValue(PIPELINES);
-    const onValue = vi.fn();
-    const overflowSchema = {
-      ...info.settingsSchema,
-      properties: {
-        ...(info.settingsSchema.properties as Record<string, unknown>),
-        overflowPipelineId: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null, title: 'Overflow pipeline', description: 'Part 2 onward.', widget: 'postiz_pipeline' },
-        overflowChannels: { type: 'array', default: [], title: 'Overflow channels', description: 'Which.', widget: 'postiz_channels' },
-        overflowApproval: { type: 'string', enum: ['auto', 'manual'], default: 'auto', title: 'Overflow approval', description: 'Each part.' },
-        overflowPostType: { type: 'string', enum: ['schedule', 'draft'], default: 'schedule', title: 'Overflow post type', description: 'Post.' },
-      },
-    };
-    const step: StageStep = { key: 'postiz_export', enabled: true, settings: { overflowPipelineId: 'p2' } };
-    render(<StageSettings step={step} info={{ ...info, settingsSchema: overflowSchema }} position={4} total={4} drafts={{}} problems={{}} onText={vi.fn()} onValue={onValue} onToggle={vi.fn()} onRemove={vi.fn()} />);
-    fireEvent.change(await screen.findByLabelText('Overflow pipeline'), { target: { value: 'p1' } });
-    expect(onValue).toHaveBeenCalledWith(expect.objectContaining({ name: 'overflowPipelineId' }), 'p1');
-    expect(await screen.findByText('Channel (youtube)')).toBeInTheDocument();
-    expect(screen.queryByText('London Parkour (instagram)')).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'Draft' }));
-    expect(onValue).toHaveBeenCalledWith(expect.objectContaining({ name: 'overflowPostType' }), 'draft');
-  });
 });

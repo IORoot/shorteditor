@@ -1,17 +1,16 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+
 import pytest
 
 from collector_server.production.stage_api import BlockedError
 from collector_server.production.stages.postiz_export import STAGE
-from tests.production.test_postiz_export import INSTAGRAM, YOUTUBE, Env
+from tests.production.test_postiz_export import INSTAGRAM, INSTAGRAM_POST, NOW, Env
 
 MAIN = {"pipelineId": "main-pipe", "channels": [INSTAGRAM], "caption": "Main {{name}}", "approval": "auto", "postType": "schedule"}
-OVERFLOW = {
-    "overflowPipelineId": "overflow-pipe",
-    "overflowChannels": [YOUTUBE],
-    "overflowCaption": "Part caption {{name}}",
-    "overflowApproval": "auto",
-    "overflowPostType": "draft",
-}
+OVERFLOW = {"overflowCaption": "Part caption {{name}}", "overflowApproval": "auto"}
+PART_ONE_TIME = "2030-01-01T10:00:00Z"
+PART_TWO_TIME = datetime(2030, 1, 1, 10, 2, tzinfo=timezone.utc)  # part 1's time plus the default 2 minutes
 
 
 @pytest.fixture
@@ -19,75 +18,119 @@ def env(db, tmp_path):
     return Env(db, tmp_path)
 
 
-def post_as_part(env, part_number, card=None, **settings):
-    """Runs the post stage for a card that is part N of a split (None for an unsplit clip)."""
+def post_as_part(env, part_number, card=None, first=None, **settings):
+    """Runs the post stage for a card that is part N of a split. first is the split's first card, which is part 1."""
     ctx = env.ctx(card)
     ctx.part_number = part_number
+    ctx.first_card_id = (first or env.card).id
     values = {"folderId": "f1", **MAIN, **settings}
     return STAGE.run(env.video, STAGE.settings_model(**values), ctx)
 
 
-def enqueued(env):
-    return [call for call in env.client.calls if call[0] == "enqueue"]
+def calls(env, name):
+    return [call for call in env.client.calls if call[0] == name]
 
 
-def test_part_one_posts_with_the_main_section(env):
+def queue_part_one(env, post_type="schedule", publish=PART_ONE_TIME):
+    """Part 1 as the export left it: queued on the main pipeline, with its time in Postiz."""
+    env.client.posts = [replace(INSTAGRAM_POST, publish_date=publish)]
+    record = env.exports.start(env.card.id, "part-one-sha", "Main Saturday class")
+    env.exports.update(record, status="queued", kind="post", post_type=post_type, group_id="g1", queue_id="q1",
+                       pipeline_id="main-pipe", media_id="m1", post_ids=[{"id": "p1", "integration": "c1"}])
+    return record
+
+
+def test_part_one_still_queues_on_the_main_pipeline(env):
     post_as_part(env, 1, **OVERFLOW)
-    [(_, pipeline, post_type, caption, _, channels)] = enqueued(env)
+    [(_, pipeline, post_type, caption, _, channels)] = calls(env, "enqueue")
     assert (pipeline, post_type, caption) == ("main-pipe", "schedule", "Main Saturday class")
+    assert [channel[0] for channel in channels] == ["c1"]
+    assert calls(env, "schedule") == []
+
+
+def test_part_two_goes_on_the_calendar_two_minutes_after_part_one_and_not_a_pipeline(env):
+    queue_part_one(env)
+    post_as_part(env, 2, card=env.other, **OVERFLOW)
+    assert calls(env, "enqueue") == []
+    [(_, post_type, when, caption, _, channels)] = calls(env, "schedule")
+    assert (post_type, when, caption) == ("schedule", PART_TWO_TIME, "Part caption Saturday class")
     assert [channel[0] for channel in channels] == ["c1"]
 
 
-def test_a_part_after_the_first_posts_with_the_overflow_section(env):
-    post_as_part(env, 2, **OVERFLOW)
-    [(_, pipeline, post_type, caption, _, channels)] = enqueued(env)
-    assert (pipeline, post_type, caption) == ("overflow-pipe", "draft", "Part caption Saturday class")
-    assert [channel[0] for channel in channels] == ["c2"]
+def test_part_two_is_recorded_as_a_queued_post_with_its_own_group(env):
+    queue_part_one(env)
+    post_as_part(env, 2, card=env.other, **OVERFLOW)
+    record = env.exports.for_card(env.other.id)
+    assert (record.status, record.group_id, record.kind) == ("queued", "g2", "post")
 
 
-def test_a_part_with_no_overflow_pipeline_blocks_naming_the_pipeline_and_sends_nothing(env):
+def test_part_two_follows_a_draft_part_one(env):
+    queue_part_one(env, post_type="draft")
+    post_as_part(env, 2, card=env.other, **OVERFLOW)
+    [(_, post_type, *_)] = calls(env, "schedule")
+    assert post_type == "draft"
+
+
+def test_the_gap_after_part_one_is_a_setting(env):
+    queue_part_one(env)
+    post_as_part(env, 2, card=env.other, **OVERFLOW, partGapMinutes=5)
+    [(_, _, when, *_)] = calls(env, "schedule")
+    assert when == datetime(2030, 1, 1, 10, 5, tzinfo=timezone.utc)
+
+
+def test_part_two_posts_now_and_says_so_when_part_one_time_has_passed(env):
+    queue_part_one(env, publish="2020-01-01T10:00:00Z")
+    before = datetime.now(timezone.utc)
+    post_as_part(env, 2, card=env.other, **OVERFLOW)
+    [(_, _, when, *_)] = calls(env, "schedule")
+    assert before <= when <= datetime.now(timezone.utc)
+    assert any("time has passed" in line for line in env.log)
+
+
+def test_part_two_blocks_when_part_one_was_not_queued_and_sends_nothing(env):
     with pytest.raises(BlockedError) as blocked:
-        post_as_part(env, 3, **{**OVERFLOW, "overflowPipelineId": None})
-    assert "overflow pipeline" in blocked.value.reason.lower()
-    assert "Overflow pipeline" in blocked.value.reason
-    assert blocked.value.choices == []
+        post_as_part(env, 2, card=env.other, **OVERFLOW)
+    assert "Part 1 was not queued" in blocked.value.reason
     assert env.client.calls == []
-    assert env.exports.for_card(env.card.id) is None
+    assert env.exports.for_card(env.other.id) is None
 
 
-def test_an_unsplit_clip_ignores_the_overflow_section(env):
-    post_as_part(env, None, **{**OVERFLOW, "overflowPipelineId": None})
-    [(_, pipeline, post_type, caption, _, _)] = enqueued(env)
-    assert (pipeline, post_type, caption) == ("main-pipe", "schedule", "Main Saturday class")
+def test_part_two_blocks_when_part_one_was_upload_only(env):
+    record = env.exports.start(env.card.id, "part-one-sha", "Main Saturday class")
+    env.exports.update(record, status="uploaded", kind="upload")
+    with pytest.raises(BlockedError):
+        post_as_part(env, 2, card=env.other, **OVERFLOW)
+    assert env.client.calls == []
 
 
-def test_an_unsplit_clip_with_no_overflow_section_posts_as_before(env):
-    post_as_part(env, None)
-    [(_, pipeline, *_)] = enqueued(env)
-    assert pipeline == "main-pipe"
-
-
-def test_approval_on_one_part_card_does_not_hold_or_release_another(env):
-    second = env.other
-    third = env.passes.create(env.card.batch_id, "2026-11-21T10:00:00+00:00", folder=str(env.tmp_path / "third"))
-    settings = STAGE.settings_model(**{**MAIN, **OVERFLOW, "overflowApproval": "manual"})
-    held_second = STAGE.holds_for_approval(STAGE.settings_for_part(settings, 2))
-    held_third = STAGE.holds_for_approval(STAGE.settings_for_part(settings, 3))
-    assert (held_second, held_third) == (True, True)
-
-    post_as_part(env, 2, card=second, **{**OVERFLOW, "overflowApproval": "manual"})  # part 2 runs (its approval was given)
-    assert len(enqueued(env)) == 1
-    assert env.exports.for_card(second.id) is not None
-    assert env.exports.for_card(third.id) is None  # the other part card is untouched
-    assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 3)) is True
-
-
-def test_the_main_approval_does_not_hold_a_part_card_on_the_overflow_approval(env):
+def test_part_two_uses_the_part_two_caption_and_approval(env):
     settings = STAGE.settings_model(**{**MAIN, **OVERFLOW, "approval": "manual", "overflowApproval": "auto"})
     assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 2)) is False
     assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 1)) is True
 
 
-def test_the_overflow_section_has_no_delay_setting():
+def test_an_unsplit_clip_posts_as_before(env):
+    post_as_part(env, None, **OVERFLOW)
+    [(_, pipeline, post_type, caption, _, _)] = calls(env, "enqueue")
+    assert (pipeline, post_type, caption) == ("main-pipe", "schedule", "Main Saturday class")
+
+
+def test_the_overflow_pipeline_setting_is_gone():
     fields = STAGE.settings_model.model_fields
-    assert not any("delay" in name or "offset" in name for name in fields)
+    assert not any(name.startswith("overflow_pipeline") or name.startswith("overflow_channels") or name == "overflow_post_type" for name in fields)
+    assert "part_gap_minutes" in fields
+
+
+def test_approval_on_one_part_card_does_not_hold_or_release_another(env):
+    second = env.other
+    third = env.passes.create(env.card.batch_id, NOW, folder=str(env.tmp_path / "third"))
+    settings = STAGE.settings_model(**{**MAIN, **OVERFLOW, "overflowApproval": "manual"})
+    assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 2)) is True
+    assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 3)) is True
+
+    queue_part_one(env)
+    post_as_part(env, 2, card=second, **{**OVERFLOW, "overflowApproval": "manual"})  # part 2 runs (its approval was given)
+    assert len(calls(env, "schedule")) == 1
+    assert env.exports.for_card(second.id) is not None
+    assert env.exports.for_card(third.id) is None  # the other part card is untouched
+    assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 3)) is True

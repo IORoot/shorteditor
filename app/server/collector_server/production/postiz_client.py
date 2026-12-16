@@ -10,6 +10,7 @@ import urllib.parse
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 CLIENT_NAME = "ldnpk-video-editor/1.0"  # the name the user's Cloudflare rule lets through
 _READ_SECONDS = 30
@@ -207,6 +208,33 @@ class PostizClient:
                 integration = row.get("integration")
                 posts.append(EnqueuedPost(id=str(row["id"]), integration=str(integration.get("id", "") if isinstance(integration, dict) else integration or "")))
         return Enqueued(id=str(result["id"]), group=str(result.get("group", "")), posts=posts)
+
+    def schedule(self, post_type: str, when: datetime, caption: str, media: Media, channels: list[ChannelPost]) -> Enqueued:
+        """A post at a fixed time, on the calendar, not in a pipeline's queue. The group is read back from the posts when the answer leaves it out."""
+        posts = [
+            {"integration": {"id": c.id}, "value": [{"content": caption, "image": [{"id": media.id, "path": media.path}]}], "settings": {"__type": c.identifier, **c.settings}}
+            for c in channels
+        ]
+        stamp = when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        payload = {"type": post_type, "date": stamp, "shortLink": False, "tags": [], "posts": posts}
+        result = self._request("POST", "/public/v1/posts", json.dumps(payload).encode())
+        rows = result if isinstance(result, list) else (result.get("posts") or [] if isinstance(result, dict) else [])
+        group = str(result.get("group") or "") if isinstance(result, dict) else ""
+        created = []
+        for row in rows:
+            if isinstance(row, dict) and (row.get("postId") or row.get("id")):
+                integration = row.get("integration")
+                created.append(EnqueuedPost(id=str(row.get("postId") or row["id"]), integration=str(integration.get("id", "") if isinstance(integration, dict) else integration or "")))
+                group = group or str(row.get("group") or "")
+        if not created:
+            raise PostizUnclear("Postiz did not return the scheduled post, so it may or may not exist")
+        if not group:
+            ids = {post.id for post in created}
+            window = (when - timedelta(hours=1)).isoformat(timespec="seconds"), (when + timedelta(hours=1)).isoformat(timespec="seconds")
+            group = next((listed.group for listed in self.posts_between(*window) if listed.id in ids and listed.group), "")
+        if not group:
+            raise PostizUnclear("Postiz did not say which group the scheduled post is in, so it may or may not exist")
+        return Enqueued(id=group, group=group, posts=created)
 
     def group_posts(self, group: str) -> list[GroupPost]:
         try:

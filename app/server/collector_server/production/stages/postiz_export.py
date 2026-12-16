@@ -36,11 +36,9 @@ class PostizSettings(CamelModel):
     source_pattern: str = Field(DEFAULT_FOLDER_REGEX, max_length=200, title="Folder regex", description="Matches the card's folder inside the scan folder, with / between folders. Each named part, such as (?P<session_date>\\d{4}-\\d{2}-\\d{2}), becomes a caption tag. Name and date are built in and cannot be used. The default matches the default collection folders, such as 2026-11-20_Fri-class.")
     approval: Literal["auto", "manual"] = Field("auto", title="Approval", description="Auto approves the card and posts as soon as it reaches this stage. Manual keeps the card in Review, and approving it posts.")
     post_type: Literal["schedule", "draft"] = Field("schedule", title="Post type", description="Schedule puts the post in the next free slot of the Postiz pipeline. Draft saves it for you to schedule in Postiz.")
-    overflow_pipeline_id: str | None = Field(None, max_length=100, title="Overflow pipeline", description="The Postiz pipeline for part 2 onward of a split video. Those parts block until one is set, and never use the main pipeline. Part 1 and unsplit clips use the main pipeline.", json_schema_extra={"widget": "postiz_pipeline"})
-    overflow_channels: list[ChannelChoice] = Field([], max_length=20, title="Overflow channels", description="The channels of the overflow pipeline, with their options. They come from the overflow pipeline.", json_schema_extra={"widget": "postiz_channels"})
-    overflow_caption: str = Field("{{name}}", max_length=2000, title="Overflow caption", description="The caption for part 2 onward. Uses the same tags as the caption.")
-    overflow_approval: Literal["auto", "manual"] = Field("auto", title="Overflow approval", description="Set separately for each part card. Auto posts a part as soon as it reaches this stage. Manual holds that part in Review until you approve it.")
-    overflow_post_type: Literal["schedule", "draft"] = Field("schedule", title="Overflow post type", description="Schedule puts the post in the next free slot of the overflow pipeline. Draft saves it for you to schedule in Postiz.")
+    part_gap_minutes: int = Field(2, ge=0, le=1440, title="Part 2 gap (minutes)", description="Part 2 onward goes on the calendar this many minutes after part 1's time, not into a pipeline. Part 2 follows part 1's post type.")
+    overflow_caption: str = Field("{{name}}", max_length=2000, title="Part 2 caption", description="The caption for part 2 onward. Uses the same tags as the caption.")
+    overflow_approval: Literal["auto", "manual"] = Field("auto", title="Part 2 approval", description="Set separately for each part card. Auto posts a part as soon as it reaches this stage. Manual holds that part in Review until you approve it.")
     choice: str | None = Field(None, json_schema_extra={"hidden": True})  # set from the blocked card, not by hand
     caption_override: str | None = Field(None, max_length=2000, json_schema_extra={"hidden": True})  # the caption edited for one card
 
@@ -59,13 +57,31 @@ class PostizSettings(CamelModel):
 
 
 def for_part(settings: PostizSettings, part_number: int | None) -> PostizSettings:
-    """The settings a card posts with. Part 1 and unsplit clips use the main section; part 2 onward use the overflow section, which always queues."""
+    """The settings a card posts with. Part 1 and unsplit clips use the main section; part 2 onward use the same channels with the part 2 caption and approval, and always post."""
     if part_number is None or part_number < 2:
         return settings
-    return settings.model_copy(update={
-        "mode": "upload_and_queue", "pipeline_id": settings.overflow_pipeline_id, "channels": settings.overflow_channels, "caption": settings.overflow_caption,
-        "approval": settings.overflow_approval, "post_type": settings.overflow_post_type,
-    })
+    return settings.model_copy(update={"mode": "upload_and_queue", "caption": settings.overflow_caption, "approval": settings.overflow_approval})
+
+
+def part_time(first_record, postiz, gap_minutes: int, now: datetime) -> tuple[datetime, bool]:  # noqa: ANN001
+    """When a part 2 goes out: part 1's publish time plus the gap, or now when that time has passed (the flag says so). Raises when part 1 was not queued."""
+    if first_record is None or first_record.status != "queued" or not first_record.group_id:
+        raise BlockedError("Part 1 was not queued in Postiz, so part 2 has no time to follow. Nothing was sent", [])
+    try:
+        posts = postiz.group_posts(first_record.group_id)
+    except PostizError as error:
+        raise StageError(str(error)) from None
+    times = []
+    for post in posts:
+        try:
+            when = datetime.fromisoformat(post.publish_date.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        times.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+    if not times:
+        raise BlockedError("Postiz gave no time for part 1, so part 2 has no time to follow. Nothing was sent", [])
+    target = min(times) + timedelta(minutes=gap_minutes)
+    return (target, False) if target > now else (now, True)
 
 
 def caption_labels(template: str, labels: dict[str, str], source_pattern: str, source_path: str) -> dict[str, str]:
@@ -179,8 +195,6 @@ class PostizExport:
     def run(self, data: VideoData, settings: PostizSettings, ctx: StageContext) -> VideoData:
         postiz, exports = ctx.postiz(), ctx.exports
         settings = for_part(settings, ctx.part_number)
-        if ctx.part_number is not None and ctx.part_number >= 2 and not settings.pipeline_id:
-            raise BlockedError(f"Part {ctx.part_number} needs an overflow pipeline. Choose one under Overflow pipeline in the Post-iz settings, then run again. Nothing was sent to the main pipeline", [])
         if postiz is None or exports is None:
             raise StageError("Postiz is not set up. Add the address and key in Settings")
         sha = _sha256(_file(data))
@@ -199,7 +213,14 @@ class PostizExport:
         return self._post(data, settings, ctx, postiz, exports, sha, earlier)
 
     def _post(self, data: VideoData, settings: PostizSettings, ctx: StageContext, postiz, exports, sha: str, earlier) -> VideoData:  # noqa: ANN001
-        """The first post, or an upload of a card whose earlier record was only an upload, failed, or was checked."""
+        """The first post, or an upload of a card whose earlier record was only an upload, failed, or was checked. A part 2 onward goes on the calendar at part 1's time."""
+        when = None
+        if ctx.part_number is not None and ctx.part_number >= 2:
+            first = exports.for_card(ctx.first_card_id) if ctx.first_card_id else None
+            when, passed = part_time(first, postiz, settings.part_gap_minutes, datetime.now(timezone.utc))
+            settings = settings.model_copy(update={"post_type": first.post_type})  # part 2 follows part 1's post type
+            if passed:
+                ctx.log("Part 1's time has passed, so this part is posted now")
         caption = settings.caption_override or render_caption(settings.caption, caption_labels(settings.caption, ctx.labels, settings.source_pattern, ctx.source_path))
         record = exports.start(ctx.card_id, sha, caption)
         try:
@@ -207,7 +228,7 @@ class PostizExport:
             media = postiz.upload(_file(data))
             upload_only = earlier is not None and earlier.status == "uploaded" and earlier.kind == "upload"  # an upload-only record stays upload-only, whatever the mode is now
             queue = not upload_only and settings.mode == "upload_and_queue"
-            queues = queue and bool(settings.pipeline_id and settings.channels)
+            queues = queue and bool(settings.channels) and (when is not None or bool(settings.pipeline_id))
             exports.update(record, status="uploaded", media_id=media.id, folder=settings.folder_id, post_type=settings.post_type, kind="post" if queues else "upload")
             ctx.log(f"Uploaded as media {media.id}")
             if settings.folder_id:
@@ -216,7 +237,12 @@ class PostizExport:
                     ctx.log("Moved it into the media folder")
                 except PostizError as error:  # the video is already in Postiz; a folder is only tidiness, so the post goes ahead
                     ctx.log(f"Could not move it into the media folder, so it stays in the library root: {error}")
-            if queues:
+            if queues and when is not None:
+                scheduled = postiz.schedule(settings.post_type, when, caption, media, _posts(settings, caption))
+                exports.update(record, status="queued", queue_id=scheduled.id, pipeline_id=settings.pipeline_id, group_id=scheduled.group,
+                               post_ids=[{"id": post.id, "integration": post.integration} for post in scheduled.posts], **_cut(ctx))
+                ctx.log(f"Scheduled for {when.isoformat(timespec='minutes')} ({settings.post_type})")
+            elif queues:
                 queued = postiz.enqueue(settings.pipeline_id, settings.post_type, caption, media, _posts(settings, caption))
                 exports.update(record, status="queued", queue_id=queued.id, pipeline_id=settings.pipeline_id, group_id=queued.group,
                                post_ids=[{"id": post.id, "integration": post.integration} for post in queued.posts], **_cut(ctx))
