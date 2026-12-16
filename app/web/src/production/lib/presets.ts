@@ -60,6 +60,13 @@ export function defaultManyForm(workers: WorkerInfo[] = []): ManyForm {
 /** The "Run on" values that name no worker: a batch that processes on a worker must have one of its own. */
 export const notAWorker = (runOn: string): boolean => runOn === 'any' || runOn === 'local';
 
+/** Whether the batch's settings plan to copy its clips to an SSH worker and the video back. Any worker and Fallback order need one to exist. */
+export function plansWorkerCopies(batch: Pick<Batch, 'mode' | 'runOn'>, workers: ReadonlyArray<{ id: string }>): boolean {
+  if (batch.mode !== PROCESS_ON_WORKER_MODE || batch.runOn === 'local') return false;
+  if (batch.runOn !== 'any' && batch.runOn !== FALLBACK_ID) return true;
+  return workers.some((worker) => !notAWorker(worker.id));
+}
+
 const settingsValid = (form: SettingsForm): boolean => form.pipelineId !== null && (!form.processOnWorker || !notAWorker(form.runOn));
 
 /** A one-off batch that ignores subfolders needs no pattern: its one card is the parent folder. */

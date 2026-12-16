@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import type { ProductionApi } from '../../lib/api';
-import type { BatchCard, Pass } from '../../lib/types';
+import type { Batch, BatchCard, Pass } from '../../lib/types';
 
 export const LIVE_MS = 1500;
 
 export interface PassLive {
   /** The batch's name, for the middle crumb; undefined until the batch is read. */
   batchName: string | undefined;
+  /** The batch that holds the card, once it is read. */
+  batch: Batch | undefined;
   /** The card's pass with its stages, once the batch is read. */
   pass: Pass | undefined;
   /** The clock, ticking once a second while the pass runs. */
@@ -42,6 +44,7 @@ export function usePassLive(api: Pick<ProductionApi, 'batchDetail'>, card: Batch
   const data = detail.state.status === 'ready' ? detail.state.data : null;
   return {
     batchName: data?.batch.name,
+    batch: data?.batch,
     pass: data && passId !== null ? data.passes.find((p) => p.id === passId) : undefined,
     now,
     reload,

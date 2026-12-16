@@ -506,3 +506,32 @@ describe('ReviewRoute', () => {
   });
 
 });
+
+describe('ReviewRoute copy cards', () => {
+  const ssh = { id: 'w1', label: 'Studio PC' };
+  const local = { id: 'local', label: 'This computer' };
+
+  it.each([
+    ['process_on_worker', 'w1', [local, ssh], true],
+    ['process_on_worker', 'any', [local, ssh], true],
+    ['process_on_worker', 'fallback', [local, ssh], true],
+    ['process_on_worker', 'fallback', [local], false],
+    ['process_on_worker', 'local', [local, ssh], false],
+    ['normal', 'w1', [local, ssh], false],
+  ])('shows copy cards for a %s batch on %s only when its planned route has a worker (%#)', async (mode, runOn, workers, shown) => {
+    const card = makeCard({ status: 'queued', batchId: 1, passId: 11, pipeline: ['Scan folder', 'Render'], pipelineKeys: ['scan_folder', 'render_output'] });
+    const api = {
+      cards: vi.fn().mockResolvedValue([card]),
+      defaults: vi.fn().mockResolvedValue({ workers }),
+      pipelines: vi.fn().mockResolvedValue([]),
+      outputUrl: () => '',
+      batchDetail: vi.fn().mockResolvedValue({ batch: { name: 'Saturday batch', mode, runOn }, passes: [] }),
+      passLog: vi.fn().mockResolvedValue({ lines: [], entries: [] }),
+    };
+    render(<ReviewRoute api={api as unknown as ProductionApi} cardId={11} onBack={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Saturday batch' });
+    await act(async () => {});
+    expect(screen.queryByText('Copying to worker') !== null).toBe(shown);
+    expect(screen.queryByText('Copying back from worker') !== null).toBe(shown);
+  });
+});
