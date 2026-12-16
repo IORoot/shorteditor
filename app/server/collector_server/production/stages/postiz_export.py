@@ -63,33 +63,35 @@ def for_part(settings: PostizSettings, part_number: int | None) -> PostizSetting
     return settings.model_copy(update={"mode": "upload_and_queue", "caption": settings.overflow_caption, "approval": settings.overflow_approval})
 
 
-def part_slot(first_record, postiz, gap_minutes: int, now: datetime) -> tuple[datetime, str, str | None]:  # noqa: ANN001
-    """When and how a part 2 goes out. Part 1 has a real slot only once Postiz queues it (state QUEUE); a pipeline post stays a DRAFT with the time it was made, so that is no slot.
+def part_slot(first_record, postiz, gap_minutes: int, part_number: int, now: datetime) -> tuple[datetime, str, str | None]:  # noqa: ANN001
+    """When and how a part 2 onward goes out. Part n goes at part 1's slot plus (n - 1) gaps, each part after the one before it.
 
-    With a slot in the future, part 2 is scheduled at slot + gap, as part 1's post type. With no slot yet, part 2 is saved as a draft to place by hand, which never publishes. A slot that has passed blocks, never posts now.
+    Part 1's slot is the time Postiz gives its pipeline post: projected before it is claimed, stored after. A pipeline post with no time is a DRAFT with no slot.
+    With a slot in the future the part is scheduled as part 1's post type. With no slot yet it is saved as a draft to place by hand, which never publishes.
+    A slot that has passed blocks the card. Nothing posts now.
     Returns (when, post type, a line for the card log or None). Raises when part 1 was not queued.
     """
     if first_record is None or first_record.status != "queued" or not first_record.group_id:
-        raise BlockedError("Part 1 was not queued in Postiz, so part 2 has no time to follow. Nothing was sent", [])
+        raise BlockedError("Part 1 was not queued in Postiz, so this part has no time to follow. Nothing was sent", [])
     try:
         posts = postiz.group_posts(first_record.group_id)
     except PostizError as error:
         raise StageError(str(error)) from None
-    queued = []
+    slots = []
     for post in posts:
-        if post.state != "QUEUE":
+        if post.slot_source not in ("projected", "claimed") and post.state != "QUEUE":
             continue
         try:
             when = datetime.fromisoformat(post.publish_date.replace("Z", "+00:00"))
         except ValueError:
             continue
-        queued.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
-    if not queued:
-        return now, "draft", "Part 1 has no scheduled time in Postiz yet, so this part is saved as a draft to place by hand. It is not posted"
-    slot = min(queued)
+        slots.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+    if not slots:
+        return now, "draft", "Part 1 has no slot in Postiz yet, so this part is saved as a draft to place by hand. It is not posted"
+    slot = min(slots)
     if slot <= now:
-        raise BlockedError("Part 1's time in Postiz has passed, so part 2 was not sent. Nothing was sent", [])
-    return slot + timedelta(minutes=gap_minutes), first_record.post_type, None
+        raise BlockedError("Part 1's slot in Postiz has passed, so this part was not sent. Nothing was sent", [])
+    return slot + timedelta(minutes=gap_minutes * (part_number - 1)), first_record.post_type, None
 
 
 def caption_labels(template: str, labels: dict[str, str], source_pattern: str, source_path: str) -> dict[str, str]:
@@ -225,7 +227,7 @@ class PostizExport:
         when = None
         if ctx.part_number is not None and ctx.part_number >= 2:
             first = exports.for_card(ctx.first_card_id) if ctx.first_card_id else None
-            when, post_type, note = part_slot(first, postiz, settings.part_gap_minutes, datetime.now(timezone.utc))
+            when, post_type, note = part_slot(first, postiz, settings.part_gap_minutes, ctx.part_number, datetime.now(timezone.utc))
             settings = settings.model_copy(update={"post_type": post_type})  # part 2 follows part 1's post type, or is a draft while part 1 has no slot
             if note:
                 ctx.log(note)

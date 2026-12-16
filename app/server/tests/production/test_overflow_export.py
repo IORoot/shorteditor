@@ -142,3 +142,24 @@ def test_approval_on_one_part_card_does_not_hold_or_release_another(env):
     assert env.exports.for_card(second.id) is not None
     assert env.exports.for_card(third.id) is None  # the other part card is untouched
     assert STAGE.holds_for_approval(STAGE.settings_for_part(settings, 3)) is True
+
+
+def projected(publish, state="DRAFT"):
+    return replace(INSTAGRAM_POST, state=state, publish_date=publish, slot_source="projected")
+
+
+def test_part_two_follows_a_projected_slot_for_a_pipeline_draft(env):
+    queue_part_one(env)
+    env.client.posts = [projected("2026-12-21T12:00:00.000Z")]
+    post_as_part(env, 2, card=env.other, **OVERFLOW)
+    [(_, post_type, when, *_)] = calls(env, "schedule")
+    assert (post_type, when) == ("schedule", datetime(2026, 12, 21, 12, 2, tzinfo=timezone.utc))
+
+
+def test_part_three_is_two_minutes_after_part_two(env):
+    queue_part_one(env)
+    env.client.posts = [projected("2026-12-21T12:00:00.000Z")]
+    third = env.passes.create(env.card.batch_id, NOW, folder=str(env.tmp_path / "third"))
+    post_as_part(env, 3, card=third, first=env.card, **OVERFLOW)
+    [(_, _, when, *_)] = calls(env, "schedule")
+    assert when == datetime(2026, 12, 21, 12, 4, tzinfo=timezone.utc)

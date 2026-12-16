@@ -82,6 +82,8 @@ class ChannelPost:
 class EnqueuedPost:
     id: str
     integration: str  # the channel's ID
+    publish_date: str = ""  # the slot Postiz projects for a pipeline post, or the stored time; "" when unknown
+    slot_source: str = ""  # "projected" for a slot not yet claimed, "claimed" once stored, "" when there is none
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,7 @@ class GroupPost:
     publish_date: str
     channel: Channel
     image: list[Media]
+    slot_source: str = ""  # "projected" or "claimed" for a pipeline post; "" otherwise
 
 
 @dataclass(frozen=True)
@@ -206,7 +209,8 @@ class PostizClient:
         for row in result.get("posts") or []:
             if isinstance(row, dict) and row.get("id"):
                 integration = row.get("integration")
-                posts.append(EnqueuedPost(id=str(row["id"]), integration=str(integration.get("id", "") if isinstance(integration, dict) else integration or "")))
+                posts.append(EnqueuedPost(id=str(row["id"]), integration=str(integration.get("id", "") if isinstance(integration, dict) else integration or ""),
+                                          publish_date=str(row.get("publishDate") or ""), slot_source=str(row.get("slotSource") or "")))
         return Enqueued(id=str(result["id"]), group=str(result.get("group", "")), posts=posts)
 
     def schedule(self, post_type: str, when: datetime, caption: str, media: Media, channels: list[ChannelPost]) -> Enqueued:
@@ -256,6 +260,7 @@ class PostizClient:
                 id=str(row["id"]), state=str(row.get("state") or ""), publish_date=str(row.get("publishDate") or ""),
                 channel=Channel(id=str(integration.get("id", "")), name=integration.get("name", ""), identifier=integration.get("providerIdentifier", "")),
                 image=[Media(id=str(i.get("id", "")), path=i.get("path", "")) for i in row.get("image") or []],
+                slot_source=str(row.get("slotSource") or ""),
             ))
         return posts
 
