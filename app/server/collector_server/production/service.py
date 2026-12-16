@@ -1035,6 +1035,23 @@ class ProductionService:
         self._need_pass(pass_id)
         return self._logs.entries(pass_id, kind)
 
+    def worker_removed(self, worker_id: str, name: str) -> None:
+        """Called as a worker is deleted. A batch that processes on it keeps its folders on the NAS, so it switches to Fallback order.
+        A normal batch's folders are on the worker itself: it is left pointing there, so its cards never run on another
+        machine's folders, and its watch is turned off. Either way each of its cards' logs says what happened."""
+        with self._lock:
+            for batch in self._batches.list():
+                if batch.run_on != worker_id:
+                    continue
+                if batch.mode == PROCESS_ON_WORKER_MODE:
+                    self._batches.update(batch.id, run_on=FALLBACK)
+                    note = f"Worker '{name}' was deleted. This batch switched to Fallback order."
+                else:
+                    self._batches.update(batch.id, watching=0)
+                    note = f"Worker '{name}' was deleted. This batch's files are on it, so it was not switched to Fallback order and cannot run."
+                for card in self._passes.for_batch(batch.id):
+                    self._logs.add_note(card.id, self._now(), note)
+
     def update_batch(self, batch_id: int, name: str | None, output_root: str | None, auto_run: bool | None = None,
                      folder_template: str | None = None, pipeline_id: int | None = None, run_on: str | None = None,
                      watching: bool | None = None, watch_interval_minutes: int | None = None, watch_settle_minutes: int | None = None,

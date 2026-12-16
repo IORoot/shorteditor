@@ -122,5 +122,5 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
     router = build_router(service, watcher.check)
-    router.include_router(build_worker_router(store, checker))
+    router.include_router(build_worker_router(store, checker, service.worker_removed))
     return Production(router, queue, watcher, prepare)
