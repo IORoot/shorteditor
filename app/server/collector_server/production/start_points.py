@@ -114,8 +114,17 @@ def output_files_gone(row: StageRun, disk: Files | _AssumePresent = LOCAL_FILES)
     return files is not None and not all(disk.isfile(path) for path in files)
 
 
+def nas_copy_saved(row: StageRun) -> bool:
+    """Has this stage's output been copied to the NAS, and is that copy still there? A later stage can post from the copy
+    without the worker's result folder, which goes when a card is blocked."""
+    output = row.output if row.output is not None else row.video
+    return isinstance(output, VideoData) and bool(output.nas_path) and os.path.isfile(output.nas_path)
+
+
 def output_problem(row: StageRun, disk: Files | _AssumePresent = LOCAL_FILES) -> str | None:
     """Why a stage's saved output cannot feed the next stage, or None when it can. `disk` is where the batch's files are."""
+    if nas_copy_saved(row):
+        return None
     if _output_files(row) is None:
         return f"The saved output of {row.title} is missing. Run the whole card again"
     if output_files_gone(row, disk):

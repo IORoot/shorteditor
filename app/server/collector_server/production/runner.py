@@ -25,7 +25,7 @@ from .postiz_client import PostizClient
 from .process_on_worker import INPUT_FOLDER, SCRATCH_ROOT, copy_clips_in, copy_video_back, finished_stages, is_process_on_worker, scratch_paths, split_still_needs_copies
 from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext, StageError, StageStep
 from .stage_details import describe
-from .start_points import fingerprint, output_problem, recorded_choices
+from .start_points import fingerprint, nas_copy_saved, output_problem, recorded_choices
 from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
@@ -274,7 +274,8 @@ class PassRunner:
                 root, work_batch = batch.output_root, batch
             output_dir, work_dir = output_paths(work_batch, pass_id, claimed.number)
             held_cut = None if resume else self._hold_previous_cut(waiting, output_dir, work_dir, files)  # a run from the first stage clears the result folder, so the cut moves aside first
-            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", files=files, keep_output=bool(resume))
+            kept_nas = bool(resume) and waiting is not None and len(waiting.stages) >= resume and nas_copy_saved(waiting.stages[resume - 1])  # the final video is on the NAS: the result folder is not needed
+            self._prepare(root, output_dir, work_dir, owner=f"{batch.id}:{pass_id}", files=files, keep_output=bool(resume) and not kept_nas)
             if held_cut:
                 self._place_previous_cut(held_cut, output_dir, files)
             made_dir = output_dir  # only now is the result folder this run's own
