@@ -77,6 +77,25 @@ def test_queued_is_oldest_first_and_running_lists_running(repos):
 
 
 @pytest.mark.full
+def test_split_parts_go_first_in_the_order_their_splits_started(repos):
+    batches, passes, _ = repos
+    batch = make_batch(batches)
+    normal_first = passes.create(batch.id, NOW)
+    split_a = passes.create(batch.id, NOW)  # started second
+    split_b = passes.create(batch.id, NOW)  # started first
+    passes.update(split_a.id, status="running", started_at="2026-12-16T10:00:00")
+    passes.update(split_b.id, status="running", started_at="2026-12-16T09:00:00")
+    part_a2 = passes.create(batch.id, NOW)
+    part_b2 = passes.create(batch.id, NOW)
+    part_a3 = passes.create(batch.id, NOW)
+    passes.update(part_a2.id, split_of=split_a.id, part_number=2)
+    passes.update(part_a3.id, split_of=split_a.id, part_number=3)
+    passes.update(part_b2.id, split_of=split_b.id, part_number=2)
+    normal_last = passes.create(batch.id, NOW)
+    assert [p.id for p in passes.queued()] == [part_b2.id, part_a2.id, part_a3.id, normal_first.id, normal_last.id]
+
+
+@pytest.mark.full
 @pytest.mark.full
 def test_update_sets_blocked_fields_and_output(repos):
     batches, passes, _ = repos
