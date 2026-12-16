@@ -108,7 +108,26 @@ export function clock(seconds: number): string {
   return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-/** Newest first by pass id, the order the cards were made. A card keeps its place when its status changes. */
-export function newestFirstCards(cards: BatchCard[]): BatchCard[] {
-  return [...cards].sort((a, b) => b.passId - a.passId);
+/**
+ * The list in queue order: oldest first, the order the queue starts cards. A split's parts sit right after its first card,
+ * in part order, so a video's parts read as one run. A part whose first card is not in the list is listed where it falls.
+ */
+export function queueOrderCards(cards: BatchCard[]): BatchCard[] {
+  const ids = new Set(cards.map((card) => card.passId));
+  const partsOf = new Map<number, BatchCard[]>();
+  const others: BatchCard[] = [];
+  for (const card of cards) {
+    if (card.splitOf != null && ids.has(card.splitOf)) {
+      partsOf.set(card.splitOf, [...(partsOf.get(card.splitOf) ?? []), card]);
+    } else {
+      others.push(card);
+    }
+  }
+  const ordered: BatchCard[] = [];
+  for (const card of others.sort((a, b) => a.passId - b.passId)) {
+    ordered.push(card);
+    const parts = (partsOf.get(card.passId) ?? []).sort((a, b) => (a.partNumber ?? 0) - (b.partNumber ?? 0) || a.passId - b.passId);
+    ordered.push(...parts);
+  }
+  return ordered;
 }

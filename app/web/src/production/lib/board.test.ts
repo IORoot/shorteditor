@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeCard } from '../test/fixtures';
-import { COLUMNS, chipLabel, clock, columnOf, groupCards, queueCaption, stageSegments, subtitle, toneOf } from './board';
+import { COLUMNS, chipLabel, clock, columnOf, groupCards, queueCaption, queueOrderCards, stageSegments, subtitle, toneOf } from './board';
 
 describe('column order', () => {
   it('lists the columns Queued, Running, Review, Approved', { tags: ['full'] }, () => {
@@ -128,5 +128,22 @@ describe('a status this version does not know', () => {
 describe('stageSegments limits', () => {
   it('never builds more than 50 segments, however many stages the server claims', { tags: ['full'] }, () => {
     expect(stageSegments(makeCard({ status: 'queued', stageCount: 5_000_000 }))).toHaveLength(50);
+  });
+});
+
+describe('queueOrderCards', () => {
+  it('lists oldest first, with a split\'s parts right after its first card, in part order', { tags: ['full'] }, () => {
+    const first = makeCard({ name: 'Video', passId: 10, batchId: 1 });
+    const later = makeCard({ name: 'Later', passId: 30, batchId: 1 });
+    const part3 = makeCard({ name: 'Part 3', passId: 22, splitOf: 10, partNumber: 3, batchId: 1 });
+    const part2 = makeCard({ name: 'Part 2', passId: 21, splitOf: 10, partNumber: 2, batchId: 1 });
+    const middle = makeCard({ name: 'Middle', passId: 20, batchId: 1 });
+    expect(queueOrderCards([later, part3, first, middle, part2]).map((card) => card.name)).toEqual(['Video', 'Part 2', 'Part 3', 'Middle', 'Later']);
+  });
+
+  it('keeps a part whose first card is not in the list', { tags: ['full'] }, () => {
+    const orphan = makeCard({ name: 'Orphan part', passId: 40, splitOf: 99, partNumber: 2, batchId: 1 });
+    const other = makeCard({ name: 'Other', passId: 5, batchId: 1 });
+    expect(queueOrderCards([orphan, other]).map((card) => card.name)).toEqual(['Other', 'Orphan part']);
   });
 });

@@ -103,7 +103,7 @@ describe('BatchBoardPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Coach Saturdays/ }));
     await waitFor(() => expect(window.location.hash).toBe('#/production/cards/11'));
   });
-  it('shows the cards as a grid by default, newest first, with each status pill', { tags: ['full'] }, async () => {
+  it('shows the cards as a grid by default, in queue order, with each status pill', { tags: ['full'] }, async () => {
     const api = apiWith([
       makeCard({ name: 'Older', status: 'queued', batchId: 1, passId: 11, folder: '/in/older' }),
       makeCard({ name: 'Newer', status: 'running', batchId: 1, passId: 12, folder: '/in/newer', stageTitle: 'Stage 2' }),
@@ -111,7 +111,7 @@ describe('BatchBoardPage', () => {
     render(<BatchBoardPage api={api as unknown as Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>} batchId={1} onDeleted={() => undefined} />);
     expect(await screen.findByRole('button', { name: 'Grid' })).toHaveAttribute('aria-pressed', 'true');
     const names = screen.getAllByRole('button', { name: /, (Queued|Running)$/ }).map((button) => button.getAttribute('aria-label'));
-    expect(names).toEqual(['Newer, Running', 'Older, Queued']);
+    expect(names).toEqual(['Older, Queued', 'Newer, Running']);
   });
 
   it('lists the cards as full-width rows when List is chosen, and remembers the choice', { tags: ['full'] }, async () => {
