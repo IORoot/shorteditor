@@ -100,13 +100,25 @@ class _AssumePresent:
 ASSUME_PRESENT = _AssumePresent()
 
 
-def output_problem(row: StageRun, disk: Files | _AssumePresent = LOCAL_FILES) -> str | None:
-    """Why a stage's saved output cannot feed the next stage, or None when it can. `disk` is where the batch's files are."""
+def _output_files(row: StageRun) -> list[str] | None:
+    """The files a stage's saved output is made of, or None when the row kept no output at all."""
     output = row.output if row.output is not None else row.video  # a row from before outputs were kept has only its video
     if output is None:
+        return None
+    return [output.path] if isinstance(output, VideoData) else sorted({piece.clip for piece in output.items})
+
+
+def output_files_gone(row: StageRun, disk: Files | _AssumePresent = LOCAL_FILES) -> bool:
+    """Is a stage's saved output on disk but missing a file? A move leaves stored paths behind without copying every intermediate file."""
+    files = _output_files(row)
+    return files is not None and not all(disk.isfile(path) for path in files)
+
+
+def output_problem(row: StageRun, disk: Files | _AssumePresent = LOCAL_FILES) -> str | None:
+    """Why a stage's saved output cannot feed the next stage, or None when it can. `disk` is where the batch's files are."""
+    if _output_files(row) is None:
         return f"The saved output of {row.title} is missing. Run the whole card again"
-    files = [output.path] if isinstance(output, VideoData) else sorted({piece.clip for piece in output.items})
-    if not all(disk.isfile(path) for path in files):
+    if output_files_gone(row, disk):
         return f"A file of {row.title}'s saved output is gone. Run the whole card again"
     return None
 
@@ -127,13 +139,12 @@ def start_points(status: str, card_id: int, overrides: dict, stages: list[StageR
         choices = current_choices(cut_root, card_id, recorded_choices(row.details))
         # a row from before fingerprints were kept has nothing to match; a run from before a setting existed matches without it
         changed[index] = row.fingerprint is None or not ran_with(row.fingerprint, values, defaults_of(library.registry.get(step.key)), choices)
-    reasons: list[str | None] = []
-    for index in range(len(active)):
-        reasons.append(_refusal(status, index, stages, active, titles, changed, disk))
+    reasons = [_refusal(status, index, stages, active, titles, changed, disk) for index in range(len(active))]
     return StartPoints([reason is None for reason in reasons], reasons, changed)
 
 
 def _refusal(status: str, index: int, stages: list[StageRun], active: list[StageStep], titles: list[str], changed: list[bool], disk: Files | _AssumePresent) -> str | None:
+    """Why a stage cannot start a run, or None. A stage whose kept files are gone is refused: only the whole card can run from source."""
     if status in ("queued", "running"):
         return f"A {status} card cannot run from a stage"
     if index == 0:

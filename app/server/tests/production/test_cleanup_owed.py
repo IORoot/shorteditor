@@ -70,15 +70,15 @@ def test_a_cleanup_stays_owed_while_the_worker_is_still_away(tmp_path):
     folder = tmp_path / "work"
     folder.mkdir()
     worker.away = True
-    remove_or_owe(ledger, "mac", str(tmp_path), str(folder), RemoteFiles(worker))
+    remove_or_owe(ledger, "mac", str(tmp_path), str(folder), RemoteFiles(worker), 1)
     assert settle_owed(ledger, "mac", RemoteFiles(worker)) == 0
     assert len(ledger.owed("mac")) == 1 and folder.exists()
 
 
 def test_the_stored_ledger_keeps_a_cleanup_across_a_restart(db):
     ensure_schema(db)
-    StoredCleanups(db).owe("mac", "/out", "/out/work")
-    StoredCleanups(db).owe("mac", "/out", "/out/work")  # the same folder is owed once
+    StoredCleanups(db).owe("mac", "/out", "/out/work", 1)
+    StoredCleanups(db).owe("mac", "/out", "/out/work", 1)  # the same folder is owed once
     again = StoredCleanups(db)
     assert [(item.disk, item.path) for item in again.owed("mac")] == [("mac", "/out/work")]
     assert again.disks() == ["mac"]

@@ -51,7 +51,7 @@ class BatchRepository:
 
     def update(self, batch_id: int, **fields: str) -> None:
         """Only the name, the input and output folders, the folder name, the auto run flag and the worker can be changed in place."""
-        unknown = set(fields) - {"name", "input_folder", "output_root", "folder_template", "auto_run", "run_on", "watching", "watch_interval_minutes", "watch_settle_minutes", "watch_max_per_check"}
+        unknown = set(fields) - {"name", "input_folder", "output_root", "folder_template", "auto_run", "run_on", "mode", "watching", "watch_interval_minutes", "watch_settle_minutes", "watch_max_per_check"}
         if unknown:
             raise ValueError(f"Cannot update {', '.join(sorted(unknown))}")
         assignments = ", ".join(f"{name} = ?" for name in fields)

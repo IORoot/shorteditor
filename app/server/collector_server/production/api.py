@@ -8,11 +8,12 @@ from fastapi.responses import FileResponse, Response
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain, TimelineOpened
+from .models import BatchMove, MovePlanResult, WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain, TimelineOpened
 from collector_server.shared.errors import guarded
 from collector_server.shared.worker import WorkerUnreachable
 
 from .batch_watch import WatchCheck
+from .move_files import MoveError
 from .picture_cache import PLACEHOLDER, PLACEHOLDER_MEDIA_TYPE, WORKER_UNREACHABLE_PLACEHOLDER
 from .service import ProductionService
 
@@ -43,6 +44,14 @@ def _worker_checked(call: Callable[[], T]) -> T:
         return call()
     except WorkerUnreachable as error:
         raise HTTPException(status_code=503, detail="Worker unreachable") from error
+
+
+def _moving(call: Callable[[], T]) -> T:
+    """Run a move call: a worker that cannot be reached is a 503, and a refused copy or a short destination is a 422 that says why."""
+    try:
+        return guarded(lambda: _worker_checked(call))
+    except MoveError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None) -> APIRouter:
@@ -141,6 +150,16 @@ def build_router(service: ProductionService, check_watch: Callable[..., WatchChe
         return guarded(lambda: service.update_batch(batch_id, request.name, request.output_root, request.auto_run, request.folder_template, request.pipeline_id, request.run_on,
                                                                   request.watching, request.watch_interval_minutes, request.watch_settle_minutes, request.watch_max_per_check,
                                                                   input_folder=request.input_folder))
+
+    @router.post("/batches/{batch_id}/move/plan", response_model=MovePlanResult)
+    def plan_batch_move(batch_id: Id, request: BatchMove) -> MovePlanResult:
+        """What a move would copy: the count, the bytes and the room needed. Refused the same way as the move; copies nothing."""
+        plan = _moving(lambda: service.plan_move(batch_id, request.run_on, request.input_folder, request.output_root))
+        return MovePlanResult(count=plan.count, total_bytes=plan.total_bytes, space_needed=plan.space_needed)
+
+    @router.post("/batches/{batch_id}/move", response_model=Batch)
+    def move_batch(batch_id: Id, request: BatchMove) -> Batch:
+        return _moving(lambda: service.move_batch(batch_id, request.run_on, request.input_folder, request.output_root))
 
     @router.post("/batches/delete", response_model=BatchesDeleted)
     def delete_batches(request: BatchesDelete) -> BatchesDeleted:

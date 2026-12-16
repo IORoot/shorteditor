@@ -53,3 +53,7 @@
 **Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
 
 **Concurrency limit**: how many process-on-worker cards run on one worker at once. Set per worker in Settings, from 1 to 10, default 2. A normal card still needs its worker to itself.
+
+**Move a batch**: copying a batch's clips and finished videos between a worker and the NAS, then rewriting the batch's stored paths in one transaction, so its cards and videos stay with it. A normal batch moves to the NAS first and on to a worker to become a process-on-worker batch; a process-on-worker batch moves back to a worker's folders to become a normal batch. Refused while a card is queued or running. Not the same as moving a single file.
+
+**NAS source folder**: the folder on the NAS that holds a process-on-worker batch's clips, at `<output root>/<batch folder>/source`. The batch's input folder points here while the batch lives on the NAS, and each card copies its clips from it to the worker's scratch folder.

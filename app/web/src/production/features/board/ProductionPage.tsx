@@ -20,7 +20,7 @@ import { DeleteBatchesDialog } from './DeleteBatchesDialog';
 export interface ProductionPageProps {
   api: Pick<
     ProductionApi,
-    'batchList' | 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'createBatches' | 'previewFolders' | 'deleteBatches' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'
+    'batchList' | 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'createBatches' | 'previewFolders' | 'deleteBatches' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'
   >;
   /** The batch the address names, or null when it names none: the first batch is shown. */
   batchId: number | null;

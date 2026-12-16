@@ -10,6 +10,8 @@ function apiWith(cards: ReturnType<typeof makeCard>[]) {
     batchDetail: vi.fn().mockResolvedValue({ batch: { id: 1, name: 'Coach', inputFolder: '/in', steps: [], runOn: 'any', outputRoot: '/out', createdAt: '' }, passes: [] }),
     runAgain: vi.fn().mockResolvedValue({ batch: {}, passes: [] }),
     updateBatch: vi.fn().mockResolvedValue({}),
+    moveBatch: vi.fn(),
+    planMove: vi.fn(),
     defaults: vi.fn().mockResolvedValue({ outputRoot: '/out', workers: [] }),
     pipelines: vi.fn().mockResolvedValue([]),
     batchActions: vi.fn().mockResolvedValue({ results: [{ id: 1, ok: true, message: 'Paused 2 cards' }] }),
@@ -19,7 +21,7 @@ function apiWith(cards: ReturnType<typeof makeCard>[]) {
   };
 }
 
-type Api = Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
+type Api = Pick<ProductionApi, 'cards' | 'batchDetail' | 'runAgain' | 'updateBatch' | 'moveBatch' | 'planMove' | 'defaults' | 'pipelines' | 'batchActions' | 'cardActions' | 'checkWatch' | 'processWatchFolder'>;
 
 describe('BatchBoardPage actions', () => {
   it('chooses cards on the board and pauses them together', { tags: ['full'] }, async () => {

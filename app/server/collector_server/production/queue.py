@@ -128,12 +128,12 @@ class JobQueue:
                 disk = self._disk_of(batch.run_on)
                 if disk != LOCAL_ID:  # a scratch folder is only ever on its worker; a worker no longer set up is never cleaned on this computer
                     for folder in dict.fromkeys((card_folder, split_root)):
-                        remove_or_owe(self._cleanups, disk, root, folder, self._files_on(disk))
+                        remove_or_owe(self._cleanups, disk, root, folder, self._files_on(disk), batch.id)
             elif batch is not None:  # the dead run's half-made files, on the disk the batch uses
                 output_dir, work_dir = output_paths(batch, running.id, running.number)
                 disk = self._disk_of(batch.run_on)
                 for folder in (work_dir, output_dir):  # a worker that is away is owed the cleanup, done when it answers
-                    remove_or_owe(self._cleanups, disk, batch.output_root, folder, self._files_on(disk))
+                    remove_or_owe(self._cleanups, disk, batch.output_root, folder, self._files_on(disk), batch.id)
         return len(stale)
 
     def _disk_of(self, run_on: str) -> str:
@@ -221,7 +221,7 @@ class JobQueue:
         if batch is None or not self._workers.has(reservation.worker_id):
             return
         root, folder = scratch_paths(batch, first_id, self._scratch_root)
-        remove_or_owe(self._cleanups, reservation.worker_id, root, folder, RemoteFiles(self._workers.worker(reservation.worker_id)))
+        remove_or_owe(self._cleanups, reservation.worker_id, root, folder, RemoteFiles(self._workers.worker(reservation.worker_id)), reservation.batch_id)
 
     def _say_no_space(self, waiting: Pass, *, short: bool) -> None:
         reason = NO_SPACE if short else None

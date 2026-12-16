@@ -1,6 +1,6 @@
 import { HttpClient } from '../../shared/lib/http';
 import type { StageHandoff } from '../../shared/contracts/handoff';
-import type { ActionName, ActionResults, Batch, BatchCard, CutEntry, BatchCreate, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView, WatchCheckResult } from './types';
+import type { ActionName, ActionResults, Batch, BatchCard, BatchMove, CutEntry, BatchCreate, BatchListItem, BatchUpdate, MovePlan, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView, WatchCheckResult } from './types';
 
 const BASE = '/api/production';
 
@@ -22,6 +22,16 @@ export class ProductionApi extends HttpClient {
   /** Renames a batch or changes its output folder. */
   updateBatch(batchId: number, body: BatchUpdate): Promise<Batch> {
     return this.send<Batch>(`${BASE}/batches/${batchId}`, 'PATCH', body);
+  }
+
+  /** What moving the batch would copy: the count, the bytes and the room needed. Copies nothing; a refused move is refused here too. */
+  planMove(batchId: number, body: BatchMove): Promise<MovePlan> {
+    return this.send<MovePlan>(`${BASE}/batches/${batchId}/move/plan`, 'POST', body);
+  }
+
+  /** Moves a batch to a worker through the NAS, or back to a normal batch on the worker's folders. */
+  moveBatch(batchId: number, body: BatchMove): Promise<Batch> {
+    return this.send<Batch>(`${BASE}/batches/${batchId}/move`, 'POST', body);
   }
 
   defaults(): Promise<Defaults> {
