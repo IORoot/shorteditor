@@ -48,7 +48,9 @@
 
 **Process-on-worker mode**: a batch mode in which the batch's folders stay on the NAS and its worker renders them. Each card copies its clips to the worker's scratch folder, renders there, and copies back only the final video. Not the same as a *normal* batch, whose folders live on its worker.
 
-**Scratch folder (on the worker)**: the folder on a worker where a process-on-worker card keeps its copied clips and its work while it runs. One per batch, with one folder per card inside it. Removed when the card ends.
+**Work folder**: an SSH worker's setting for where its scratch folders go, `/tmp/short-editor-process` when left blank. The worker check refuses one that is not a full path, cannot be created or written, or has no room. A card keeps the folder it started in, and a split's parts keep their first card's.
+
+**Scratch folder (on the worker)**: the folder under a worker's work folder where a process-on-worker card keeps its copied clips and its work while it runs. One per batch, with one folder per card inside it. Removed when the card ends.
 
 **Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
 

@@ -9,10 +9,11 @@ from collector_server.shared.worker_files import LOCAL_FILES, RemoteFiles
 
 from .models import PROCESS_ON_WORKER_MODE, Batch
 from .stage_api import StageError
+from .worker_store import ANY, DEFAULT_WORK_FOLDER
 
 # A process_on_worker batch keeps its folders on the NAS. Each card's clips are copied to a scratch folder on its worker, rendered
 # there, and only the final video is copied back into the batch's output folder on the NAS. The scratch folder is removed after.
-SCRATCH_ROOT = "/tmp/short-editor-process"  # on the worker: one folder per batch, one per card inside it
+SCRATCH_ROOT = DEFAULT_WORK_FOLDER  # for a worker with no folder of its own: one folder per batch, one per card inside it
 INPUT_FOLDER = "input"  # the card's copied-in clips, inside its scratch folder
 COPY_ATTEMPTS = 3  # a copy whose size does not match is removed and sent again this many times in all
 
@@ -91,6 +92,17 @@ def input_bytes(source: str) -> int:
 def reserved_bytes(input_total: int) -> int:
     """The space a card reserves on its worker when it starts: its input plus 50%, rounded up to a whole byte."""
     return (input_total * 3 + 1) // 2
+
+
+def smallest_reservation(passes, batches, worker_id: str) -> int:  # noqa: ANN001 - a PassRepository and a BatchRepository
+    """The least space a waiting process-on-worker card that may run on this worker reserves there, and at least one byte.
+    A worker with less free than this cannot start any of them."""
+    needs = []
+    for card in passes.queued():
+        batch = batches.get(card.batch_id)
+        if card.split_of is None and batch is not None and is_process_on_worker(batch) and batch.run_on in (worker_id, ANY):
+            needs.append(reserved_bytes(input_bytes(card.folder or batch.input_folder)))
+    return max(1, min(needs, default=1))
 
 
 def copy_clips_in(worker: SshWorker, source: str, target: str, log: Callable[[str], None]) -> None:

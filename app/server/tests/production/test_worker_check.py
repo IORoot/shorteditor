@@ -1,9 +1,13 @@
+import os
 import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
 from collector_server.main import create_default_app
+from collector_server.production.repositories import BatchRepository, PassRepository
+from collector_server.production.stage_api import StageStep
+from collector_server.shared.database import Database
 from collector_server.shared.worker import WorkerUnreachable
 from tests.helpers import make_ssh_key_pem as make_pem
 from tests.production.test_ssh_worker import fake_ssh, make_worker  # noqa: F401 - the stand-in ssh program fixture
@@ -119,3 +123,66 @@ def test_a_normal_run_refuses_a_host_whose_key_was_never_recorded(fake_ssh, tmp_
     with pytest.raises(WorkerUnreachable) as error:
         make_worker(known_hosts=str(tmp_path / "never-checked")).run([sys.executable, "-c", "pass"], lambda line: None)
     assert error.value.reason == "host_key_changed"
+
+
+def add_mac_with_folder(client, tmp_path, folder):
+    mac = add_mac(client, tmp_path)
+    body = {name: mac[name] for name in ("name", "addresses", "sshUser", "port", "ffmpegPath", "ffprobePath", "concurrency")}
+    response = client.put(f"{WORKERS}/{mac['id']}", json={**body, "workFolder": str(folder)})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_check_creates_the_work_folder_and_leaves_it_empty(client, tmp_path):
+    folder = tmp_path / "remote-work" / "scratch"
+    mac = add_mac_with_folder(client, tmp_path, folder)
+    assert check(client, mac["id"])["result"] == "ok"
+    assert folder.is_dir() and list(folder.iterdir()) == []
+
+
+def test_a_check_refuses_a_relative_work_folder(client, tmp_path):
+    mac = add_mac_with_folder(client, tmp_path, "scratch/here")
+    result = check(client, mac["id"])
+    assert result["result"] == "work_folder_unusable"
+    assert "scratch/here" in result["message"] and "starting with /" in result["message"]
+    assert saved(client, mac["id"])["lastCheckResult"] == "work_folder_unusable"
+
+
+def test_a_check_refuses_a_work_folder_that_cannot_be_created(client, tmp_path):
+    (tmp_path / "a-file").write_text("in the way")
+    mac = add_mac_with_folder(client, tmp_path, tmp_path / "a-file" / "scratch")
+    result = check(client, mac["id"])
+    assert result["result"] == "work_folder_unusable" and str(tmp_path / "a-file" / "scratch") in result["message"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_a_check_refuses_an_unwritable_work_folder(client, tmp_path):
+    folder = tmp_path / "read-only"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        mac = add_mac_with_folder(client, tmp_path, folder)
+        result = check(client, mac["id"])
+    finally:
+        folder.chmod(0o700)
+    assert result["result"] == "work_folder_unusable" and "Permission denied" in result["message"]
+
+
+def test_a_check_refuses_a_work_folder_with_no_free_space(client, tmp_path, fake_ssh):
+    fake_ssh.free_space(0)
+    mac = add_mac_with_folder(client, tmp_path, tmp_path / "work")
+    result = check(client, mac["id"])
+    assert result["result"] == "work_folder_unusable" and "0 bytes free" in result["message"]
+
+
+def test_a_check_refuses_a_work_folder_too_small_for_every_waiting_card(client, tmp_path, fake_ssh):
+    fake_ssh.free_space(1000)
+    mac = add_mac_with_folder(client, tmp_path, tmp_path / "work")
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    (clips / "a.mp4").write_bytes(b"x" * 1000)  # a card for it reserves 1500 bytes
+    db = Database(str(tmp_path / "app.db"))
+    batch = BatchRepository(db).create("B", str(clips), None, [StageStep(key="scan_folder")], mac["id"], str(tmp_path / "out"), "2026-12-16T10:00:00+00:00", mode="process_on_worker")
+    PassRepository(db).create(batch.id, "2026-12-16T10:00:00+00:00")
+    result = check(client, mac["id"])
+    assert result["result"] == "work_folder_unusable" and "1500" in result["message"]

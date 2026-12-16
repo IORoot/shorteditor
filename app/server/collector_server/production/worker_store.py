@@ -20,6 +20,7 @@ ANY = "any"  # a batch's "Run on" choice: the SSH workers in the order the user 
 MAX_ADDRESSES = 5
 DEFAULT_FFMPEG = "/opt/homebrew/bin/ffmpeg"
 DEFAULT_FFPROBE = "/opt/homebrew/bin/ffprobe"
+DEFAULT_WORK_FOLDER = "/tmp/short-editor-process"  # on the worker: where process-on-worker cards keep their copies
 DEFAULT_CONCURRENCY = 2  # process-on-worker cards that run on one worker at once, unless its settings say otherwise
 MAX_CONCURRENCY = 10
 
@@ -40,6 +41,7 @@ class WorkerSettings(CamelModel):
     ffmpeg_path: str = Field(default=DEFAULT_FFMPEG, max_length=500)
     ffprobe_path: str = Field(default=DEFAULT_FFPROBE, max_length=500)
     concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1, le=MAX_CONCURRENCY)  # process-on-worker cards that run on it at once
+    work_folder: str = Field(default="", max_length=500)  # blank saves DEFAULT_WORK_FOLDER; the worker check validates it
 
 
 class WorkerRecord(WorkerSettings):
@@ -69,6 +71,12 @@ def _check(settings: WorkerSettings, taken: set[str]) -> None:
     for label, path in (("FFmpeg", settings.ffmpeg_path), ("FFprobe", settings.ffprobe_path)):
         if not path.startswith("/") or _CONTROL.search(path):
             raise InvalidInputError(f"The {label} path must be the full path to the program, starting with /")
+    if _CONTROL.search(settings.work_folder):
+        raise InvalidInputError("The work folder cannot hold line breaks or other control characters")
+
+
+def _work_folder(settings: WorkerSettings) -> str:
+    return settings.work_folder.strip() or DEFAULT_WORK_FOLDER
 
 
 def _utc_now() -> str:
@@ -97,8 +105,8 @@ class WorkerStore:
         worker_id = f"ssh-{secrets.token_hex(4)}"
         [row] = self._db.query("SELECT COALESCE(MAX(position), 0) + 1 AS next FROM production_workers WHERE kind = 'ssh'")
         self._db.execute(
-            "INSERT INTO production_workers (id, name, kind, addresses, ssh_user, port, ffmpeg_path, ffprobe_path, concurrency, position) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?)",
-            (worker_id, settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, row["next"]),
+            "INSERT INTO production_workers (id, name, kind, addresses, ssh_user, port, ffmpeg_path, ffprobe_path, concurrency, work_folder, position) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (worker_id, settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, _work_folder(settings), row["next"]),
         )
         return self.get(worker_id)
 
@@ -121,8 +129,8 @@ class WorkerStore:
             raise StateError(f"{LOCAL_NAME} is always listed and cannot be changed")
         _check(settings, self._taken_names(own_id=worker_id))
         self._db.execute(
-            "UPDATE production_workers SET name = ?, addresses = ?, ssh_user = ?, port = ?, ffmpeg_path = ?, ffprobe_path = ?, concurrency = ? WHERE id = ?",
-            (settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, worker_id),
+            "UPDATE production_workers SET name = ?, addresses = ?, ssh_user = ?, port = ?, ffmpeg_path = ?, ffprobe_path = ?, concurrency = ?, work_folder = ? WHERE id = ?",
+            (settings.name.strip(), json.dumps(settings.addresses), settings.ssh_user, settings.port, settings.ffmpeg_path, settings.ffprobe_path, settings.concurrency, _work_folder(settings), worker_id),
         )
         return self.get(worker_id)
 
@@ -154,7 +162,7 @@ class WorkerStore:
     def _record(row) -> WorkerRecord:  # noqa: ANN001 - a sqlite3.Row
         return WorkerRecord(
             id=row["id"], name=row["name"], kind=row["kind"], addresses=json.loads(row["addresses"]), ssh_user=row["ssh_user"], port=row["port"],
-            ffmpeg_path=row["ffmpeg_path"], ffprobe_path=row["ffprobe_path"], concurrency=row["concurrency"], position=row["position"],
+            ffmpeg_path=row["ffmpeg_path"], ffprobe_path=row["ffprobe_path"], concurrency=row["concurrency"], work_folder=row["work_folder"], position=row["position"],
             last_address=row["last_address"], last_checked_at=row["last_checked_at"], last_check_result=row["last_check_result"],
         )
 

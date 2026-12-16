@@ -41,6 +41,7 @@ class _Reservation(NamedTuple):
     worker_id: str
     reserved_bytes: int
     batch_id: int
+    work_folder: str  # the worker's when the card was started
 
 
 class _Pick(NamedTuple):
@@ -64,7 +65,7 @@ class JobQueue:
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # folders to remove once their worker answers
         self._passes, self._batches, self._runner, self._now = passes, batches, runner, now
         self._workers: WorkerRoster = FixedWorkers(workers) if isinstance(workers, dict) else workers
-        self._scratch_root = scratch_root  # the folder on a worker whose disk a process_on_worker card's copies go on
+        self._scratch_root = scratch_root  # where a process_on_worker card's copies go on a worker with no work folder of its own
         self._lock = threading.Lock()
         self._busy: dict[int, _Job] = {}  # pass id -> the card that is running
         # Held in memory only: a restart starts with none, and the worker's copies are removed by recover() and the owed cleanups.
@@ -102,7 +103,7 @@ class JobQueue:
                 self._wait_for(waiting, None)
                 self._say_no_space(waiting, short=False)
                 if need is not None:  # a split's first card reserves its copies; its parts use them and reserve nothing more
-                    self._reserved[waiting.id] = _Reservation(pick.worker_id, need, batch.id)
+                    self._reserved[waiting.id] = _Reservation(pick.worker_id, need, batch.id, self._work_folder(pick.worker_id))
                 thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(pick.worker_id)), daemon=True)
                 split_id = waiting.split_of if waiting.split_of is not None else waiting.id
                 self._busy[waiting.id] = _Job(pick.worker_id, thread, on_worker=is_process_on_worker(batch), split_id=split_id)
@@ -123,8 +124,9 @@ class JobQueue:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
             if batch is not None and is_process_on_worker(batch):  # its copies are in its scratch folder on the worker; the NAS folders are left alone
-                root, card_folder = scratch_paths(batch, running.id, self._scratch_root)
-                split_root = scratch_paths(batch, running.split_of if running.split_of is not None else running.id, self._scratch_root)[1]  # a split's clips are the first card's
+                work_folder = running.work_folder or self._scratch_root  # where it started, whatever Settings says now
+                root, card_folder = scratch_paths(batch, running.id, work_folder)
+                split_root = scratch_paths(batch, running.split_of if running.split_of is not None else running.id, work_folder)[1]  # a split's clips are the first card's
                 disk = self._disk_of(batch.run_on)
                 if disk != LOCAL_ID:  # a scratch folder is only ever on its worker; a worker no longer set up is never cleaned on this computer
                     for folder in dict.fromkeys((card_folder, split_root)):
@@ -192,9 +194,13 @@ class JobQueue:
 
     def _room_on(self, worker_id: str, need: int, exclude: int) -> bool:
         """Free space on the worker's disk, less what splits have reserved there, covers `need`. A card's own earlier reservation is not counted against it."""
-        free = self._files_on(worker_id).free(self._scratch_root)
+        free = self._files_on(worker_id).free(self._work_folder(worker_id))
         reserved = sum(item.reserved_bytes for pass_id, item in self._reserved.items() if item.worker_id == worker_id and pass_id != exclude)
         return free - reserved >= need
+
+    def _work_folder(self, worker_id: str) -> str:
+        """The folder a card started on this worker now would use."""
+        return getattr(self._workers.worker(worker_id), "work_folder", None) or self._scratch_root
 
     def _held_behind_split(self, waiting: Pass) -> bool:
         """A card of a split waits while another card of its split runs. A part also waits while its first card is queued or running,
@@ -220,7 +226,8 @@ class JobQueue:
         batch = self._batches.get(reservation.batch_id)
         if batch is None or not self._workers.has(reservation.worker_id):
             return
-        root, folder = scratch_paths(batch, first_id, self._scratch_root)
+        first = self._passes.get(first_id)
+        root, folder = scratch_paths(batch, first_id, (first.work_folder if first is not None else "") or reservation.work_folder)
         remove_or_owe(self._cleanups, reservation.worker_id, root, folder, RemoteFiles(self._workers.worker(reservation.worker_id)), reservation.batch_id)
 
     def _say_no_space(self, waiting: Pass, *, short: bool) -> None:

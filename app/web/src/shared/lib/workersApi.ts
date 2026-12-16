@@ -9,6 +9,9 @@ export const MIN_CONCURRENCY = 1;
 export const DEFAULT_CONCURRENCY = 2;
 export const MAX_CONCURRENCY = 10;
 
+/** Where a worker keeps process-on-worker copies unless its settings say otherwise. */
+export const DEFAULT_WORK_FOLDER = '/tmp/short-editor-process';
+
 /** A worker as the Workers API returns it. It holds no key material. */
 export interface WorkerRecord {
   id: string;
@@ -22,12 +25,14 @@ export interface WorkerRecord {
   ffprobePath: string;
   /** How many process-on-worker cards run on this worker at once. */
   concurrency: number;
+  /** The folder on the worker where process-on-worker cards copy their clips and render. */
+  workFolder: string;
   /** The order "Any" tries the SSH workers in. */
   position: number;
   /** The address that last answered, or null. */
   lastAddress: string | null;
   lastCheckedAt: string | null;
-  /** ok, unreachable, key_refused, host_key_changed or program_not_found, or null when never checked. */
+  /** ok, unreachable, key_refused, host_key_changed, program_not_found or work_folder_unusable, or null when never checked. */
   lastCheckResult: string | null;
 }
 
@@ -39,6 +44,8 @@ export interface WorkerSettings {
   ffmpegPath: string;
   ffprobePath: string;
   concurrency: number;
+  /** Blank saves DEFAULT_WORK_FOLDER. */
+  workFolder: string;
 }
 
 export interface WorkerCheck {

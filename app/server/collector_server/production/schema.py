@@ -4,7 +4,7 @@ from collector_server.shared.database import Database
 
 from .models import NORMAL_MODE
 from .watch_schema import ensure_watch_schema
-from .worker_store import DEFAULT_CONCURRENCY
+from .worker_store import DEFAULT_CONCURRENCY, DEFAULT_WORK_FOLDER
 
 _TABLES = """
 CREATE TABLE IF NOT EXISTS production_batches (
@@ -104,9 +104,10 @@ CREATE INDEX IF NOT EXISTS production_logs_by_card ON production_logs (card_id, 
 # Columns added after the tables first existed. CREATE TABLE IF NOT EXISTS never adds them to an old table.
 _NEW_COLUMNS = {
     "production_batches": {"pipeline_id": "INTEGER", "mode": f"TEXT NOT NULL DEFAULT '{NORMAL_MODE}'", "folder_pattern": "TEXT", "auto_run": "INTEGER NOT NULL DEFAULT 1", "folder_template": "TEXT NOT NULL DEFAULT '{{name}}-{{id}}'", "ignore_subfolders": "INTEGER NOT NULL DEFAULT 0", "watching": "INTEGER NOT NULL DEFAULT 0", "watch_interval_minutes": "INTEGER NOT NULL DEFAULT 5", "watch_settle_minutes": "INTEGER NOT NULL DEFAULT 10", "watch_max_per_check": "INTEGER NOT NULL DEFAULT 20", "watch_last_checked_at": "TEXT", "watch_last_error": "TEXT", "watch_waiting": "TEXT NOT NULL DEFAULT '[]'"},
-    "production_cards": {"pipeline_id": "INTEGER", "steps_used": "TEXT NOT NULL DEFAULT '[]'", "blocked_items": "TEXT NOT NULL DEFAULT '[]'", "stages": "TEXT NOT NULL DEFAULT '[]'", "resume_at": "INTEGER", "waiting_worker": "TEXT", "waiting_reason": "TEXT", "split_of": "INTEGER", "part_number": "INTEGER", "part_count": "INTEGER"},
+    "production_cards": {"pipeline_id": "INTEGER", "steps_used": "TEXT NOT NULL DEFAULT '[]'", "blocked_items": "TEXT NOT NULL DEFAULT '[]'", "stages": "TEXT NOT NULL DEFAULT '[]'", "resume_at": "INTEGER", "waiting_worker": "TEXT", "waiting_reason": "TEXT", "split_of": "INTEGER", "part_number": "INTEGER", "part_count": "INTEGER", "work_folder": "TEXT NOT NULL DEFAULT ''"},
     "production_watches": {"pipeline_id": "INTEGER"},
-    "production_workers": {"concurrency": f"INTEGER NOT NULL DEFAULT {DEFAULT_CONCURRENCY}"},  # how many process-on-worker cards run on the worker at once
+    "production_workers": {"concurrency": f"INTEGER NOT NULL DEFAULT {DEFAULT_CONCURRENCY}",  # how many process-on-worker cards run on the worker at once
+                           "work_folder": f"TEXT NOT NULL DEFAULT '{DEFAULT_WORK_FOLDER}'"},
     "production_batch_seen": {"folder_id": "TEXT"},
     "production_cleanups": {"batch_id": "INTEGER NOT NULL DEFAULT 0"},  # the batch that owns the folder; 0 for a row from before this column, which no move rewrites
     "production_exports": {"batch_id": "INTEGER NOT NULL DEFAULT 0", "source_folder": "TEXT NOT NULL DEFAULT ''", "batch_name": "TEXT NOT NULL DEFAULT ''", "card_number": "INTEGER NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'post'", "post_ids": "TEXT NOT NULL DEFAULT '[]'", "post_states": "TEXT NOT NULL DEFAULT '[]'", "replaces_id": "INTEGER", "group_id": "TEXT", "trims": "TEXT", "source": "TEXT"},  # for a table made before records outlived their cards, and before replaces
