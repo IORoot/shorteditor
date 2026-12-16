@@ -14,7 +14,7 @@ from ..pieces import VideoData
 from ..postiz_client import ChannelPost, GroupPost, Media, PostizError, PostizNeedsUpdate, PostizPostsGone, PostizUnclear
 from ..stage_api import POST_AS_NEW, POST_IT, SKIP, TRY_AGAIN, BlockedError, StageContext, StageError
 _TAG = re.compile(r"\{\{\s*(\w+)\s*\}\}")
-_BUILT_IN = ("name", "id", "date")  # the run's own tags; a folder regex cannot reuse these names
+_BUILT_IN = ("name", "id", "date", "part", "parts")  # the run's own tags; a folder regex cannot reuse these names
 # Matches the default collection folders, made from {date:YYYY-MM-DD}_{weekday}-class, such as 2026-11-20_Fri-class
 DEFAULT_FOLDER_REGEX = r"(?P<session_date>\d{4}-\d{2}-\d{2})_(?P<weekday>[A-Za-z]+)-class"
 _YOUTUBE_TITLE = 100

@@ -289,7 +289,7 @@ class PassRunner:
                     copy_clips_in(worker, claimed.folder or batch.input_folder, input_folder, pipeline)
             ctx = StageContext(input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if worker_side else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else batch.output_root), cache_scope=worker.id if worker_side else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
-                             labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
+                             labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10], "part": str(claimed.part_number or 1), "parts": str(claimed.part_count or 1)},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number, first_card_id=claimed.split_of)
             if process:  # the final video is copied back to the NAS, then the worker's copies are removed
                 copier = lambda found: self._copy_back(batch, claimed, found, worker, pipeline)  # noqa: E731
