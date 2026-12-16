@@ -209,3 +209,16 @@ def test_the_fallback_order_is_read_and_saved_with_this_computer_last(client):
 def test_this_computer_cannot_be_moved_from_the_end_of_the_fallback_order(client):
     mac = add(client)["id"]
     assert client.put(f"{WORKERS}/order", json={"ids": ["local", mac]}).status_code == 422
+
+
+def test_a_batch_on_the_fallback_order_must_keep_its_folders_on_the_nas(client, tmp_path):
+    add(client)
+    (tmp_path / "in").mkdir()
+    steps = client.get("/api/pipeline/template").json()["steps"]
+    pipeline = client.post("/api/pipeline/pipelines", json={"name": "P", "steps": steps})
+    body = {"name": "B", "inputFolder": str(tmp_path / "in"), "pipelineId": pipeline.json()["id"], "runOn": "fallback", "autoRun": False}
+    refused = client.post("/api/production/batches", json=body)
+    assert refused.status_code == 422 and "Process on worker" in refused.text
+    saved = client.post("/api/production/batches", json={**body, "mode": "process_on_worker"})
+    assert saved.status_code == 200 or saved.status_code == 201, saved.text
+    assert saved.json()["runOn"] == "fallback"

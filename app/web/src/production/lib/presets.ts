@@ -1,3 +1,4 @@
+import { FALLBACK_ID } from '../../shared/lib/workersApi';
 import { DEFAULT_FOLDER_TEMPLATE } from './folderTemplate';
 import { PROCESS_ON_WORKER_MODE, type Batch, type BulkCreate, type FolderPreview, type PipelineChoice, type WorkerInfo } from './types';
 
@@ -45,7 +46,7 @@ export interface ManyForm extends SettingsForm {
 
 /** The "Run on" a new batch starts with. A new batch must name a worker once one is listed; "any" is kept only when there is none, or by an old batch the form does not touch. */
 export const runOnFor = (runOn: string, workers: WorkerInfo[]): string =>
-  workers.length === 0 || workers.some((worker) => worker.id === runOn) ? runOn : workers[0].id;
+  workers.length === 0 || workers.some((worker) => worker.id === runOn) || (runOn === FALLBACK_ID && workers.some((worker) => worker.id !== 'local')) ? runOn : workers[0].id;
 
 export function defaultManyForm(workers: WorkerInfo[] = []): ManyForm {
   return {

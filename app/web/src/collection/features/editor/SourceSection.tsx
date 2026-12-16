@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CollectorConfig, SourceType } from '../../lib/types';
-import { workersApi, type WorkerRecord, type WorkersApi } from '../../../shared/lib/workersApi';
+import { FALLBACK_ID, FALLBACK_LABEL, workersApi, type WorkerRecord, type WorkersApi } from '../../../shared/lib/workersApi';
 import { SectionCard } from '../../../shared/components/ui/SectionCard';
 import { SegmentedControl } from '../../../shared/components/ui/SegmentedControl';
 import { SelectField } from '../../../shared/components/ui/SelectField';
@@ -30,7 +30,7 @@ export function SourceSection({ config, onChange, onBrowseInput, workers = worke
     if (!isWorker) return;
     workers.list().then((all) => setList(all.filter((worker) => worker.kind === 'ssh')), () => setList([]));
   }, [isWorker, workers]);
-  const options = [{ value: NO_WORKER, label: 'Choose a worker' }, ...list.map((worker) => ({ value: worker.id, label: worker.name }))];
+  const options = [{ value: NO_WORKER, label: 'Choose a worker' }, ...list.map((worker) => ({ value: worker.id, label: worker.name })), ...(list.length > 0 || config.workerId === FALLBACK_ID ? [{ value: FALLBACK_ID, label: FALLBACK_LABEL }] : [])];
   return (
     <SectionCard title="Source" description="Where clips are collected from. A local folder on this server, or a folder on a worker from Settings.">
       <div className="flex flex-col gap-1.5">
@@ -41,6 +41,7 @@ export function SourceSection({ config, onChange, onBrowseInput, workers = worke
         <div className="flex flex-col gap-1.5">
           <span className="text-caption font-semibold text-text-2">Worker</span>
           <SelectField label="Worker" surface value={config.workerId} options={options} onChange={(workerId) => set({ workerId })} />
+          {config.workerId === FALLBACK_ID ? <p className="text-caption text-text-3">Each run uses the first worker in the Settings order that passes its check, else this server. The folders must be at the same paths on all of them.</p> : null}
         </div>
       ) : null}
       <FolderField

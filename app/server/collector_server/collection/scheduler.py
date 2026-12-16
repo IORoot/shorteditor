@@ -13,6 +13,7 @@ from .cron import CronExpression
 from .mover import Mover
 from .run_repository import RunRepository
 from .source_checker import SourceChecker
+from .source_choice import is_fallback
 
 OVERLAP_MESSAGE = "Skipped: the previous run was still moving files"
 UNREACHABLE_MESSAGE = "Source unreachable: nothing was touched"
@@ -49,6 +50,7 @@ class Scheduler:
         tolerance: timedelta = timedelta(minutes=1),
         undoable: Callable[[int], bool] = lambda run_id: False,
         probe: SourceProbe | None = None,
+        resolve: Callable[[CollectorRecord], CollectorRecord] = lambda collector: collector,
     ) -> None:
         self._collectors = collectors
         self._runs = runs
@@ -58,6 +60,7 @@ class Scheduler:
         self._tolerance = tolerance
         self._undoable = undoable
         self._probe = probe
+        self._resolve = resolve  # turns a Fallback order choice into the machine to use now
         self._watching: dict[int, WatchInfo] = {}
         self._running: set[int] = set()
         self._guard = threading.Lock()
@@ -102,10 +105,11 @@ class Scheduler:
             seen = self._watching.get(collector.id)
             if seen is not None and now - seen.last_checked < timedelta(seconds=collector.poll_seconds):
                 continue
-            if not self._checker.is_reachable(collector):
+            source = self._resolve(collector)
+            if not self._checker.is_reachable(source):
                 self._watching[collector.id] = WatchInfo(now, unreachable=True)  # nothing recorded: a down source would fill the history
                 continue
-            snapshot = self._probe.snapshot(collector)
+            snapshot = self._probe.snapshot(source)
             if seen is None or seen.unreachable or snapshot != seen.snapshot:
                 self._watching[collector.id] = WatchInfo(now, snapshot, now)
                 continue
@@ -115,13 +119,13 @@ class Scheduler:
                 continue
             if seen.nothing_to_take or seen.failed_here:
                 continue
-            if self._probe.waiting(collector) == 0:
+            if self._probe.waiting(source) == 0:
                 seen.nothing_to_take = True
                 continue
             run = self.run(collector, "watched")
             runs.append(run)
             # the folder has just changed: settle again before the next run. After a failure, wait for it to change on its own.
-            self._watching[collector.id] = WatchInfo(now, self._probe.snapshot(collector), now, failed_here=True) if run.status == "failed" else WatchInfo(now)
+            self._watching[collector.id] = WatchInfo(now, self._probe.snapshot(source), now, failed_here=True) if run.status == "failed" else WatchInfo(now)
         return runs
 
     def _is_running(self, collector_id: int) -> bool:
@@ -135,10 +139,18 @@ class Scheduler:
         started = self._clock.now()
         if not self._acquire(collector.id):
             return self._runs.add(collector.id, started, trigger, "skipped", OVERLAP_MESSAGE)
-        if not self._checker.is_reachable(collector):
+        try:  # chosen once, so the whole run reads and writes one machine
+            source = self._resolve(collector)
+            reachable = self._checker.is_reachable(source)
+        except Exception:
+            self._release(collector.id)
+            raise
+        if not reachable:
             self._release(collector.id)
             return self._runs.add(collector.id, started, trigger, "failed", UNREACHABLE_MESSAGE)
-        run = self._runs.add(collector.id, started, trigger, "running", "Starting…")
+        ran_on = (source.worker_id or "local") if is_fallback(collector) else ""
+        collector = source
+        run = self._runs.add(collector.id, started, trigger, "running", "Starting…", worker_id=ran_on)
         if background:
             threading.Thread(target=self._execute, args=(collector, run.id), daemon=True).start()
             return run

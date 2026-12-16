@@ -11,7 +11,7 @@ from pydantic import Field
 from collector_server.shared.camel_model import CamelModel
 from collector_server.shared.database import Database
 from collector_server.shared.errors import InvalidInputError, NotFoundError, StateError
-from collector_server.shared.worker import CHECK_OK, Worker
+from collector_server.shared.worker import FALLBACK, CHECK_OK, Worker
 from datetime import datetime, timezone
 
 LOCAL_ID = "local"  # This computer: always listed, never removed
@@ -190,11 +190,15 @@ class WorkerRoster(WorkerDirectory, Protocol):
     def available(self, worker_id: str) -> bool: ...  # False while its last check or connection failed
     def limit(self, worker_id: str) -> int: ...  # how many process-on-worker cards run on it at once
     def checked_at(self, worker_id: str) -> str | None: ...
-    def check(self, worker_id: str) -> None: ...  # one check now; available() then reports what it found
+    def check(self, worker_id: str) -> bool | None: ...  # one check now: whether it passed, or None when nothing can check it
+
+
+class _CheckResult(Protocol):
+    result: str
 
 
 class _Checker(Protocol):
-    def check(self, worker_id: str) -> object: ...
+    def check(self, worker_id: str) -> _CheckResult: ...
 
 
 class StoredWorkers:
@@ -207,6 +211,8 @@ class StoredWorkers:
         return [record.id for record in self._store.list()]
 
     def label(self, worker_id: str) -> str:
+        if worker_id == FALLBACK:
+            return "Fallback order"
         return next((record.name for record in self._store.list() if record.id == worker_id), worker_id)
 
     def has(self, worker_id: str) -> bool:
@@ -214,6 +220,8 @@ class StoredWorkers:
 
     def candidates(self, run_on: str) -> list[str]:
         records = self._store.list()
+        if run_on == FALLBACK:
+            return self._store.fallback_order()
         if run_on == ANY:
             return [record.id for record in records if record.kind == "ssh"] or [LOCAL_ID]  # never the NAS by itself, unless there is no Mac
         return [run_on] if any(record.id == run_on for record in records) else []
@@ -231,9 +239,8 @@ class StoredWorkers:
     def checked_at(self, worker_id: str) -> str | None:
         return self._store.get(worker_id).last_checked_at
 
-    def check(self, worker_id: str) -> None:
-        if self._checker is not None:
-            self._checker.check(worker_id)
+    def check(self, worker_id: str) -> bool | None:
+        return None if self._checker is None else self._checker.check(worker_id).result == CHECK_OK
 
 
 class FixedWorkers:
@@ -252,6 +259,8 @@ class FixedWorkers:
         return worker_id in self._workers
 
     def candidates(self, run_on: str) -> list[str]:
+        if run_on == FALLBACK:
+            return sorted(self._workers, key=lambda worker_id: worker_id == LOCAL_ID)  # This computer last
         if run_on == ANY:
             return list(self._workers)
         return [run_on] if self.has(run_on) else []

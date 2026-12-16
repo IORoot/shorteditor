@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FALLBACK_ID } from '../../../shared/lib/workersApi';
 import { Button } from '../../../shared/components/ui/Button';
 import { FormField } from '../../../shared/components/ui/FormField';
 import type { BrowseResult } from '../../../shared/lib/types';
@@ -93,6 +94,8 @@ export function EditBatchDialog({ batch, defaults, pipelines, browse, busy, erro
     setMoveOutputRoot(null);
     if (on) {
       setInputFolder('');
+      // a move goes to one worker, so Fallback order gives way to the first of them
+      if (batch.runOn === FALLBACK_ID) setSettings((current) => ({ ...current, runOn: workerChoices[0]?.id ?? current.runOn }));
     } else {
       setInputFolder(batch.inputFolder);
       setSettings((current) => ({ ...current, outputRoot: batch.outputRoot, runOn: batch.runOn }));

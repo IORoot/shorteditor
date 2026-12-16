@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from .log_sink import LogSink
-from .models import Batch, Pass
+from .models import NORMAL_MODE, Batch, Pass
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .final_copy import fetch_file, final_video_path
 from .output_paths import OutputFolderError, claim_root, output_paths, remove_inside
@@ -30,7 +30,7 @@ from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
-from collector_server.shared.worker import LocalWorker, Worker, WorkerUnreachable
+from collector_server.shared.worker import FALLBACK, LocalWorker, Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 _FFMPEG_BATCH = 50
@@ -204,6 +204,13 @@ def renders_on_worker(batch: Batch) -> bool:
     return _tied_to_worker(batch)
 
 
+def on_this_computer(batch: Batch, local: bool) -> Batch:
+    """A Fallback order batch running on This computer is an ordinary local batch: its folders are on this disk, so nothing is copied."""
+    if local and batch.run_on == FALLBACK:
+        return batch.model_copy(update={"mode": NORMAL_MODE, "run_on": LOCAL_ID})
+    return batch
+
+
 class PassRunner:
     def __init__(self, batches: BatchRepository, passes: PassRepository, logs: LogRepository, registry: StageRegistry, pipelines: PipelineSource,
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
@@ -226,7 +233,7 @@ class PassRunner:
         fresh = {} if resume else {"output": None, "stage_index": 0, "stages": []}  # a resumed run keeps what the earlier stages made
         claimed = self._passes.update(
             pass_id, only_if_status="queued", status="running", started_at=self._now(), finished_at=None,
-            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, waiting_worker=None, **fresh,
+            error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], stage_key="", resume_at=None, waiting_worker=None, worker_id=worker.id, **fresh,
         )
         if claimed is None:
             return  # someone else took it, or it is not waiting any more
@@ -242,6 +249,7 @@ class PassRunner:
             batch = self._batches.get(claimed.batch_id)
             if batch is None:
                 raise StageError("The batch no longer exists")
+            batch = on_this_computer(batch, worker.id == LOCAL_ID)
             process = is_process_on_worker(batch)
             if process and claimed.split_of is not None and not resume:
                 raise StageError("This part has no finished stage to start from. Run the first card of the split again")
@@ -578,6 +586,7 @@ class PassRunner:
         batch = self._batches.get(card.batch_id)
         if batch is None:
             raise StageError("The batch no longer exists")
+        batch = on_this_computer(batch, ctx.scan_worker is None)
         count = len(parts) if parts else 1
         files = ctx.files
         disk = ctx.scan_worker.id if ctx.scan_worker is not None else LOCAL_ID
@@ -602,7 +611,7 @@ class PassRunner:
             rows = copy.deepcopy(stages)
             rows[-1].update(output=data.model_dump(mode="json"), video=None)  # the limit stage's output is this part
             fields = dict(stage_index=index + 1, stage_key="", stages=rows, resume_at=index + 1, steps_used=steps_used, overrides=overrides,
-                          pipeline_id=card.pipeline_id, split_of=card.id, work_folder=card.work_folder, part_number=number, part_count=count,
+                          pipeline_id=card.pipeline_id, split_of=card.id, worker_id=card.worker_id, work_folder=card.work_folder, part_number=number, part_count=count,
                           output=None, error=None, blocked_reason=None, blocked_choices=[], blocked_items=[], started_at=None, finished_at=None,
                           waiting_worker=None, status="queued" if batch.auto_run else "held")
             child = existing.get(number)

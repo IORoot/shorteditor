@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NamedTuple, Protocol
 
-from collector_server.shared.worker import Worker
+from collector_server.shared.worker import FALLBACK, Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .models import Pass
@@ -18,6 +18,7 @@ from .worker_store import ANY, LOCAL_ID, FixedWorkers, WorkerRoster
 RECHECK_SECONDS = 60  # while a card waits for a worker that is away, that worker is checked this often
 NO_SPACE = "Not enough space on worker: the card starts when the worker has room for it"
 NO_WORKER_LEFT = "Needs a new worker: the worker this batch was set to run on has been removed. Choose a worker under Run on, then run the card again"
+STARTED_GONE = "The worker this card started on has been removed. Run the whole card again, or for a part, run the first card of the split again"
 
 
 class _Runner(Protocol):
@@ -71,6 +72,9 @@ class JobQueue:
         # Held in memory only: a restart starts with none, and the worker's copies are removed by recover() and the owed cleanups.
         self._reserved: dict[int, _Reservation] = {}  # first card's pass id -> the worker and the bytes reserved there while its split needs them
         self._input_bytes: dict[int, int] = {}  # pass id -> the size of its clips on the NAS, read once while the card waits
+        # Fallback order only: worker id -> when the queue last checked it, and whether it passed. Kept apart from the stored result,
+        # which any later connection overwrites with "ok".
+        self._verdicts: dict[str, tuple[str, bool]] = {}
 
     def tick(self) -> list[int]:
         """Start whatever can start now. Returns the ids of the passes started."""
@@ -90,23 +94,27 @@ class JobQueue:
                 if is_process_on_worker(batch) and self._held_behind_split(waiting):
                     continue
                 run_on = batch.run_on
-                candidates = self._workers.candidates(run_on)
+                pinned = self._pinned(waiting, batch)
+                falling_back = run_on == FALLBACK and pinned is None  # the worker is chosen now, as the card starts
+                candidates = self._workers.candidates(pinned or run_on)
                 if not candidates and run_on != ANY:
-                    self._passes.update(waiting.id, only_if_status="queued", status="blocked", blocked_reason=NO_WORKER_LEFT, blocked_choices=[], blocked_items=[])
+                    reason = STARTED_GONE if pinned else NO_WORKER_LEFT
+                    self._passes.update(waiting.id, only_if_status="queued", status="blocked", blocked_reason=reason, blocked_choices=[], blocked_items=[])
                     continue
-                pick = self._free_worker(candidates, waiting, batch)
+                pick = self._fallback_worker(waiting, batch) if falling_back else self._free_worker(candidates, waiting, batch)
                 if pick.worker_id is None:
-                    self._wait_for(waiting, candidates)
+                    self._wait_for(waiting, None if falling_back else candidates)
                     self._say_no_space(waiting, short=pick.short_of_room)
                     continue
-                need = self._need(waiting, batch)  # None for a normal card: its files are on the worker already
+                on_worker = self._copies_to(batch, pick.worker_id)
+                need = self._need(waiting, batch) if on_worker else None  # None for a normal card: its files are there already
                 self._wait_for(waiting, None)
                 self._say_no_space(waiting, short=False)
                 if need is not None:  # a split's first card reserves its copies; its parts use them and reserve nothing more
                     self._reserved[waiting.id] = _Reservation(pick.worker_id, need, batch.id, self._work_folder(pick.worker_id))
                 thread = threading.Thread(target=self._run, args=(waiting.id, self._workers.worker(pick.worker_id)), daemon=True)
                 split_id = waiting.split_of if waiting.split_of is not None else waiting.id
-                self._busy[waiting.id] = _Job(pick.worker_id, thread, on_worker=is_process_on_worker(batch), split_id=split_id)
+                self._busy[waiting.id] = _Job(pick.worker_id, thread, on_worker=on_worker, split_id=split_id)
                 thread.start()
                 started.append(waiting.id)
         return started
@@ -123,11 +131,12 @@ class JobQueue:
         for running in stale:
             self._passes.update(running.id, only_if_status="running", status="failed", error="Interrupted by a restart", finished_at=self._now())
             batch = self._batches.get(running.batch_id)
-            if batch is not None and is_process_on_worker(batch):  # its copies are in its scratch folder on the worker; the NAS folders are left alone
+            ran_on = running.worker_id if batch is not None and batch.run_on == FALLBACK else None
+            if batch is not None and self._copies_to(batch, ran_on):  # its copies are in its scratch folder on the worker; the NAS folders are left alone
                 work_folder = running.work_folder or self._scratch_root  # where it started, whatever Settings says now
                 root, card_folder = scratch_paths(batch, running.id, work_folder)
                 split_root = scratch_paths(batch, running.split_of if running.split_of is not None else running.id, work_folder)[1]  # a split's clips are the first card's
-                disk = self._disk_of(batch.run_on)
+                disk = self._disk_of(ran_on or batch.run_on)
                 if disk != LOCAL_ID:  # a scratch folder is only ever on its worker; a worker no longer set up is never cleaned on this computer
                     for folder in dict.fromkeys((card_folder, split_root)):
                         remove_or_owe(self._cleanups, disk, root, folder, self._files_on(disk), batch.id)
@@ -161,15 +170,62 @@ class JobQueue:
             self._input_bytes[waiting.id] = input_bytes(waiting.folder or batch.input_folder)
         return reserved_bytes(self._input_bytes[waiting.id])
 
+    @staticmethod
+    def _copies_to(batch: Batch, worker_id: str | None) -> bool:
+        """Whether a card of this batch on this worker is copied to it. A Fallback order card on This computer is not: the batch's folders are already there."""
+        return is_process_on_worker(batch) and not (batch.run_on == FALLBACK and worker_id == LOCAL_ID)
+
+    @staticmethod
+    def _pinned(waiting: Pass, batch: Batch) -> str | None:
+        """The worker a Fallback order card has to go back to: a part's clips, or the results of a resumed card's earlier stages, are there."""
+        if batch.run_on != FALLBACK or not (waiting.split_of is not None or waiting.resume_at):
+            return None
+        return waiting.worker_id or None
+
+    def _fallback_worker(self, waiting: Pass, batch: Batch) -> _Pick:
+        """The first worker in the fallback order that is there and passes its check, else This computer. A busy worker is waited for."""
+        for worker_id in self._workers.candidates(FALLBACK):
+            if worker_id == LOCAL_ID:
+                return _Pick(LOCAL_ID if self._slot_free(LOCAL_ID, on_worker=False) else None, False)
+            if self._jobs_on(worker_id):  # no new check while it works: its own cards may be using the room a check asks for
+                checked = self._verdicts.get(worker_id)
+                if not self._workers.available(worker_id) or (checked is not None and not checked[1]):
+                    continue
+                if not self._slot_free(worker_id, on_worker=True):
+                    return _Pick(None, False)
+            elif not self._passes_check(worker_id):
+                continue
+            need = self._need(waiting, batch)
+            try:
+                room = need is None or self._room_on(worker_id, need, exclude=waiting.id)
+            except (WorkerUnreachable, OSError):
+                continue
+            if room:
+                return _Pick(worker_id, False)
+            if any(item.worker_id == worker_id for pass_id, item in self._reserved.items() if pass_id != waiting.id):
+                return _Pick(None, True)  # other cards hold the room: it is busy, not unusable
+        return _Pick(None, False)
+
+    def _passes_check(self, worker_id: str) -> bool:
+        """Checks the worker, at most once every RECHECK_SECONDS. A connection lost since the check also counts against it."""
+        now = self._now()
+        checked = self._verdicts.get(worker_id)
+        if checked is not None and _seconds_between(checked[0], now) < RECHECK_SECONDS:
+            return checked[1] and self._workers.available(worker_id)
+        result = self._workers.check(worker_id)
+        passed = self._workers.available(worker_id) if result is None else result
+        self._verdicts[worker_id] = (now, passed)
+        return passed
+
     def _free_worker(self, candidates: list[str], waiting: Pass, batch: Batch) -> _Pick:
         """The first candidate that has a free slot for this card, is there, and has room for the card's reservation (any room
         for a normal card). The folder is only read once a slot is free. Also says whether a free candidate was short of room."""
-        on_worker = is_process_on_worker(batch)
         short = False
         for worker_id in candidates:
+            on_worker = self._copies_to(batch, worker_id)
             if not self._slot_free(worker_id, on_worker=on_worker) or not self._workers.available(worker_id):
                 continue
-            need = self._need(waiting, batch)
+            need = self._need(waiting, batch) if on_worker else None
             try:
                 room = need is None or self._room_on(worker_id, need, exclude=waiting.id)
             except (WorkerUnreachable, OSError):

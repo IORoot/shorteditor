@@ -46,6 +46,9 @@ CONNECT_TIMEOUT_SECONDS = 5  # ssh gives up on an address after this long
 SSH_CONNECTION_ERROR = 255  # the exit code ssh uses for its own failures, not the remote command's
 
 
+FALLBACK = "fallback"  # a "Run on" or source choice: the first worker in the Settings order that passes its check, else This computer
+
+
 # What a check of a worker found. The reasons below are also results.
 CHECK_OK = "ok"
 PROGRAM_NOT_FOUND = "program_not_found"  # ffmpeg or ffprobe did not run at the path the worker has

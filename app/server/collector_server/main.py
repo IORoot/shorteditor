@@ -11,6 +11,8 @@ from .collection.browser import FolderBrowser
 from .shared.clock import SystemClock
 from .shared.ui import mount_ui
 from .collection.collector_repository import CollectorRepository
+from .collection.domain import CollectorRecord
+from .collection.source_choice import resolve_fallback
 from .shared.database import Database
 from .shared.start_up_backup import back_up_database
 from .collection.executor import TransferExecutor
@@ -40,9 +42,10 @@ from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_route
 from .production.wiring import build_library, build_production, build_usage, build_worker_for
 from .production.picture_cache import PictureCache
 from .production.proxy_cache import ProxyCache
+from .production.worker_check import WorkerChecker
 from .production.worker_store import WorkerStore
 from .shared.errors import NotFoundError
-from .shared.worker import Worker
+from .shared.worker import CHECK_OK, FALLBACK, Worker
 
 TICK_SECONDS = 30
 PRODUCTION_TICK_SECONDS = 2
@@ -81,20 +84,31 @@ def create_default_app() -> FastAPI:
         except NotFoundError as error:
             raise ValueError("That worker is not in Settings") from error
 
-    planner = TransferPlanner(clock, worker_for)
+    checker = WorkerChecker(worker_store, build_worker_for(worker_store, known_hosts=os.path.join(data_dir, "ssh_known_hosts"), ssh_key=ssh_keys.active_text, trust_new_host_keys=True),
+                            has_key=lambda worker_id: ssh_keys.active_text(worker_id) is not None)
+
+    def first_passing_worker() -> str | None:
+        return next((record.id for record in worker_store.list() if record.kind == "ssh" and checker.check(record.id).result == CHECK_OK), None)
+
+    def resolve(collector: CollectorRecord) -> CollectorRecord:
+        return resolve_fallback(collector, first_passing_worker)
+
+    planner = TransferPlanner(clock, worker_for, resolve)
     mover = LocalMover(planner, TransferExecutor(files, moves), lambda worker_id: TransferExecutor(WorkerTransfer(worker_for(worker_id)), moves))
     scheduler = Scheduler(
-        collectors, runs, SourceReachability(worker_for), mover, clock, undoable=lambda run_id: moves.count(run_id) > 0, probe=PlannerProbe(planner)
+        collectors, runs, SourceReachability(worker_for), mover, clock, undoable=lambda run_id: moves.count(run_id) > 0, probe=PlannerProbe(planner), resolve=resolve
     )
 
     def worker_name(worker_id: str) -> str:
+        if worker_id == FALLBACK:
+            return "Fallback order"
         try:
             return worker_store.get(worker_id).name
         except NotFoundError:
             return worker_id
 
     def worker_exists(worker_id: str) -> bool:
-        return any(record.id == worker_id for record in worker_store.list())
+        return worker_id == FALLBACK or any(record.id == worker_id for record in worker_store.list())
 
     service = CollectorService(collectors, runs, clock, scheduler.watch_info, worker_exists=worker_exists, worker_label=worker_name, planner=planner)
     run_service = RunService(collectors, planner, scheduler, UndoService(moves, runs, files, collectors, lambda worker_id: WorkerTransfer(worker_for(worker_id))))

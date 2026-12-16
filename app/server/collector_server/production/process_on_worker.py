@@ -4,7 +4,7 @@ import os
 import posixpath
 from collections.abc import Callable
 
-from collector_server.shared.worker import SshWorker, TransferError, WorkerUnreachable
+from collector_server.shared.worker import FALLBACK, SshWorker, TransferError, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, RemoteFiles
 
 from .models import PROCESS_ON_WORKER_MODE, Batch
@@ -100,7 +100,7 @@ def smallest_reservation(passes, batches, worker_id: str) -> int:  # noqa: ANN00
     needs = []
     for card in passes.queued():
         batch = batches.get(card.batch_id)
-        if card.split_of is None and batch is not None and is_process_on_worker(batch) and batch.run_on in (worker_id, ANY):
+        if card.split_of is None and batch is not None and is_process_on_worker(batch) and batch.run_on in (worker_id, ANY, FALLBACK):
             needs.append(reserved_bytes(input_bytes(card.folder or batch.input_folder)))
     return max(1, min(needs, default=1))
 

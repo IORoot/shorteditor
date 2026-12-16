@@ -24,6 +24,7 @@ class FilterPreviewer:
         record = CollectorRecord.from_config(config)
         if not record.source.strip():
             raise ValueError("Pick an input folder to see its files")
+        record = self._planner.resolve(record)  # once, so the whole preview reads one machine
         self._planner.check_source(record)
         now = self._clock.now()
         files, _ = self._planner.read_clips(record, now)

@@ -13,6 +13,10 @@ export const MAX_CONCURRENCY = 10;
 export const DEFAULT_WORK_FOLDER = '/tmp/short-editor-process';
 
 /** A worker as the Workers API returns it. It holds no key material. */
+/** The "Run on" and source choice that uses the Settings order, ending on this computer. */
+export const FALLBACK_ID = 'fallback';
+export const FALLBACK_LABEL = 'Fallback order';
+
 export interface WorkerRecord {
   id: string;
   name: string;

@@ -1,3 +1,4 @@
+import { FALLBACK_ID, FALLBACK_LABEL } from '../../../shared/lib/workersApi';
 import { Button } from '../../../shared/components/ui/Button';
 import { Toggle } from '../../../shared/components/ui/Toggle';
 import type { BrowseResult } from '../../../shared/lib/types';
@@ -34,6 +35,7 @@ export interface BatchSettingsFieldsProps {
 
 /** What every batch in the form shares: its pipeline, where it runs and where the result goes. */
 export function BatchSettingsFields({ value, onChange, defaults, pipelines, onManagePipelines, browse, showAutoRun = false, showFolderTemplate = false, inputFolder = '', runOnLocked = false, modeLocked = false, outputLabel, outputPlaceholder, outputHint }: BatchSettingsFieldsProps) {
+  const otherWorker = defaults.workers.find((worker) => worker.id !== 'local')?.id;
   return (
     <>
       {pipelines.length === 0 ? (
@@ -49,14 +51,15 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
       )}
       {runOnLocked ? (
         <p className="text-small text-text-2">
-          <span className="font-semibold text-text">Runs on</span> · {value.runOn === 'any' ? 'Any worker, files on the NAS disk' : defaults.workers.find((worker) => worker.id === value.runOn)?.label ?? value.runOn}. A batch stays on the worker it was made on. Start a new batch to use another.
+          <span className="font-semibold text-text">Runs on</span> · {value.runOn === FALLBACK_ID ? FALLBACK_LABEL : value.runOn === 'any' ? 'Any worker, files on the NAS disk' : defaults.workers.find((worker) => worker.id === value.runOn)?.label ?? value.runOn}. A batch stays on the worker it was made on. Start a new batch to use another.
           {value.processOnWorker ? ' Its input and output folders stay on the NAS, and this worker renders the videos.' : ''}
         </p>
       ) : (
-        <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange({ runOn })}>
+        <Select label="Run on" value={value.runOn} onChange={(runOn) => onChange(runOn === FALLBACK_ID ? { runOn, processOnWorker: true } : { runOn })}>
           {defaults.workers.length === 0 ? <option value="any">NAS disk</option> : null}
           {value.processOnWorker && notAWorker(value.runOn) ? <option value={value.runOn}>Choose a worker</option> : null}
           {defaults.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.label}</option>)}
+          {!modeLocked && otherWorker ? <option value={FALLBACK_ID}>{FALLBACK_LABEL}</option> : null}
         </Select>
       )}
       {runOnLocked || modeLocked ? null : (
@@ -65,7 +68,7 @@ export function BatchSettingsFields({ value, onChange, defaults, pipelines, onMa
             label="Process on worker"
             checked={value.processOnWorker}
             disabled={!defaults.workers.some((worker) => worker.id !== 'local')}
-            onChange={(processOnWorker) => onChange({ processOnWorker, runOn: processOnWorker && notAWorker(value.runOn) ? (defaults.workers.find((worker) => worker.id !== 'local')?.id ?? value.runOn) : value.runOn })}
+            onChange={(processOnWorker) => onChange({ processOnWorker, runOn: (processOnWorker ? notAWorker(value.runOn) : value.runOn === FALLBACK_ID) ? (otherWorker ?? value.runOn) : value.runOn })}
           />
           <span>
             <span className="font-semibold text-text">Process on worker</span> · {value.processOnWorker ? 'the input and output folders stay on the NAS, and the worker chosen above renders the videos' : 'the batch runs as it does today'}

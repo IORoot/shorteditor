@@ -48,7 +48,7 @@ def files_run_on(run_on: str, mode: str) -> str:
     """The \"Run on\" choice that says where a batch's folders are read. A batch that processes on a worker keeps its folders on the NAS, so it reads them as \"any\" does."""
     return ANY if mode == PROCESS_ON_WORKER_MODE else run_on
 from . import worker_preview
-from collector_server.shared.worker import Worker, WorkerUnreachable
+from collector_server.shared.worker import FALLBACK, Worker, WorkerUnreachable
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from collector_server.shared.worker_listing import WorkerFolderMissing, list_folder
 
@@ -601,6 +601,12 @@ class ProductionService:
     def _require_worker(self, run_on: str, mode: BatchMode = NORMAL_MODE) -> None:
         """A new batch names a worker once Settings lists one besides "This computer" (a Mac or other SSH worker). "Any" is only for batches made before this rule; with no such worker listed it still works.
         A batch that processes on a worker must name one, even when none other rule would."""
+        if run_on == FALLBACK:
+            if mode != PROCESS_ON_WORKER_MODE:
+                raise InvalidInputError("Fallback order keeps the batch's folders on the NAS, so turn on Process on worker")
+            if not any(worker_id != LOCAL_ID for worker_id in self._workers.ids()):
+                raise InvalidInputError("Add a worker in Settings before choosing Fallback order")
+            return
         if mode == PROCESS_ON_WORKER_MODE:
             if run_on in (ANY, LOCAL_ID) or not self._workers.has(run_on):
                 raise InvalidInputError("Choose a worker to process this batch on")
@@ -617,7 +623,7 @@ class ProductionService:
             check_root(root, self._files_on(files_run_on(run_on, mode)))
         except OutputFolderError as error:
             raise InvalidInputError(str(error)) from error
-        if run_on != ANY and not self._workers.has(run_on):
+        if run_on not in (ANY, FALLBACK) and not self._workers.has(run_on):
             raise InvalidInputError(f"There is no worker called {run_on}")
         self._require_valid(steps)
         return root

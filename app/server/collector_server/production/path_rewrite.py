@@ -86,6 +86,7 @@ NOT_PATH_COLUMNS: dict[str, str] = {
     "production_cards.split_of": "id",
     "production_cards.part_number": "number",
     "production_cards.part_count": "number",
+    "production_cards.worker_id": "worker id",
     "production_cards.work_folder": "a folder on the worker, not under a batch root",
     "production_logs.id": "id",
     "production_logs.card_id": "id",

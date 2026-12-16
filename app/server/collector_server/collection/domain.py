@@ -85,6 +85,7 @@ class RunRecord:
     status: str
     outcome: str
     can_undo: bool
+    worker_id: str = ""  # the machine a Fallback order run used ("local" for this computer), for undoing it there
 
 
 @dataclass(frozen=True)

@@ -35,8 +35,10 @@ class Selection:
 
 
 class TransferPlanner:
-    def __init__(self, clock: Clock, worker_for: Callable[[str], Worker] | None = None) -> None:
-        """worker_for gives the worker a worker source names, by its id in Settings."""
+    def __init__(self, clock: Clock, worker_for: Callable[[str], Worker] | None = None,
+                 resolve: Callable[[CollectorRecord], CollectorRecord] = lambda collector: collector) -> None:
+        """worker_for gives the worker a worker source names, by its id in Settings. resolve turns a Fallback order choice into the machine to use now."""
+        self.resolve = resolve
         self._clock = clock
         self._worker_for = worker_for
 
@@ -49,6 +51,7 @@ class TransferPlanner:
         DateRule(collector.date_source, collector.filename_pattern)
 
     def plan(self, collector: CollectorRecord) -> TransferPlan:
+        collector = self.resolve(collector)
         self.validate(collector)
         self.check_source(collector)
         now = self._clock.now()
@@ -68,6 +71,7 @@ class TransferPlanner:
 
     def check_source(self, collector: CollectorRecord) -> None:
         """Raises FileNotFoundError unless the input folder is there: on this computer, or on the worker for a worker source."""
+        collector = self.resolve(collector)
         if collector.source_type == "worker":
             try:
                 list_folder(self._worker(collector), collector.source)

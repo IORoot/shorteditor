@@ -82,6 +82,7 @@ class Pass(CamelModel):
     stages: list[StageRun] = []  # each stage this pass has reached, with its start and end
     pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
+    worker_id: str = ""  # the worker the card last started on: a Fallback order card's parts and resumed runs go back to it
     work_folder: str = ""  # the work folder a process-on-worker card started in on its worker; a split's parts keep their first card's
     waiting_worker: str | None = None  # the SSH worker a queued card is waiting for, while that worker cannot be reached
     waiting_reason: str | None = None  # why a queued card is not starting yet, while it waits for its worker (e.g. not enough space on worker)
