@@ -1,4 +1,8 @@
 import os
+import sys
+import threading
+import time
+from pathlib import Path
 
 import pytest
 
@@ -314,3 +318,24 @@ def test_a_card_on_a_worker_with_a_relative_work_folder_fails_and_copies_nothing
     failed = env.run(env.queue())
     assert failed.status == "failed" and "starting with /" in failed.error
     assert not any("input/a.mp4" in command for command in remote_commands(fake_ssh))
+
+
+@pytest.mark.parametrize("action", ["stopped", "deleted"])
+def test_stopping_or_deleting_a_card_kills_what_it_is_running_on_the_worker(env, monkeypatch, action):
+    card = env.queue()
+
+    def slow(data, settings, ctx):
+        act = (lambda: env.passes.delete(card.id)) if action == "deleted" else (lambda: env.passes.update(card.id, status="stopped"))
+        threading.Timer(0.3, act).start()
+        env.worker.run([sys.executable, "-c", "import time; time.sleep(30)"], lambda line: None)
+
+    monkeypatch.setattr(env.runner._registry.get("scan_folder"), "run", slow)
+    started = time.monotonic()
+    after = env.run(card)
+
+    assert time.monotonic() - started < 10
+    if action == "stopped":
+        assert after.status == "stopped" and after.error is None and after.stages == []
+    else:
+        assert after is None
+    assert not env.card_scratch(card).exists()

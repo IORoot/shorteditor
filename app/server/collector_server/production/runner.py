@@ -30,7 +30,7 @@ from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
-from collector_server.shared.worker import FALLBACK, LocalWorker, Worker, WorkerUnreachable
+from collector_server.shared.worker import FALLBACK, LocalWorker, Stopped, Worker, WorkerUnreachable, stop_when
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
 _FFMPEG_BATCH = 50
@@ -283,7 +283,8 @@ class PassRunner:
                     raise StageError("The clips of this video are no longer on the worker, so this part cannot run. Run the first card of the split again")
             elif process:  # the whole source clips go to the worker first; the pipeline reads only those copies
                 input_folder = posixpath.join(card_folder, INPUT_FOLDER)
-                copy_clips_in(worker, claimed.folder or batch.input_folder, input_folder, pipeline)
+                with self._stops_with(pass_id):
+                    copy_clips_in(worker, claimed.folder or batch.input_folder, input_folder, pipeline)
             ctx = StageContext(input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if worker_side else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else batch.output_root), cache_scope=worker.id if worker_side else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10]},
@@ -292,15 +293,17 @@ class PassRunner:
                 copier = lambda found: self._copy_back(batch, claimed, found, worker, pipeline)  # noqa: E731
             else:
                 copier = (lambda found: self._copy_final(batch, claimed, found, worker, files, pipeline)) if on_worker_files else None
-            video = self._execute(claimed, steps, ctx, resume or 0, copier)
+            with self._stops_with(pass_id):
+                video = self._execute(claimed, steps, ctx, resume or 0, copier)
             exported = any(step.enabled and getattr(self._registry.get(step.key), "export", False) for step in steps)
             if not self._finish(pass_id, "approved" if exported else "review", pipeline, output=video):  # a card that went through an export stage is approved
                 self._discard(root, made_dir, files, disk, claimed.batch_id)  # changed while it ran: the result is not valid, so it is not kept
         except _Held as held:
             pipeline(f"Ready for approval: {held.title} runs when you approve the card")
             self._finish(pass_id, "review", pipeline, output=held.video)
-        except _Cancelled:
-            pipeline("Stopped: the card was paused, stopped or deleted while it ran")
+        except (_Cancelled, Stopped):
+            if self._passes.get(pass_id) is not None:  # a deleted card has no log left to write to
+                pipeline("Stopped: the card was paused, stopped or deleted while it ran")
             self._discard_if_deleted(pass_id, root, made_dir, files, disk, claimed.batch_id)
         except BlockedError as blocked:
             pipeline(f"Blocked: {blocked.reason}")
@@ -331,6 +334,14 @@ class PassRunner:
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
+
+    def _stops_with(self, pass_id: int):  # noqa: ANN202
+        """Kills what the card is running as soon as it is paused, stopped or deleted, not only between stages."""
+        def gone() -> bool:
+            card = self._passes.get(pass_id)
+            return card is None or card.status != "running"
+
+        return stop_when(gone)
 
     def _start_in_work_folder(self, card: Pass, batch: Batch, worker: Worker, files: Files) -> Pass:
         """Records the work folder a process_on_worker card uses, when it starts, so a later change in Settings does not move it.
@@ -694,9 +705,10 @@ class PassRunner:
                 stages[-1].update(status="blocked", finished_at=self._now())
                 self._passes.update(current.id, stages=stages)
                 raise
-            except WorkerUnreachable:
-                stages.pop()  # the stage starts again in full when the worker is back
-                self._passes.update(current.id, stages=stages)
+            except (WorkerUnreachable, Stopped):
+                stages.pop()  # the stage starts again in full when the worker is back, or the card is run again
+                if self._passes.get(current.id) is not None:  # not when the card was deleted while it ran
+                    self._passes.update(current.id, stages=stages)
                 raise
             except Exception:
                 stages[-1].update(status="failed", finished_at=self._now())
