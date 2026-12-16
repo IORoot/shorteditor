@@ -108,3 +108,29 @@ def test_local_address_is_saved_and_preferred(api):
 
 def test_a_public_http_local_address_is_refused(api):
     assert api.client.put("/api/settings/postiz", json={"localUrl": "http://postiz.example"}).status_code == 400
+
+
+def test_posted_count_and_forget_are_wired_to_the_production_records(db):
+    settings = AppSettings(db)
+    state = {"count": 3}
+
+    def forget():
+        forgotten, state["count"] = state["count"], 0
+        return forgotten
+
+    app = FastAPI()
+    app.include_router(build_postiz_router(settings, FakeClient, posted_count=lambda: state["count"], forget_posted=forget))
+    client = TestClient(app)
+    assert client.get("/api/settings/postiz/posted").json() == {"count": 3}
+    assert client.post("/api/settings/postiz/posted/forget").json() == {"count": 3}
+    assert client.get("/api/settings/postiz/posted").json() == {"count": 0}
+
+
+def test_forget_while_a_card_runs_is_a_conflict(db):
+    def refused():
+        raise RuntimeError("A card is running. Wait for it to finish, then forget the posted videos")
+
+    app = FastAPI()
+    app.include_router(build_postiz_router(AppSettings(db), FakeClient, forget_posted=refused))
+    response = TestClient(app).post("/api/settings/postiz/posted/forget")
+    assert response.status_code == 409 and "running" in response.json()["detail"]
