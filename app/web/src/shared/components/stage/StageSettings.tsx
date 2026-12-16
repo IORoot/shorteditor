@@ -34,8 +34,8 @@ const sentence = (choice: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-/** The pipeline each channels field follows: the overflow section has its own pipeline and channels. */
-const CHANNELS_PIPELINE: Record<string, string> = { channels: 'pipelineId', overflowChannels: 'overflowPipelineId' };
+/** The pipeline each channels field follows. */
+const CHANNELS_PIPELINE: Record<string, string> = { channels: 'pipelineId' };
 
 /** Short fields (numbers, one-line text, lists) share a row two across; everything else takes the full width. */
 const isShort = (field: Field): boolean => field.kind === 'number' || field.kind === 'integer' || field.kind === 'list' || (field.kind === 'text' && !field.multiline);

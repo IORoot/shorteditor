@@ -33,6 +33,7 @@ class FakeClient:
         self.replace_errors = {}  # post ID -> the error that replacing it raises
         self.listed = []  # what the search of posts in a date window finds
         self.list_error = None
+        self.schedule_error = None
 
     def posts_between(self, start, end):
         self.calls.append(("posts_between", start, end))
@@ -56,6 +57,12 @@ class FakeClient:
         if self.enqueue_error:
             raise self.enqueue_error
         return Enqueued("q1", "g1", posts=[EnqueuedPost("p1", "c1"), EnqueuedPost("p2", "c2")])
+
+    def schedule(self, post_type, when, caption, media, channels):
+        self.calls.append(("schedule", post_type, when, caption, media, [(c.id, c.identifier, dict(c.settings)) for c in channels]))
+        if self.schedule_error:
+            raise self.schedule_error
+        return Enqueued("s1", "g2", posts=[EnqueuedPost("sp1", "c1")])
 
     def group_posts(self, group):
         self.calls.append(("group_posts", group))
