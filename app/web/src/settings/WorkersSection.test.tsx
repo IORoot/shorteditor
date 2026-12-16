@@ -142,6 +142,8 @@ describe('WorkersSection', () => {
   it('removes a worker', async () => {
     const { region, workerApi } = renderSection();
     fireEvent.click(await within(region).findByRole('button', { name: 'Remove Mac' }));
+    expect(workerApi.removeWorker).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove worker' }));
     await waitFor(() => expect(workerApi.removeWorker).toHaveBeenCalledWith('ssh-1'));
   });
 
@@ -179,6 +181,7 @@ describe('WorkersSection', () => {
       const set = { workerId: 'ssh-1', keySet: true, keyType: 'ssh-ed25519', fingerprint: 'SHA256:own', error: null };
       const { region, keyApi } = renderSection(undefined, keys({ workerKeys: vi.fn().mockResolvedValue([set]) }));
       fireEvent.click(await within(region).findByRole('button', { name: 'Remove key for Mac' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
       await waitFor(() => expect(keyApi.removeWorkerKey).toHaveBeenCalledWith('ssh-1'));
       expect(await within(region).findByText('Uses the shared SSH key')).toBeInTheDocument();
     });
@@ -213,6 +216,7 @@ describe('WorkersSection', () => {
     it('removes a pasted key', async () => {
       const { region, keyApi } = renderSection(undefined, keys({ sshKey: vi.fn().mockResolvedValue({ source: 'pasted', keyType: 'ed25519', fingerprint: 'SHA256:xyz', error: null, pasteBlocked: null }) }));
       fireEvent.click(await within(region).findByRole('button', { name: 'Remove pasted key' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
       await waitFor(() => expect(keyApi.removeSshKey).toHaveBeenCalled());
     });
   });

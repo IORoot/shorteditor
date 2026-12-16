@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { makeCard } from '../../test/fixtures';
 import { ReviewPage, type ReviewPageProps } from '../review/ReviewPage';
-import { ChosenBar, ConfirmDialog, Outcome } from './ActionBar';
+import { ChosenBar, Outcome } from './ActionBar';
+import { ConfirmDialog } from '../../../shared/components/ui/ConfirmDialog';
 
 describe('ChosenBar', () => {
   it('offers every action, and asks for the count on delete', { tags: ['full'] }, () => {

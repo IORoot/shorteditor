@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
+import { ConfirmDialog } from '../shared/components/ui/ConfirmDialog';
 import { type SettingsApi, type SshKeyState } from './lib/api';
 
 export interface SshKeyPanelProps {
@@ -20,6 +21,7 @@ export function SshKeyPanel({ keys }: SshKeyPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   useEffect(() => {
     keys
@@ -75,8 +77,22 @@ export function SshKeyPanel({ keys }: SshKeyPanelProps) {
             <Button variant="primary" disabled={busy || pasteBlocked !== null || pasted.trim() === ''} onClick={paste}>
               {state.source === 'pasted' ? 'Replace pasted key' : 'Save pasted key'}
             </Button>
-            {state.source === 'pasted' ? <Button variant="ghost" disabled={busy} onClick={() => run(() => keys.removeSshKey())}>Remove pasted key</Button> : null}
+            {state.source === 'pasted' ? <Button variant="ghost" disabled={busy} onClick={() => setRemoving(true)}>Remove pasted key</Button> : null}
           </div>
+          {removing ? (
+            <ConfirmDialog
+              title="Remove the pasted SSH key?"
+              body="The key is deleted. Workers that use it cannot connect until a new key is saved."
+              confirmLabel="Remove key"
+              busy={busy}
+              error={null}
+              onConfirm={() => {
+                setRemoving(false);
+                void run(() => keys.removeSshKey());
+              }}
+              onClose={() => setRemoving(false)}
+            />
+          ) : null}
         </>
       ) : null}
       {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}

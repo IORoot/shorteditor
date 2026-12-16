@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
 
@@ -100,6 +100,7 @@ describe('SettingsPage', () => {
       const a = api({ postiz: vi.fn().mockResolvedValue(saved), savePostiz: vi.fn().mockResolvedValue({ ...saved, keySet: false, keyHint: null }) });
       render(<SettingsPage api={a} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Remove Postiz key' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
       await waitFor(() => expect(a.savePostiz).toHaveBeenCalledWith({ key: '' }));
       expect(await screen.findByText('No Postiz key saved yet')).toBeInTheDocument();
     });

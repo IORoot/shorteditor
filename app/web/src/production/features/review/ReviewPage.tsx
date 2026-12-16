@@ -5,7 +5,7 @@ import { StatusChip } from '../../../shared/components/ui/StatusChip';
 import { ACTION_LABEL, cardCan } from '../../lib/actions';
 import { chipLabel, lastSegment, queueCaption, toneOf } from '../../lib/board';
 import type { ActionName, BatchCard, ExportRecord } from '../../lib/types';
-import { ConfirmDialog } from '../actions/ActionBar';
+import { ConfirmDialog } from '../../../shared/components/ui/ConfirmDialog';
 import { Breadcrumbs, type Crumb } from '../../../shared/components/ui/Breadcrumbs';
 import { BlockedChoices } from './BlockedChoices';
 import { ExportMeta } from './ExportMeta';
@@ -54,6 +54,7 @@ export interface ReviewPageProps {
 /** The actions this card can take, as buttons. Delete asks first. Run this card again runs the card's own pipeline. */
 function CardActions({ card, busy, onAct, onRunCard }: { card: BatchCard; busy: boolean; onAct: (action: ActionName) => void; onRunCard?: () => void }) {
   const [confirming, setConfirming] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const actions: ActionName[] = (['pause', 'resume', 'stop', 'rerun', 'clear_output'] as ActionName[]).filter((action) => cardCan(card.status, action));
   return (
     <div className="flex shrink-0 items-center gap-2.5">
@@ -61,7 +62,7 @@ function CardActions({ card, busy, onAct, onRunCard }: { card: BatchCard; busy: 
         action === 'rerun' && onRunCard ? (
           <Button key={action} disabled={busy} onClick={() => onRunCard()}>Run this card again</Button>
         ) : (
-          <Button key={action} disabled={busy} onClick={() => onAct(action)}>
+          <Button key={action} disabled={busy} onClick={() => (action === 'clear_output' ? setClearing(true) : onAct(action))}>
             {action === 'rerun' ? 'Run this card again' : action === 'resume' && card.status === 'held' ? 'Start' : ACTION_LABEL[action]}
           </Button>
         )
@@ -79,6 +80,20 @@ function CardActions({ card, busy, onAct, onRunCard }: { card: BatchCard; busy: 
             onAct('delete');
           }}
           onClose={() => setConfirming(false)}
+        />
+      ) : null}
+      {clearing ? (
+        <ConfirmDialog
+          title="Clear this card's output?"
+          body="The finished video and its folder on disk are deleted. The card keeps its logs and can be run again. This can’t be undone."
+          confirmLabel="Clear output"
+          busy={busy}
+          error={null}
+          onConfirm={() => {
+            setClearing(false);
+            onAct('clear_output');
+          }}
+          onClose={() => setClearing(false)}
         />
       ) : null}
     </div>

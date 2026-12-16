@@ -11,7 +11,7 @@ import { useLoad } from '../../../shared/hooks/useLoad';
 import { cardHash, goTo } from '../../../shared/lib/route';
 import { useBoard } from '../../hooks/useBoard';
 import type { ProductionApi } from '../../lib/api';
-import { ACTION_LABEL, batchCan } from '../../lib/actions';
+import { batchCan } from '../../lib/actions';
 import { lastSegment } from '../../lib/board';
 import { readBoardView, saveBoardView, type BoardView } from '../../lib/boardView';
 import type { ActionName, ActionResult, Batch, BatchMove, BatchUpdate, Defaults, PipelineChoice, WatchCheckResult } from '../../lib/types';
@@ -22,7 +22,8 @@ import { GhostCard } from '../board/GhostCard';
 import { fsApi } from '../../../shared/lib/fsApi';
 import type { BrowseResult } from '../../../shared/lib/types';
 import { EditBatchDialog } from './EditBatchDialog';
-import { ActionButtons, ChosenBar, ConfirmDialog, Outcome } from '../actions/ActionBar';
+import { ActionButtons, ChosenBar, Outcome } from '../actions/ActionBar';
+import { ConfirmDialog } from '../../../shared/components/ui/ConfirmDialog';
 
 export interface BatchBoardPageProps {
   /** Without it the buttons sit beside the batch's name; with it they are placed in the parent's header. */
@@ -237,7 +238,6 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
         {run.busy ? 'Starting…' : 'Run again'}
       </Button>
       {batchActions.length > 0 ? <ActionButtons actions={batchActions} busy={act.busy} onAct={actOnBatch} /> : null}
-      {cards.length > 0 ? <Button variant="danger" disabled={act.busy || busy} onClick={() => actOnBatch('delete')}>{ACTION_LABEL.delete}</Button> : null}
       </div>
     </>
   );
@@ -265,6 +265,7 @@ export function BatchBoardPage({ api, batchId, onDeleted, onChanged, onDuplicate
             error={save.error}
             onSave={(patch, move) => void saveEdit(patch, move)}
             planMove={(move) => api.planMove(batchId, move)}
+            onDelete={() => { setEditing(false); act.clear(); setConfirm('batch'); }}
             onClose={() => setEditing(false)}
           />
         ) : null}

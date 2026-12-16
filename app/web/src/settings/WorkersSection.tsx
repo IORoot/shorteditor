@@ -4,6 +4,7 @@ import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { DEFAULT_CONCURRENCY, DEFAULT_WORK_FOLDER, MAX_CONCURRENCY, MIN_CONCURRENCY, type WorkerCheck, type WorkerRecord, type WorkerSettings, type WorkersApi } from '../shared/lib/workersApi';
 import { type SettingsApi, type WorkerKeyState } from './lib/api';
+import { ConfirmDialog } from '../shared/components/ui/ConfirmDialog';
 import { WorkerKeyEditor } from './WorkerKeyEditor';
 import { SshKeyPanel } from './SshKeyPanel';
 
@@ -61,6 +62,7 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
   const [checks, setChecks] = useState<Record<string, WorkerCheck>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<WorkerRecord | null>(null);
   const [ownKeys, setOwnKeys] = useState<Record<string, WorkerKeyState>>({});
 
   const reload = () =>
@@ -173,12 +175,26 @@ export function WorkersSection({ workers, keys }: WorkersSectionProps) {
                         <Button disabled={busy || position === sshWorkers.length - 1} onClick={() => move(worker, 1)} aria-label={`Move ${worker.name} down`}>Down</Button>
                         <Button disabled={busy} onClick={() => startEditing(worker)} aria-label={`Edit ${worker.name}`}>Edit</Button>
                         <Button disabled={busy} onClick={() => testConnection(worker)}>Test connection</Button>
-                        <Button variant="danger" disabled={busy} onClick={() => run(() => workers.removeWorker(worker.id))} aria-label={`Remove ${worker.name}`}>Remove</Button>
+                        <Button variant="danger" disabled={busy} onClick={() => setRemoving(worker)} aria-label={`Remove ${worker.name}`}>Remove</Button>
                       </span>
                     ) : (
                       <span className="text-caption text-text-3">Always last</span>
                     )}
                   </div>
+                  {removing?.id === worker.id ? (
+                    <ConfirmDialog
+                      title={`Remove ${worker.name}?`}
+                      body="The worker leaves Settings and its saved key is deleted. A batch that processes on it switches to Fallback order. A normal batch stays pointed at the worker's folders, and its watch is turned off."
+                      confirmLabel="Remove worker"
+                      busy={busy}
+                      error={error}
+                      onConfirm={() => {
+                        setRemoving(null);
+                        void run(() => workers.removeWorker(worker.id));
+                      }}
+                      onClose={() => setRemoving(null)}
+                    />
+                  ) : null}
                   {worker.kind === 'ssh' ? (
                     <>
                       <p className="text-caption text-text-2">Tried: {worker.addresses.join(' → ')}</p>

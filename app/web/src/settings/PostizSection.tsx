@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
+import { ConfirmDialog } from '../shared/components/ui/ConfirmDialog';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type PostizState, type PostizTest, type SettingsApi } from './lib/api';
@@ -16,6 +17,7 @@ export function PostizSection({ api }: PostizSectionProps) {
   const [found, setFound] = useState<PostizTest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removingKey, setRemovingKey] = useState(false);
 
   useEffect(() => {
     api
@@ -64,9 +66,23 @@ export function PostizSection({ api }: PostizSectionProps) {
         <FormField label="Postiz API key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} helper="Paste a new key to replace the saved one." />
         <div className="flex gap-2">
           <Button variant="primary" disabled={busy || state === null || Object.keys(changes).length === 0} onClick={() => save(changes)}>Save Post-iz</Button>
-          {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => save({ key: '' })}>Remove Postiz key</Button> : null}
+          {state?.keySet ? <Button variant="ghost" disabled={busy} onClick={() => setRemovingKey(true)}>Remove Postiz key</Button> : null}
           <Button disabled={busy || state === null || !state.url || !state.keySet || Object.keys(changes).length > 0} onClick={() => run(async () => setFound(await api.testPostiz()))}>Test connection</Button>
         </div>
+        {removingKey ? (
+          <ConfirmDialog
+            title="Remove the Postiz key?"
+            body="The saved key is deleted. Posting to Postiz stops until a new key is saved."
+            confirmLabel="Remove key"
+            busy={busy}
+            error={null}
+            onConfirm={() => {
+              setRemovingKey(false);
+              void save({ key: '' });
+            }}
+            onClose={() => setRemovingKey(false)}
+          />
+        ) : null}
         {found ? (
           <p role="status" className="text-small text-ok">
             Connected. {found.channels.length} channels ({found.channels.map((c) => `${c.name} (${c.identifier})`).join(', ') || 'none'}) and {found.folders} media folders.
