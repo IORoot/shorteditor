@@ -339,3 +339,10 @@ def test_stopping_or_deleting_a_card_kills_what_it_is_running_on_the_worker(env,
     else:
         assert after is None
     assert not env.card_scratch(card).exists()
+
+
+def test_a_card_records_how_long_its_copies_to_the_worker_and_back_took(env):
+    two_clips(env)
+    done = env.run(env.queue())
+    assert done.status == "review"
+    assert set(done.copy_times) == {"to", "back"} and all(copy.finished_at for copy in done.copy_times.values())

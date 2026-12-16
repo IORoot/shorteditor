@@ -69,7 +69,7 @@ _ACTS_ON = {
 }
 _PAST = {"pause": "paused", "resume": "resumed", "stop": "stopped", "rerun": "run again", "delete": "deleted", "clear_output": "cleared"}
 # the card's fields back to a fresh queued card; its folder, choices and output folder stay
-_FRESH = {"stage_index": 0, "stage_key": "", "stages": [], "blocked_reason": None, "blocked_choices": [], "blocked_items": [],
+_FRESH = {"stage_index": 0, "stage_key": "", "stages": [], "copy_times": {}, "blocked_reason": None, "blocked_choices": [], "blocked_items": [],
           "error": None, "output": None, "started_at": None, "finished_at": None}
 
 

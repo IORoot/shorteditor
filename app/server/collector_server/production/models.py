@@ -63,6 +63,13 @@ class StageRun(CamelModel):
     fingerprint: str | None = None  # what the stage ran with (merged settings and cut-point choices), for telling when it has changed
 
 
+class CopyTime(CamelModel):
+    """When a copy to or from a worker ran. finished_at stays None while it runs, or if it was cut short."""
+
+    started_at: str
+    finished_at: str | None = None
+
+
 class Pass(CamelModel):
     """A card: one folder of work in one run of a batch."""
 
@@ -80,6 +87,7 @@ class Pass(CamelModel):
     overrides: dict[str, dict] = {}
     steps_used: list[StageStep] = []  # the steps this pass ran with, saved when it started
     stages: list[StageRun] = []  # each stage this pass has reached, with its start and end
+    copy_times: dict[Literal["to", "back"], CopyTime] = {}  # a process-on-worker card's copy to its worker and of the video back
     pipeline_id: int | None = None  # the card's own pipeline, set when it is run again on one; None uses the batch's
     resume_at: int | None = None  # set while a run waits to start at this stage (counting enabled stages), reusing the video the stages before it made
     worker_id: str = ""  # the worker the card last started on: a Fallback order card's parts and resumed runs go back to it

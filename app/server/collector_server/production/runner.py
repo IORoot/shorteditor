@@ -264,6 +264,8 @@ class PassRunner:
             # a partial run uses the card's own copy of its stages; a run from the first stage uses the pipeline as it is now
             steps = claimed.steps_used if resume and claimed.steps_used else with_trims_step(self._steps_for(batch, claimed))
             self._passes.update(pass_id, steps_used=[step.model_dump() for step in steps])  # kept with the pass, whatever changes later
+            if not resume:
+                self._passes.update(pass_id, copy_times={})
             if process:  # the card works in its own scratch folder on the worker, laid out like a local batch's folders
                 claimed = self._start_in_work_folder(claimed, batch, worker, files)
                 root, card_folder = scratch_paths(batch, pass_id, claimed.work_folder)
@@ -283,7 +285,7 @@ class PassRunner:
                     raise StageError("The clips of this video are no longer on the worker, so this part cannot run. Run the first card of the split again")
             elif process:  # the whole source clips go to the worker first; the pipeline reads only those copies
                 input_folder = posixpath.join(card_folder, INPUT_FOLDER)
-                with self._stops_with(pass_id):
+                with self._stops_with(pass_id), self._timed_copy(pass_id, "to"):
                     copy_clips_in(worker, claimed.folder or batch.input_folder, input_folder, pipeline)
             ctx = StageContext(input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if worker_side else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else batch.output_root), cache_scope=worker.id if worker_side else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
@@ -334,6 +336,20 @@ class PassRunner:
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
+
+    @contextlib.contextmanager
+    def _timed_copy(self, pass_id: int, way: str):  # noqa: ANN202
+        """Records when a copy to or from the worker starts and ends, for the timer the card's pipeline shows."""
+        def record(**time: str) -> None:
+            card = self._passes.get(pass_id)
+            if card is not None:
+                times = {name: value.model_dump() for name, value in card.copy_times.items()}
+                self._passes.update(pass_id, copy_times={**times, way: time})
+
+        started = self._now()
+        record(started_at=started)
+        yield
+        record(started_at=started, finished_at=self._now())
 
     def _stops_with(self, pass_id: int):  # noqa: ANN202
         """Kills what the card is running as soon as it is paused, stopped or deleted, not only between stages."""
@@ -450,7 +466,8 @@ class PassRunner:
         self._claim_nas_folder(batch.output_root, folder, owner=f"{batch.id}:{card.id}")
         target = os.path.join(folder, os.path.basename(video.path))
         pipeline("Copying the final video to the NAS")
-        copy_video_back(worker, video.path, target, pipeline)
+        with self._timed_copy(card.id, "back"):
+            copy_video_back(worker, video.path, target, pipeline)
         return video.model_copy(update={"path": target, "nas_path": target})
 
     @staticmethod

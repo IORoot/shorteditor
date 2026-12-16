@@ -124,3 +124,17 @@ describe('PassFlow', () => {
     expect(order()).toEqual(['Scan folder', 'Render']);
   });
 });
+
+describe('PassFlow timers', () => {
+  const card = makeCard({ status: 'running', pipeline: ['Scan folder', 'Order clips', 'Render'], stageTitle: 'Order clips' });
+
+  it('times a finished stage that shows what it made, and the copy that is running', () => {
+    const copying = pass({
+      copyTimes: { to: { startedAt: '2026-11-19T10:00:00Z', finishedAt: null } },
+      stages: [{ key: 'scan_folder', title: 'Scan folder', status: 'done', startedAt: '2026-11-19T10:00:00Z', finishedAt: '2026-11-19T10:00:07Z', details: { kind: 'clips', total: 30, clips: [] } as never }],
+    });
+    render(<PassFlow card={card} pass={copying} now={Date.parse('2026-11-19T10:01:05Z')} copyCards />);
+    expect(screen.getByText('took 0:07')).toBeInTheDocument();
+    expect(screen.getByText('1:05 so far')).toBeInTheDocument();
+  });
+});
