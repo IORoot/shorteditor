@@ -37,7 +37,6 @@ export interface AiTestSettings {
   paddingAfter: number;
   mergeGap: number;
   minAction: number;
-  cutPoints: 'use_stored' | 'always_send';
   variables: Record<string, string>;
   retryPrompt: string;
   outputLimitRetryPrompt: string;
@@ -69,6 +68,8 @@ export interface AiTestResult {
   /** The proposed clips, as [start, end] in seconds from the start of the video. */
   intervals: number[][];
   calls: AiTestCall[];
+  /** The cut points the run used. A test run always sends the clip, so this is always_send. */
+  cutPoints: 'use_stored' | 'always_send';
   error: string | null;
 }
 

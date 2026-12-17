@@ -17,11 +17,10 @@ const DEFAULTS = {
   paddingAfter: 0.25,
   mergeGap: 1,
   minAction: 0.5,
-  cutPoints: 'use_stored',
   retryPrompt: 'Answer again.',
   outputLimitRetryPrompt: 'Answer shorter.',
   invalidTimestampPrompt: 'Fix {{PROBLEMS}}.',
-  // The schema has no default for variables (pydantic omits default_factory), so the modal supplies the stage's own.
+  variables: { MAX_MODEL_SECTION_SECONDS: '30', MAX_CLASS_CUT_SECONDS: '60' },
 };
 
 function result(over: Record<string, unknown> = {}) {
@@ -44,6 +43,7 @@ function result(over: Record<string, unknown> = {}) {
         responses: [{ text: '{"sections": [[1.5, 12.25]]}', finish: 'stop', sections: [[1.5, 12.25]] }],
       },
     ],
+    cutPoints: 'always_send',
     error: null,
     ...over,
   };
@@ -87,7 +87,8 @@ describe('AiTestModal', () => {
     expect(screen.getByLabelText('Padding after (seconds)')).toHaveValue(0.25);
     expect(screen.getByLabelText('Join actions closer than (seconds)')).toHaveValue(1);
     expect(screen.getByLabelText('Drop actions shorter than (seconds)')).toHaveValue(0.5);
-    expect(screen.getByLabelText('Cut points')).toHaveValue('use_stored');
+    expect(screen.queryByLabelText('Cut points')).not.toBeInTheDocument();
+    expect(screen.getByText('Test runs always send the clip to the model, so cut points have no effect here.')).toBeInTheDocument();
     expect(screen.getByLabelText('Variables')).toHaveValue('MAX_MODEL_SECTION_SECONDS = 30\nMAX_CLASS_CUT_SECONDS = 60');
     expect(screen.getByLabelText('Retry prompt')).toHaveValue('Answer again.');
     expect(screen.getByLabelText('Output-limit retry prompt')).toHaveValue('Answer shorter.');
@@ -126,7 +127,6 @@ describe('AiTestModal', () => {
         paddingAfter: 0.25,
         mergeGap: 1,
         minAction: 0.5,
-        cutPoints: 'use_stored',
         retryPrompt: 'Answer again.',
         outputLimitRetryPrompt: 'Answer shorter.',
         invalidTimestampPrompt: 'Fix {{PROBLEMS}}.',
@@ -198,12 +198,22 @@ describe('AiTestModal', () => {
     expect(await screen.findByRole('button', { name: 'Run' })).toBeEnabled();
   });
 
-  it('shows the error the route gives when the run is refused', async () => {
+  it('shows the error the route gives when the run is refused, and logs the refused run with it', async () => {
     const a = api({ aiTestRun: vi.fn().mockRejectedValue(new Error('Video not found: /nas/clip.mp4')) });
     await openWithVideo(a);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Video not found: /nas/clip.mp4');
-    expect(screen.queryByRole('region', { name: 'Run 1' })).not.toBeInTheDocument();
+    const run = await screen.findByRole('region', { name: 'Run 1' });
+    expect(within(run).getByText('Video not found: /nas/clip.mp4')).toBeInTheDocument();
+    expect(within(run).getByText('No model calls.')).toBeInTheDocument();
+  });
+
+  it('logs a refused run for an unknown variable as a row with its error', async () => {
+    const a = api({ aiTestRun: vi.fn().mockRejectedValue(new Error('The prompt uses {{NOPE}}, which is not a variable.')) });
+    await openWithVideo(a);
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    const run = await screen.findByRole('region', { name: 'Run 1' });
+    expect(within(run).getByText('The prompt uses {{NOPE}}, which is not a variable.')).toBeInTheDocument();
   });
 
   it('logs a run with its settings, prompt, each call and its error', async () => {
@@ -213,9 +223,20 @@ describe('AiTestModal', () => {
     const run = await screen.findByRole('region', { name: 'Run 1' });
     expect(within(run).getByText(PROMPT)).toBeInTheDocument();
     expect(within(run).getByText('Chunk 0s to 60s')).toBeInTheDocument();
-    expect(within(run).getByText('Attempt 1')).toBeInTheDocument();
+    expect(within(run).getByText('Retry 1')).toBeInTheDocument();
+    expect(within(run).getByText(/Always send/)).toBeInTheDocument();
     expect(within(run).getByText('{"sections": [[1.5, 12.25]]}')).toBeInTheDocument();
     expect(within(run).getByText('The model refused the answer')).toBeInTheDocument();
+  });
+
+  it('leaves the retry label off the first call, and shows the retry count after it', async () => {
+    const first = result({ calls: [{ ...result().calls[0], attempt: 0, chunkStart: 0, chunkEnd: 30 }, { ...result().calls[0], attempt: 2, chunkStart: 30, chunkEnd: 60 }] });
+    await openWithVideo(api({ aiTestRun: vi.fn().mockResolvedValue(first) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    const run = await screen.findByRole('region', { name: 'Run 1' });
+    expect(within(run).queryByText(/^Attempt/)).not.toBeInTheDocument();
+    expect(within(run).queryByText('Retry 0')).not.toBeInTheDocument();
+    expect(within(run).getAllByText(/^Retry/).map((node) => node.textContent)).toEqual(['Retry 2']);
   });
 
   it('keeps each run as it was run, and adds the next run below it', async () => {

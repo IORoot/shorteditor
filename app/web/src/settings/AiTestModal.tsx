@@ -50,8 +50,11 @@ const PROXY_HEIGHTS = ['240', '360', '480', '720'];
 /** Run colours, one per run in order. */
 const RUN_COLOURS = ['#2563eb', '#f97316', '#16a34a', '#9333ea', '#dc2626', '#0891b2'];
 
-/** The stage's variables default. The schema leaves it out, because pydantic has no plain default for a factory. */
-const STAGE_VARIABLES: Record<string, string> = { MAX_MODEL_SECTION_SECONDS: '30', MAX_CLASS_CUT_SECONDS: '60' };
+/** The label of each cut points value, as the run log shows what the run used. */
+const CUT_POINTS_LABELS: Record<AiTestResult['cutPoints'], string> = {
+  use_stored: 'Use stored',
+  always_send: 'Always send (test runs always send the clip)',
+};
 
 function formatVariables(variables: Record<string, string>): string {
   return Object.entries(variables).map(([name, value]) => `${name} = ${value}`).join('\n');
@@ -69,7 +72,7 @@ function parseVariables(text: string): Record<string, string> {
 }
 
 function fromDefaults(defaults: Record<string, unknown>, model: string): TestForm {
-  const variables = defaults.variables && typeof defaults.variables === 'object' ? (defaults.variables as Record<string, string>) : STAGE_VARIABLES;
+  const variables = defaults.variables && typeof defaults.variables === 'object' ? (defaults.variables as Record<string, string>) : {};
   return {
     model,
     prompt: String(defaults.prompt ?? ''),
@@ -86,7 +89,6 @@ function fromDefaults(defaults: Record<string, unknown>, model: string): TestFor
       paddingAfter: Number(defaults.paddingAfter),
       mergeGap: Number(defaults.mergeGap),
       minAction: Number(defaults.minAction),
-      cutPoints: defaults.cutPoints === 'always_send' ? 'always_send' : 'use_stored',
       retryPrompt: String(defaults.retryPrompt ?? ''),
       outputLimitRetryPrompt: String(defaults.outputLimitRetryPrompt ?? ''),
       invalidTimestampPrompt: String(defaults.invalidTimestampPrompt ?? ''),
@@ -119,12 +121,12 @@ function rowOf(run: TestRun): TimelineRow {
   return { key: run.id, label: `Run ${run.id}: ${nameOf(run.video)}`, color: colourFor(run.id), intervals: run.result.intervals, chunks: boundariesOf(run.result.calls) };
 }
 
-/** One model call: its chunk, which attempt it was, what the model answered and what could be read from it. */
+/** One model call: its chunk, how many retries it took (none on the first call), what the model answered and what could be read from it. */
 function CallLog({ call }: { call: AiTestCall }) {
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-fill-2 p-3">
       <p className="text-small font-semibold">Chunk {call.chunkStart}s to {call.chunkEnd}s</p>
-      <p className="text-small text-text-2">Attempt {call.attempt}</p>
+      {call.attempt > 0 ? <p className="text-small text-text-2">Retry {call.attempt}</p> : null}
       {call.responses.map((response, index) => (
         <div key={index} className="flex flex-col gap-1">
           <p className="text-caption text-text-3">Raw response ({response.finish})</p>
@@ -158,7 +160,7 @@ function RunLog({ run }: { run: TestRun }) {
         <dt className="text-text-2">Padding after</dt><dd>{settings.paddingAfter}s</dd>
         <dt className="text-text-2">Join closer than</dt><dd>{settings.mergeGap}s</dd>
         <dt className="text-text-2">Drop shorter than</dt><dd>{settings.minAction}s</dd>
-        <dt className="text-text-2">Cut points</dt><dd>{settings.cutPoints}</dd>
+        <dt className="text-text-2">Cut points</dt><dd>{CUT_POINTS_LABELS[result.cutPoints]}</dd>
       </dl>
       <div className="flex flex-col gap-1">
         <p className="text-small text-text-2">Prompt</p>
@@ -244,7 +246,11 @@ export function AiTestModal({ api, model, onClose }: AiTestModalProps) {
       const result = await api.aiTestRun(body);
       setRuns((previous) => [...previous, { id: previous.length + 1, video, form: used, result }]);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'The test could not run');
+      // A refused run (a bad video or an unknown variable) is logged as a run with its error, as well as shown above the timeline.
+      const message = failure instanceof Error ? failure.message : 'The test could not run';
+      setError(message);
+      const refused: AiTestResult = { video, duration: null, intervals: [], calls: [], cutPoints: 'always_send', error: message };
+      setRuns((previous) => [...previous, { id: previous.length + 1, video, form: used, result: refused }]);
     } finally {
       setRunning(false);
     }
@@ -295,17 +301,7 @@ export function AiTestModal({ api, model, onClose }: AiTestModalProps) {
                 />
               </div>
               {NUMBER_FIELDS.map((field) => numeric(field.label, field.key, field.step))}
-              <div className="flex flex-col gap-1.5">
-                <span className="font-sans text-caption font-semibold text-text-2">Cut points</span>
-                <SelectField
-                  label="Cut points"
-                  surface
-                  value={form.settings.cutPoints}
-                  options={[{ value: 'use_stored', label: 'Use stored' }, { value: 'always_send', label: 'Always send' }]}
-                  onChange={(cutPoints) => patchSettings({ cutPoints })}
-                />
-                <p className="text-caption text-text-3">Test runs always send the clip to the model, so this has no effect here.</p>
-              </div>
+              <p className="col-span-2 text-caption text-text-3">Test runs always send the clip to the model, so cut points have no effect here.</p>
             </div>
 
             <div className="flex flex-col gap-1.5">
