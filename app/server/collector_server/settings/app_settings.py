@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from collector_server.shared.camel_model import CamelModel
 from collector_server.production.stage_api import DEFAULT_AI_MODEL
 from collector_server.shared.database import Database
+from collector_server.shared.openrouter import Check, check_connection
 
 OPENROUTER_KEY = "openrouter_key"
 OPENROUTER_MODEL = "openrouter_model"
@@ -40,6 +41,17 @@ class AiKeyView(CamelModel):
     model: str  # the model the AI stages ask; the default until the user picks another
 
 
+class CheckView(CamelModel):
+    passed: bool
+    error: str | None = None  # OpenRouter's error text, or the app's, when the check fails
+
+
+class AiConnectionView(CamelModel):
+    key_accepted: CheckView
+    model_exists: CheckView
+    input_types: list[str]  # the input types OpenRouter reports for the model; empty when it reports none
+
+
 class AiKeyUpdate(CamelModel):
     key: str | None = None  # None leaves the key alone; an empty string removes it
     model: str | None = None  # None leaves the model alone; an empty string goes back to the default
@@ -50,12 +62,33 @@ def _view(settings: AppSettings) -> AiKeyView:
     return AiKeyView(key_set=bool(key), key_hint=f"...{key[-4:]}" if key else None, model=settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL)
 
 
+def _check_view(check: Check) -> CheckView:
+    return CheckView(passed=check.passed, error=check.error)
+
+
 def build_settings_router(settings: AppSettings) -> APIRouter:
     router = APIRouter(prefix="/api/settings", tags=["settings"])
 
     @router.get("/ai", response_model=AiKeyView)
     def read_ai() -> AiKeyView:
         return _view(settings)
+
+    @router.get("/ai/test", response_model=AiConnectionView)
+    def test_ai() -> AiConnectionView:
+        key = settings.get(OPENROUTER_KEY)
+        if not key:
+            return AiConnectionView(
+                key_accepted=CheckView(passed=False, error="No OpenRouter key is saved. Save one in Settings first"),
+                model_exists=CheckView(passed=False, error="Not checked, because no key is saved"),
+                input_types=[],
+            )
+        model = settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL
+        result = check_connection(key, model)
+        return AiConnectionView(
+            key_accepted=_check_view(result.key_accepted),
+            model_exists=_check_view(result.model_exists),
+            input_types=list(result.input_types),
+        )
 
     @router.put("/ai", response_model=AiKeyView)
     def write_ai(update: AiKeyUpdate) -> AiKeyView:
