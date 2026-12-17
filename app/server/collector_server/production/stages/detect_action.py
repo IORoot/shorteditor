@@ -40,7 +40,7 @@ DEFAULT_VARIABLES = {"MAX_MODEL_SECTION_SECONDS": "30", "MAX_CLASS_CUT_SECONDS":
 
 class DetectSettings(CamelModel):
     prompt: str = Field(
-        """Find usable action clips in the full parkour practice video {{SOURCE_NAME}}, duration {{DURATION_SECONDS}} seconds. Detect individual attempts and repetitions: approaches into skills, jumps, vaults, climbs, swings, flips, wall runs, balance, drops, catches, transitions, and landings. The goal is to trim boring gaps, not to keep only highlight instants. Preserve each distinct practice attempt as its own interval, including its connected approach, obstacle interaction, landing, and immediate recovery/repositioning. A cautious climb, controlled traverse, incomplete attempt, or ordinary-looking movement on an obstacle still counts as parkour practice. Exclude only clearly unrelated talking, prolonged waiting, and walking between attempts. Inspect the entire timeline and segment at each real restart: a new approach, reset, separate obstacle attempt, or resumed movement after a pause starts a new clip. Do not merge several distinct attempts into one long interval; do not split one continuous attempt into tiny action labels. If the video visibly contains multiple distinct attempts, return at least two separate intervals. Prefer preserving a complete attempt over tight highlight-only boundaries. Never omit visible practice just because a precise boundary is uncertain; estimate the nearest reasonable visible source times. Do not invent off-screen actions or timestamps. Return intervals in chronological order, separated only where there is an obvious boring gap or a distinct new attempt. Keep continuous useful movement together. Use seconds from ORIGINAL source start, not proxy time, frames, percentages, or fractions; {{MEDIA_NOTE}}. Check timestamps against the complete timeline and each attempt. Each model interval must be at most {{MAX_MODEL_SECTION_SECONDS}} seconds because the editor adds up to {{MAX_CUT_CONTEXT_SECONDS}} seconds on each side; Prefer keeping each final edited cut at or below {{MAX_CLASS_CUT_SECONDS}} seconds. If connected attempts merge into a longer cut after buffering, warn with the final duration and continue without blocking or truncating it. Split a longer continuous attempt only at a natural pause/reset when visible. Use minimum 0.5-second intervals, maximum 30 intervals, non-overlapping, descriptive concise action labels. JSON only: {"sections":[{"start":1.0,"end":5.0,"action":"climb attempt"},{"start":8.0,"end":12.0,"action":"vault attempt"}]} Select at least two distinct separated clips from this source when two practice attempts are visible; split at the visible reset or new approach. Do not satisfy the clip count by splitting continuous motion arbitrarily. Segment by attempt, not by named skill: keep a single try's linked movements together, but split whenever the participant resets or begins a separate repetition.""",
+        """Find usable action clips in the full parkour practice video {{SOURCE_NAME}}, duration {{DURATION_SECONDS}} seconds. Detect individual attempts and repetitions: approaches into skills, jumps, vaults, climbs, swings, flips, wall runs, balance, drops, catches, transitions, and landings. The goal is to trim boring gaps, not to keep only highlight instants. Preserve each distinct practice attempt as its own interval, including its connected approach, obstacle interaction, landing, and immediate recovery/repositioning. A cautious climb, controlled traverse, incomplete attempt, or ordinary-looking movement on an obstacle still counts as parkour practice. Exclude only clearly unrelated talking, prolonged waiting, and walking between attempts. Inspect the entire timeline and segment at each real restart: a new approach, reset, separate obstacle attempt, or resumed movement after a pause starts a new clip. Do not merge several distinct attempts into one long interval; do not split one continuous attempt into tiny action labels. If the video visibly contains multiple distinct attempts, return at least two separate intervals. Prefer preserving a complete attempt over tight highlight-only boundaries. Never omit visible practice just because a precise boundary is uncertain; estimate the nearest reasonable visible source times. Do not invent off-screen actions or timestamps. Return intervals in chronological order, separated only where there is an obvious boring gap or a distinct new attempt. Keep continuous useful movement together. Use seconds from the start of the video you are given, where 0 is its first frame, not proxy time, frames, percentages, or fractions; the supplied proxy has the same duration and playback speed as the source. Check timestamps against the complete timeline and each attempt. Each model interval must be at most {{MAX_MODEL_SECTION_SECONDS}} seconds because the editor adds up to {{MAX_CUT_CONTEXT_SECONDS}} seconds on each side; Prefer keeping each final edited cut at or below {{MAX_CLASS_CUT_SECONDS}} seconds. If connected attempts merge into a longer cut after buffering, warn with the final duration and continue without blocking or truncating it. Split a longer continuous attempt only at a natural pause/reset when visible. Use minimum 0.5-second intervals, maximum 30 intervals, non-overlapping, descriptive concise action labels. JSON only: {"sections":[{"start":1.0,"end":5.0,"action":"climb attempt"},{"start":8.0,"end":12.0,"action":"vault attempt"}]} Select at least two distinct separated clips from this source when two practice attempts are visible; split at the visible reset or new approach. Do not satisfy the clip count by splitting continuous motion arbitrarily. Segment by attempt, not by named skill: keep a single try's linked movements together, but split whenever the participant resets or begins a separate repetition.""",
         min_length=1,
         max_length=4000,
         title="Prompt",
@@ -125,8 +125,6 @@ class PieceCalls:
     def __init__(self, piece: Piece, number: int, settings: DetectSettings, ctx: StageContext, key: str) -> None:
         self.piece, self.number, self.settings, self.ctx, self.key = piece, number, settings, ctx, key
         self.name = os.path.basename(piece.clip)
-        self.values = clip_values(settings, self.name, piece.length)
-        self.prompt = render(settings.prompt, self.values)
         self.proxies: dict[int, str] = {}  # this piece's proxy file per height: encoded once each
         self.sent = 0
 
@@ -159,6 +157,8 @@ class PieceCalls:
         settings, ctx, piece = self.settings, self.ctx, self.piece
         length = end - start
         self.sent += 1
+        values = clip_values(settings, self.name, length)  # the model sees only this chunk, so its length and times are the chunk's
+        prompt = render(settings.prompt, values)
         source_start, source_end = piece.start + start, piece.start + end
         if settings.send_mode == "proxy":
             proxy = self.proxy(height)
@@ -167,14 +167,14 @@ class PieceCalls:
                 cut_chunk(proxy, source_start, length, target)
                 with open(target, "rb") as file:
                     video = file.read()
-            content = first_video_content(self.prompt, video)
+            content = first_video_content(prompt, video)
             detail = {"frames": None, "proxy": {"height": height, "crf": settings.proxy_crf, "fps": settings.proxy_fps}}
             what = f"a {length:g} s video chunk at {height} p"
         else:
             frames_dir = os.path.join(ctx.work_dir, f"frames-{self.number}-{self.sent}")
             ctx.files.makedirs(frames_dir)
             frames = extract_frames(ctx, piece.model_copy(update={"start": source_start, "end": source_end}), frames_dir, settings.frames_per_second)
-            content = first_content(self.prompt, frames, length, ctx.files)
+            content = first_content(prompt, frames, length, ctx.files)
             detail = {"frames": len(frames), "proxy": None}
             what = f"{len(frames)} frames of {start:g} to {end:g} s"
         answers: list[dict] = []
@@ -183,7 +183,7 @@ class PieceCalls:
         ctx.ai_calls.append(record)
         ctx.log(f"Sending {what} of {self.name} to {ctx.ai_model}")
         try:
-            raw = ask_until_usable(ctx, settings, self.values, content, length, self.key, answers)
+            raw = ask_until_usable(ctx, settings, values, content, length, self.key, answers)
         except ClipRefused:
             record["error"] = "OpenRouter refused the frames (content safety screening)"
             raise

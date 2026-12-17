@@ -489,9 +489,14 @@ def test_a_video_limit_error_is_read_from_the_error_text(monkeypatch, code, text
         stage.send("m", [], "k")
 
 
-def test_the_prompt_describes_the_media_each_mode_sends():
-    frames = stage.render(stage.DetectSettings().prompt, stage.clip_values(stage.DetectSettings(), "a.mp4", 20))
-    proxy = stage.render(stage.DetectSettings().prompt, stage.clip_values(stage.DetectSettings(send_mode="proxy"), "a.mp4", 20))
-    assert "the frames are sampled from the source at 1 per second" in frames and "lower-quality copy" not in frames
-    assert "a lower-quality copy with the same duration and playback speed as the source" in proxy and "frames are sampled" not in proxy
-    assert "the supplied proxy" not in frames and "the supplied proxy" not in proxy
+def test_the_default_prompt_keeps_the_original_media_sentence():
+    prompt = stage.render(stage.DetectSettings().prompt, stage.clip_values(stage.DetectSettings(), "a.mp4", 20))
+    assert "the supplied proxy has the same duration and playback speed as the source" in prompt
+    assert "the frames are sampled" not in prompt
+
+
+def test_a_custom_prompt_can_say_how_each_mode_sends_the_clip():
+    frames = stage.render("{{MEDIA_NOTE}}", stage.clip_values(stage.DetectSettings(), "a.mp4", 20))
+    proxy = stage.render("{{MEDIA_NOTE}}", stage.clip_values(stage.DetectSettings(send_mode="proxy"), "a.mp4", 20))
+    assert frames == "the frames are sampled from the source at 1 per second"
+    assert proxy == "the video is a lower-quality copy with the same duration and playback speed as the source"
