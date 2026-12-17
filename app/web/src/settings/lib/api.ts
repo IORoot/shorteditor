@@ -45,6 +45,7 @@ export interface AiTestSettings {
   variables: Record<string, string>;
   retryPrompt: string;
   outputLimitRetryPrompt: string;
+  noSectionsRetryPrompt: string;
   invalidTimestampPrompt: string;
 }
 
@@ -56,6 +57,26 @@ export interface AiTestRequest {
 }
 
 /** One model call of a test run, in the AI detect log's shape. responses holds each raw answer and the sections read from it. */
+/** One part of a message as the model was sent it: its text, or a description of the media (the data itself is never sent back). */
+export type AiTestPart = { type: 'text'; text: string } | { type: 'image' | 'video'; description: string };
+
+/** One message of a request as sent: its text, or the parts of a message that has media. */
+export interface AiTestMessage {
+  role: string;
+  content: string | AiTestPart[];
+}
+
+/** One attempt at a model call: the request as sent, and what came back. A failed send has no text, only its error. */
+export interface AiTestAttempt {
+  text: string | null;
+  finish: string | null;
+  sections: unknown[] | null;
+  request: AiTestMessage[];
+  /** The intervals this attempt gave, in clip seconds. */
+  intervals: number[][];
+  error: string | null;
+}
+
 export interface AiTestCall {
   model: string;
   mode: string;
@@ -64,7 +85,23 @@ export interface AiTestCall {
   overlap: number;
   attempt: number;
   error: string | null;
-  responses: { text: string; finish: string; sections: unknown[] | null }[];
+  responses: AiTestAttempt[];
+}
+
+/** A model call as the server writes it, in snake case. */
+interface AiTestCallWire {
+  model: string;
+  mode: string;
+  chunk_start: number;
+  chunk_end: number;
+  overlap: number;
+  attempt: number;
+  error: string | null;
+  responses: AiTestAttempt[];
+}
+
+interface AiTestResultWire extends Omit<AiTestResult, 'calls'> {
+  calls: AiTestCallWire[];
 }
 
 export interface AiTestResult {
@@ -169,8 +206,21 @@ export class SettingsApi extends HttpClient {
   }
 
   /** Runs the Detect action on one whole video. Nothing is written to batches, cards or logs. */
-  aiTestRun(body: AiTestRequest): Promise<AiTestResult> {
-    return this.send<AiTestResult>('/api/production/ai-tests', 'POST', body);
+  async aiTestRun(body: AiTestRequest): Promise<AiTestResult> {
+    const result = await this.send<AiTestResultWire>('/api/production/ai-tests', 'POST', body);
+    return {
+      ...result,
+      calls: result.calls.map((call) => ({
+        model: call.model,
+        mode: call.mode,
+        chunkStart: call.chunk_start,
+        chunkEnd: call.chunk_end,
+        overlap: call.overlap,
+        attempt: call.attempt,
+        error: call.error,
+        responses: call.responses,
+      })),
+    };
   }
 
   /** The Detect action's settings and their defaults, from the pipeline's stage list. */

@@ -226,6 +226,35 @@ def test_a_user_variable_fills_the_prompt_sent_to_the_model(monkeypatch, tmp_pat
 
 
 @pytest.mark.full
+def test_an_answer_with_no_sections_is_asked_again_with_the_no_sections_prompt(monkeypatch, tmp_path):
+    answers = iter([('{"sections": []}', "stop"), ('{"sections": [{"start": 1, "end": 3}]}', "stop")])
+    sent = []
+
+    def fake_send(model, messages, key):
+        sent.append(list(messages))
+        return next(answers)
+
+    monkeypatch.setattr(stage, "send", fake_send)
+    settings = stage.DetectSettings(no_sections_retry_prompt="Look again, every action.")
+    raw = stage.ask_until_usable(stage.ModelCall(ctx_for(tmp_path, key="k"), settings, "k"), {}, [{"type": "text", "text": "go"}], 10, [])
+    assert raw == [(1.0, 3.0)]
+    assert len(sent) == 2
+    assert sent[1][-1] == {"role": "user", "content": "Look again, every action."}
+
+
+def test_no_sections_every_time_stops_after_the_retry_limit_and_keeps_nothing(monkeypatch, tmp_path):
+    sent = []
+
+    def fake_send(model, messages, key):
+        sent.append(list(messages))
+        return ('{"sections": []}', "stop")
+
+    monkeypatch.setattr(stage, "send", fake_send)
+    raw = stage.ask_until_usable(stage.ModelCall(ctx_for(tmp_path, key="k"), stage.DetectSettings(), "k"), {}, [{"type": "text", "text": "go"}], 10, [])
+    assert raw == []
+    assert len(sent) == stage.MAX_ANSWER_RETRIES + 1
+
+
 def test_an_unreadable_answer_is_asked_again_with_the_retry_prompt(monkeypatch, tmp_path):
     answers = iter([("I cannot say.", "stop"), ('{"sections": [{"start": 1, "end": 3}]}', "stop")])
     sent = []

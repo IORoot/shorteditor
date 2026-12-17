@@ -33,6 +33,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 _PLACEHOLDER = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}")
 
 DEFAULT_RETRY = "Your answer could not be read. Answer again with only the JSON in the format from the instructions, and no other text."
+DEFAULT_NO_SECTIONS = "Your answer had no sections. Look at the whole clip again and answer with every action you can see, in the JSON format from the instructions, and no other text."
 DEFAULT_OUTPUT_LIMIT = "Your answer was cut off because it was too long. Answer again with fewer intervals, joining neighbouring ones, and only the JSON in the format from the instructions."
 DEFAULT_INVALID = "These timestamps were invalid: {{PROBLEMS}}. Answer again with every interval inside 0 and {{DURATION_SECONDS}} seconds, with end after start, and only the JSON in the format from the instructions."
 DEFAULT_VARIABLES = {"MAX_MODEL_SECTION_SECONDS": "30", "MAX_CLASS_CUT_SECONDS": "60"}
@@ -56,6 +57,7 @@ class DetectSettings(CamelModel):
         description="Your own values for {{NAME}} in the prompts, such as MAX_CLASS_CUT_SECONDS = 60. Names are letters, digits and underscores.",
     )
     retry_prompt: str = Field(DEFAULT_RETRY, min_length=1, max_length=4000, title="Retry prompt", description="Sent when the answer cannot be read, so the model answers again.")
+    no_sections_retry_prompt: str = Field(DEFAULT_NO_SECTIONS, min_length=1, max_length=4000, title="No sections retry prompt", description="Sent when the answer has an empty list of sections, so the model looks again.")
     output_limit_retry_prompt: str = Field(DEFAULT_OUTPUT_LIMIT, min_length=1, max_length=4000, title="Output-limit retry prompt", description="Sent when the model's answer is cut off by its length limit.")
     invalid_timestamp_prompt: str = Field(DEFAULT_INVALID, min_length=1, max_length=4000, title="Invalid timestamp prompt", description="Sent when intervals have bad times. {{PROBLEMS}} lists the bad ones.")
     frames_per_second: float = Field(1.0, ge=0.1, le=2.0, title="Frames per second", description="How many frames a second are sent to the model.")
@@ -175,6 +177,7 @@ class PieceCalls:
                 with open(target, "rb") as file:
                     video = file.read()
             content = first_video_content(prompt, video)
+            shown = shown_content(content, f"the proxy video of {source_start:g} s to {source_end:g} s, {height} p, CRF {settings.proxy_crf}, {settings.proxy_fps} frames per second, {len(video)} bytes")
             detail = {"frames": None, "proxy": {"height": height, "crf": settings.proxy_crf, "fps": settings.proxy_fps}}
             what = f"a {length:g} s video chunk at {height} p"
         else:
@@ -182,6 +185,7 @@ class PieceCalls:
             ctx.files.makedirs(frames_dir)
             frames = extract_frames(ctx, piece.model_copy(update={"start": source_start, "end": source_end}), frames_dir, settings.frames_per_second)
             content = first_content(prompt, frames, length, ctx.files)
+            shown = shown_content(content, "")
             detail = {"frames": len(frames), "proxy": None}
             what = f"{len(frames)} frames of {start:g} to {end:g} s"
         answers: list[dict] = []
@@ -190,7 +194,7 @@ class PieceCalls:
         ctx.ai_calls.append(record)
         ctx.log(f"Sending {what} of {self.name} to {ctx.ai_model}")
         try:
-            raw = ask_until_usable(self.call, values, content, length, answers)
+            raw = ask_until_usable(self.call, values, content, length, answers, shown)
         except ClipRefused:
             record["error"] = f"OpenRouter refused the {sent_what(settings)} (content safety screening)"
             raise
@@ -310,6 +314,7 @@ def check_variables(settings: DetectSettings) -> None:
     for label, text, extra in (
         ("prompt", settings.prompt, set()),
         ("retry prompt", settings.retry_prompt, set()),
+        ("no sections retry prompt", settings.no_sections_retry_prompt, set()),
         ("output-limit retry prompt", settings.output_limit_retry_prompt, set()),
         ("invalid timestamp prompt", settings.invalid_timestamp_prompt, {"PROBLEMS"}),
     ):
@@ -372,16 +377,40 @@ def first_content(prompt: str, frames: list[str], length: float, files: Files = 
     return content
 
 
-def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[str, Any]], length: float, answers: list[dict]) -> list[tuple[float, float]]:
+def shown_content(content: list[dict[str, Any]], video: str) -> list[dict[str, Any]]:
+    """The first message as the AI detect log shows it: the same text in the same order, with each frame and the video described
+    instead of written out, so no base64 data is kept. `video` describes the video part; a frame says its number and the frame count."""
+    frames = sum(1 for part in content if part["type"] == "image_url")
+    shown: list[dict[str, Any]] = []
+    frame = 0
+    for part in content:
+        if part["type"] == "image_url":
+            frame += 1
+            shown.append({"type": "image", "description": f"frame {frame} of {frames}"})
+        elif part["type"] == "video_url":
+            shown.append({"type": "video", "description": video})
+        else:
+            shown.append(part)
+    return shown
+
+
+def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[str, Any]], length: float, answers: list[dict], shown: list[dict[str, Any]] | None = None) -> list[tuple[float, float]]:
     """Asks the model, then asks again in the same conversation while its answer is cut off, unreadable or has bad times.
-    Each answer's text and why it stopped is added to answers."""
+    Each answer's text, why it stopped and the request as sent (with media described, see shown_content) is added to answers.
+    A send that fails is added with no text, so its request is still logged."""
     ctx, settings, key = call.ctx, call.settings, call.key
+    shown = first if shown is None else shown
     messages: list[dict[str, Any]] = [{"role": "user", "content": first}]
     retries = 0
     while True:
         sent_at = time.monotonic()
-        text, finish = send(ctx.ai_model, messages, key)
-        answers.append({"text": text, "finish": finish})
+        request = [{"role": "user", "content": shown}, *messages[1:]]
+        try:
+            text, finish = send(ctx.ai_model, messages, key)
+        except (ClipRefused, VideoRefused, StageError) as error:
+            answers.append({"text": None, "finish": None, "request": request, "error": str(error)})
+            raise
+        answers.append({"text": text, "finish": finish, "request": request})
         ctx.log(f"Answer from {ctx.ai_model} after {time.monotonic() - sent_at:.0f} s: {len(text)} characters, stopped because {finish}")
         messages.append({"role": "assistant", "content": text})
         parts: list[tuple[float, float]] = []
@@ -391,6 +420,8 @@ def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[s
             items = read_sections(text)
             if items is None:
                 reason, follow = "the answer could not be read", render(settings.retry_prompt, values)
+            elif not items:
+                reason, follow = "the answer had no sections", render(settings.no_sections_retry_prompt, values)
             else:
                 parts, problems = check_sections(items, length)
                 if not problems:

@@ -14,7 +14,7 @@ def ai_detect_record(call: dict) -> dict:
     """One AI detect log entry as a dict: the model call's details, each raw answer with its parsed sections, and its intervals.
     The call record holds neither the API key nor the prompt, so neither can be written."""
     body = {name: call[name] for name in AI_DETECT_FIELDS}
-    body["responses"] = [{"text": answer["text"], "finish": answer["finish"], "sections": read_sections(answer["text"])} for answer in call["answers"]]
+    body["responses"] = [{"text": answer["text"], "finish": answer["finish"], "sections": read_sections(answer["text"])} for answer in call["answers"] if answer["text"] is not None]
     return body
 
 
