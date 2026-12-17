@@ -61,3 +61,13 @@
 **Move a batch**: copying a batch's clips and finished videos between a worker and the NAS, then rewriting the batch's stored paths in one transaction, so its cards and videos stay with it. A normal batch moves to the NAS first and on to a worker to become a process-on-worker batch; a process-on-worker batch moves back to a worker's folders to become a normal batch. Refused while a card is queued or running. Not the same as moving a single file.
 
 **NAS source folder**: the folder on the NAS that holds a process-on-worker batch's clips, at `<output root>/<batch folder>/source`. The batch's input folder points here while the batch lives on the NAS, and each card copies its clips from it to the worker's scratch folder.
+
+**Send mode**: how a Detect action stage sends a clip to the AI model. *Frames* sends still frames sampled at the stage's frames per second; *proxy* sends an AI proxy as video. Chosen per Detect action stage; default frames.
+
+**AI proxy**: the low-resolution MP4 of a clip that proxy send mode sends to the model, encoded at the stage's height, CRF and frame rate and kept per setting. Not the same as the timeline proxy, which is for playback in the editor.
+
+**Chunk**: a part of a clip, up to the chunk length (default 110 seconds, at most 120), that is one model call. Neighbouring chunks overlap, and their intervals are merged over the whole clip.
+
+**AI detect log**: the Logs tab that lists one JSON entry per model call a Detect action stage makes, with its settings, raw answers, intervals and any error. It never holds the API key or the prompt.
+
+**Test connection**: the button in the AI settings that checks the saved key and model ID with two read-only requests to OpenRouter. It sends no frames or video.
