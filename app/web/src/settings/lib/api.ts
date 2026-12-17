@@ -1,4 +1,5 @@
 import { type DownloadedFile, HttpClient } from '../../shared/lib/http';
+import type { BrowseResult } from '../../shared/lib/types';
 
 const BASE = '/api/settings';
 
@@ -21,6 +22,45 @@ export interface AiConnection {
   modelExists: AiCheck;
   /** Empty when the model reports none. */
   inputTypes: string[];
+}
+
+/** The Detect action settings the AI test modal edits. Each name is the one the Detect stage uses. */
+export interface AiTestSettings {
+  sendMode: 'frames' | 'proxy';
+  proxyHeight: number;
+  proxyCrf: number;
+  proxyFps: number;
+  chunkSeconds: number;
+  chunkOverlap: number;
+  framesPerSecond: number;
+}
+
+export interface AiTestRequest {
+  video: string;
+  model: string;
+  prompt: string;
+  settings: AiTestSettings;
+}
+
+/** One model call of a test run, in the AI detect log's shape. responses holds each raw answer and the sections read from it. */
+export interface AiTestCall {
+  model: string;
+  mode: string;
+  chunkStart: number;
+  chunkEnd: number;
+  overlap: number;
+  attempt: number;
+  error: string | null;
+  responses: { text: string; finish: string; sections: unknown[] | null }[];
+}
+
+export interface AiTestResult {
+  video: string;
+  duration: number | null;
+  /** The proposed clips, as [start, end] in seconds from the start of the video. */
+  intervals: number[][];
+  calls: AiTestCall[];
+  error: string | null;
 }
 
 export interface PostizState {
@@ -100,6 +140,29 @@ export class SettingsApi extends HttpClient {
   /** Checks the saved key and model with OpenRouter. Sends no frames or video. */
   testAi(): Promise<AiConnection> {
     return this.request<AiConnection>(`${BASE}/ai/test`);
+  }
+
+  /** The folders and the .mp4 and .mov files in a folder on the NAS, for the AI test's video picker. */
+  browseVideos(path?: string): Promise<BrowseResult> {
+    const query = path ? `&path=${encodeURIComponent(path)}` : '';
+    return this.request<BrowseResult>(`/api/fs/browse?mode=videos${query}`);
+  }
+
+  /** Runs the Detect action on one whole video. Nothing is written to batches, cards or logs. */
+  aiTestRun(body: AiTestRequest): Promise<AiTestResult> {
+    return this.send<AiTestResult>('/api/production/ai-tests', 'POST', body);
+  }
+
+  /** The Detect action's settings and their defaults, from the pipeline's stage list. */
+  async detectDefaults(): Promise<Record<string, unknown>> {
+    const stages = await this.request<{ key: string; settingsSchema: { properties?: Record<string, { default?: unknown }> } }[]>('/api/pipeline/stages');
+    const detect = stages.find((stage) => stage.key === 'detect_action');
+    if (!detect) throw new Error('The Detect action stage was not found');
+    const defaults: Record<string, unknown> = {};
+    for (const [name, property] of Object.entries(detect.settingsSchema.properties ?? {})) {
+      if ('default' in property) defaults[name] = property.default;
+    }
+    return defaults;
   }
 
   sshKey(): Promise<SshKeyState> {

@@ -3,6 +3,8 @@ export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral' | 'indigo' | 'teal
 export interface BrowseEntry {
   name: string;
   path: string;
+  /** A video file, listed only in the videos mode of the browser. Folders leave it out. */
+  isFile?: boolean;
 }
 
 export interface BrowseResult {

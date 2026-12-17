@@ -23,6 +23,38 @@ describe('FolderPicker', () => {
     expect(onChoose).toHaveBeenCalledWith('/Volumes/Edit/Collected');
   });
 
+  it('in the video mode lists the videos, picks one and chooses it', async () => {
+    const videos = {
+      path: '/Volumes/Edit',
+      parent: '/Volumes',
+      entries: [
+        { name: 'Collected', path: '/Volumes/Edit/Collected' },
+        { name: 'run.mp4', path: '/Volumes/Edit/run.mp4', isFile: true },
+      ],
+    };
+    const browse = vi.fn().mockResolvedValue(videos);
+    const onChoose = vi.fn();
+    render(<FolderPicker mode="videos" startPath="/Volumes/Edit" browse={browse} onChoose={onChoose} onClose={() => undefined} />);
+    const choose = await screen.findByRole('button', { name: 'Choose this video' });
+    expect(choose).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'run.mp4' }));
+    expect(screen.getByRole('button', { name: 'run.mp4' })).toHaveAttribute('aria-pressed', 'true');
+    expect(choose).toBeEnabled();
+    fireEvent.click(choose);
+    expect(onChoose).toHaveBeenCalledWith('/Volumes/Edit/run.mp4');
+  });
+
+  it('keeps folder navigation in the video mode', async () => {
+    const browse = vi
+      .fn()
+      .mockResolvedValueOnce({ path: '/Volumes/Edit', parent: '/Volumes', entries: [{ name: 'Collected', path: '/Volumes/Edit/Collected' }] })
+      .mockResolvedValueOnce({ path: '/Volumes/Edit/Collected', parent: '/Volumes/Edit', entries: [] });
+    render(<FolderPicker mode="videos" startPath="/Volumes/Edit" browse={browse} onChoose={() => undefined} onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Collected' }));
+    expect(await screen.findByText('No videos or subfolders.')).toBeInTheDocument();
+    expect(browse).toHaveBeenLastCalledWith('/Volumes/Edit/Collected');
+  });
+
   it('can go up to the parent', { tags: ['full'] }, async () => {
     const browse = vi.fn().mockResolvedValue(listing);
     render(<FolderPicker startPath="/Volumes/Edit" browse={browse} onChoose={() => undefined} onClose={() => undefined} />);
