@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from collector_server.shared.database import Database
 from collector_server.shared.pipeline import PipelineSource
 
+from .ai_test_run import AiTestRunner
 from .api import build_router
 from .builtin import build_registry
 from .catalog import StageLibrary
@@ -123,6 +124,6 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
 
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
-    router = build_router(service, watcher.check)
+    router = build_router(service, watcher.check, AiTestRunner(ai_key, proxies))
     router.include_router(build_worker_router(store, checker, service.worker_removed))
     return Production(router, queue, watcher, prepare, posted_count=service.posted_count, forget_posted=service.forget_posted)

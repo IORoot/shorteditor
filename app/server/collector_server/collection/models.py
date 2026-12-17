@@ -135,6 +135,7 @@ class FolderPreview(CamelModel):
 class BrowseEntry(CamelModel):
     name: str
     path: str
+    is_file: bool = False  # a video file in the videos mode of the browser; False for folders
 
 
 class BrowseResult(CamelModel):

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, FastAPI, HTTPException
 
 from collector_server.shared.errors import NotFoundError
@@ -109,9 +111,9 @@ def build_router(service: CollectorService, browser: FolderBrowser, runs: RunSer
             raise HTTPException(status_code=422, detail=str(error)) from error
 
     @router.get("/fs/browse", response_model=BrowseResult)
-    def browse(path: str | None = None) -> BrowseResult:
+    def browse(path: str | None = None, mode: Literal["folders", "videos"] = "folders") -> BrowseResult:
         try:
-            return browser.list(path)
+            return browser.list(path, mode)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except FileNotFoundError as error:
