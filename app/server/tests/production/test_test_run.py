@@ -8,6 +8,7 @@ from collector_server.production import ai_test_run
 from collector_server.production.ai_test_run import AiTestRequest, AiTestRunner
 from collector_server.production.api import build_router
 from collector_server.production.proxy_cache import ProxyCache
+from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import StageError
 from collector_server.production.stages import detect_action as stage
 from collector_server.shared import openrouter
@@ -157,3 +158,22 @@ def test_a_video_that_is_not_there_is_422(monkeypatch):
     app.include_router(build_router(object(), ai_tests=runner()))
     response = TestClient(app).post("/api/production/ai-tests", json={"video": "/no/such/file.mp4", "model": "model-x", "prompt": "Find it.", "settings": {}})
     assert response.status_code == 422
+
+def test_the_result_says_the_cut_points_that_were_used_which_is_always_send(monkeypatch, video):
+    Model(monkeypatch)
+    result = runner().run(request(video, settings={"cutPoints": "use_stored", "paddingBefore": 0, "paddingAfter": 0, "chunkSeconds": 120}))
+    assert result.cut_points == "always_send"
+
+
+def _rows(db):
+    tables = [row["name"] for row in db.query("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return {name: [tuple(row) for row in db.query(f"SELECT * FROM {name}")] for name in tables}
+
+
+def test_a_test_run_writes_nothing_to_the_database(monkeypatch, video, db):
+    ensure_schema(db)
+    before = _rows(db)
+    Model(monkeypatch)
+    result = runner().run(request(video))
+    assert result.error is None and result.calls
+    assert _rows(db) == before

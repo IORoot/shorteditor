@@ -3,10 +3,10 @@ It reuses the Detect action's run, so a test gives what a pipeline run with the 
 
 from __future__ import annotations
 
-import json
 import os
 import tempfile
 from collections.abc import Callable
+from typing import Literal
 
 from pydantic import Field
 
@@ -15,12 +15,15 @@ from collector_server.shared.errors import InvalidInputError
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from collector_server.shared.worker import LocalWorker
 
-from .ai_detect_log import ai_detect_entry
+from .ai_detect_log import ai_detect_record
 from .ai_proxy import AiProxies
 from .pieces import Piece, PiecesData
 from .proxy_cache import ProxyCache
 from .stage_api import DEFAULT_AI_MODEL, StageContext, StageError
 from .stages.detect_action import STAGE, DetectSettings, check_variables
+
+
+TEST_RUN_FOLDER = 0  # the proxy cache folder for test runs, which have no batch. Batch ids start at 1, so no batch has this folder.
 
 
 class AiTestRequest(CamelModel):
@@ -35,6 +38,7 @@ class AiTestResult(CamelModel):
     duration: float | None = None  # the video's length in seconds, when it could be read
     intervals: list[list[float]] = Field(default_factory=list)  # the proposed clips, in seconds from the start of the video
     calls: list[dict] = Field(default_factory=list)  # one entry per model call, in the AI detect log's shape
+    cut_points: Literal["use_stored", "always_send"] = "always_send"  # the cut points used: a test run always sends the clip to the model
     error: str | None = None
 
 
@@ -57,7 +61,7 @@ class AiTestRunner:
             raise InvalidInputError(f"Video not found: {request.video}")
         settings = request.settings.model_copy(update={"prompt": request.prompt, "cut_points": "always_send", "use_stored_once": False, "resend": []})
         check_variables(settings)
-        result = AiTestResult(video=request.video)
+        result = AiTestResult(video=request.video, cut_points=settings.cut_points)
         ctx: StageContext | None = None
         try:
             duration = video_duration(request.video)
@@ -71,11 +75,11 @@ class AiTestRunner:
             result.error = str(error)
         finally:
             if ctx is not None:
-                result.calls = [json.loads(ai_detect_entry(call)) for call in ctx.ai_calls]
+                result.calls = [ai_detect_record(call) for call in ctx.ai_calls]
         return result
 
     def _context(self, request: AiTestRequest, work: str) -> StageContext:
         """The stage context for one test: no cache root, so nothing is saved. Its log lines are not kept."""
-        proxies = None if self._proxies is None else AiProxies(self._proxies, 0, LocalWorker())  # test runs have no batch: their proxies are kept under 0
+        proxies = None if self._proxies is None else AiProxies(self._proxies, TEST_RUN_FOLDER, LocalWorker())
         return StageContext(os.path.dirname(request.video), work, work, FfmpegRunner(LocalWorker(), lambda line: None), lambda line: None,
                             ai_key=(self._ai_key() or "").strip() or None, ai_model=request.model, ai_proxies=proxies)
