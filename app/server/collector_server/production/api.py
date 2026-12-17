@@ -12,6 +12,7 @@ from .models import BatchMove, MovePlanResult, WatchCheckResult, Approval, CutEn
 from collector_server.shared.errors import InvalidInputError, guarded
 from collector_server.shared.worker import WorkerUnreachable
 
+from .ai_preview import PreviewMissing, PreviewRefused, preview_path
 from .ai_test_run import AiTestRequest, AiTestResult, AiTestRunner
 from .batch_watch import WatchCheck
 from .move_files import MoveError
@@ -56,8 +57,20 @@ def _moving(call: Callable[[], T]) -> T:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None, ai_tests: AiTestRunner | None = None) -> APIRouter:
+def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None, ai_tests: AiTestRunner | None = None,
+                 video_roots: Callable[[], list[str]] | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/production")
+
+    @router.get("/ai-tests/video")
+    def ai_test_video(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> FileResponse:
+        """A video for the AI test preview. Served with Range support, so the browser can seek. Refused outside the allowed folders."""
+        try:
+            real = preview_path(path, (video_roots or (lambda: []))())
+        except PreviewRefused as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except PreviewMissing as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return FileResponse(real, media_type="video/quicktime" if real.lower().endswith(".mov") else "video/mp4")
 
     if ai_tests is not None:
         @router.post("/ai-tests", response_model=AiTestResult)

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AiTestPreview } from './AiTestPreview';
 
 describe('AiTestPreview', () => {
-  it('says the preview is unavailable when no route can serve the video', () => {
+  it('says the preview is unavailable when no video is picked', () => {
     render(<AiTestPreview src={null} seek={null} />);
     expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument();
     expect(document.querySelector('video')).toBeNull();

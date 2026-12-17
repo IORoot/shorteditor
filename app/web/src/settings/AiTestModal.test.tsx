@@ -152,14 +152,43 @@ describe('AiTestModal', () => {
     expect(sent.settings.variables).toEqual({ MAX_CLASS_CUT_SECONDS: '45', CLIP_NOTE: 'close-up' });
   });
 
-  it('shows the run as a row on the timeline, with its bars and the preview as unavailable', async () => {
+  it('shows the run as a row on the timeline, with its bars', async () => {
     await openWithVideo(api());
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     const run = await screen.findByRole('region', { name: 'Run 1' });
     expect(run).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '1.5s–12.25s' })).toBeInTheDocument();
-    expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByText(/preview unavailable/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/could not be read/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the preview as unavailable until a video is picked', async () => {
+    render(<AiTestModal api={api()} model="model-x" onClose={() => undefined} />);
+    await screen.findByLabelText('Prompt');
+    expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument();
+    expect(document.querySelector('video')).toBeNull();
+  });
+
+  it('plays the picked video through the preview route, and a bar click seeks it to that clip start', async () => {
+    await openWithVideo(api());
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await screen.findByRole('region', { name: 'Run 1' });
+    const video = document.querySelector('video');
+    expect(video).toHaveAttribute('src', '/api/production/ai-tests/video?path=%2Fnas%2Fclip.mp4');
+    fireEvent.click(screen.getByRole('button', { name: '1.5s–12.25s' }));
+    expect(video?.currentTime).toBe(1.5);
+  });
+
+  it('encodes the picked path in the preview URL', async () => {
+    const a = api({
+      browseVideos: vi.fn().mockResolvedValue({ path: '/nas', parent: null, entries: [{ name: 'my clip&1.mov', path: '/nas/my clip&1.mov', isFile: true }] }),
+    });
+    render(<AiTestModal api={a} model="model-x" onClose={() => undefined} />);
+    await screen.findByLabelText('Prompt');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose video' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'my clip&1.mov' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose this video' }));
+    expect(document.querySelector('video')).toHaveAttribute('src', '/api/production/ai-tests/video?path=%2Fnas%2Fmy%20clip%261.mov');
   });
 
   it('notes that the axis is estimated when the run has no video length', async () => {

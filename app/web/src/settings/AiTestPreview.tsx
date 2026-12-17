@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 export interface AiTestPreviewProps {
-  /** The URL that streams the picked video, or null when the app has no route for it. */
+  /** The URL that streams the picked video, or null when no video is picked. */
   src: string | null;
   /** Moves the preview to `at` seconds. A new nonce asks again for the same time. */
   seek: { at: number; nonce: number } | null;
@@ -18,7 +18,7 @@ export function AiTestPreview({ src, seek }: AiTestPreviewProps) {
   if (src === null) {
     return (
       <p role="status" className="rounded-xl bg-fill-2 p-3 text-small text-text-3">
-        Preview unavailable: the app has no route that streams a video from the NAS by its path.
+        Preview unavailable: no video is picked.
       </p>
     );
   }
