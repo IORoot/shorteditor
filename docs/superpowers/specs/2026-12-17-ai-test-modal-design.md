@@ -17,7 +17,7 @@ The test modal has a file picker that browses the NAS only. It reuses the existi
 
 A test runs on the NAS, through the same code path the Detect stage uses, so the results match a pipeline run for the same settings. A test writes nothing to batches, cards, or the production logs.
 
-The modal keeps its own log for the session. The log is cleared when the modal closes.
+The modal keeps its own log for the session. The log is cleared when the modal closes. Test runs keep their proxy files in the proxy cache, under batch 0; these are files, not database records.
 
 ### 3. Settings in the modal
 
