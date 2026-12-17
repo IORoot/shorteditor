@@ -4,6 +4,7 @@ import { Button } from './Button';
 import { Checkbox } from './Checkbox';
 import { FormField } from './FormField';
 import { SegmentedControl } from './SegmentedControl';
+import { Tabs } from './Tabs';
 import { StatusChip } from './StatusChip';
 import { SelectField } from './SelectField';
 import { Toggle } from './Toggle';
@@ -107,6 +108,36 @@ describe('SelectField', () => {
     render(<SelectField label="Scope" value="a" options={[{ value: 'a', label: 'All' }, { value: 'b', label: 'Each' }]} onChange={onChange} />);
     expect(screen.getByLabelText('Scope')).toHaveValue('a');
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'b' } });
+    expect(onChange).toHaveBeenCalledWith('b');
+  });
+});
+
+describe('Tabs', () => {
+  it('marks the selected tab and shows only its panel', { tags: ['full'] }, () => {
+    render(
+      <Tabs
+        label="Sections"
+        idPrefix="t"
+        value="a"
+        onChange={() => undefined}
+        tabs={[
+          { value: 'a', label: 'First', content: <p>First panel</p> },
+          { value: 'b', label: 'Second', content: <p>Second panel</p> },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('tab', { name: 'First' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Second' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByText('First panel')).toBeVisible();
+    expect(screen.getByText('Second panel')).not.toBeVisible();
+  });
+
+  it('reports the tab that is clicked', { tags: ['full'] }, () => {
+    const onChange = vi.fn();
+    render(
+      <Tabs label="Sections" idPrefix="t" value="a" onChange={onChange} tabs={[{ value: 'a', label: 'First', content: null }, { value: 'b', label: 'Second', content: null }]} />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Second' }));
     expect(onChange).toHaveBeenCalledWith('b');
   });
 });
