@@ -28,8 +28,8 @@ class OpenRouterOutOfCredit(OpenRouterError):
     """The OpenRouter account has no credit left, so nothing can be sent until credit is added."""
 
 
-_VIDEO_LIMIT_WORDS = re.compile(r"video|too long|too large|too big|file size|resolution|duration", re.IGNORECASE)
-_CREDIT_WORDS = re.compile(r"credit|afford", re.IGNORECASE)
+_VIDEO_LIMIT_WORDS = re.compile(r"too long|too large|too big|file size|unsupported (video )?resolution|resolution is not supported", re.IGNORECASE)
+_CREDIT_WORDS = re.compile(r"out of credits?|insufficient credits?|not enough credits?|requires more credits?", re.IGNORECASE)
 
 
 def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str]:

@@ -93,3 +93,29 @@ def test_an_unreadable_reply_is_an_error(monkeypatch, body):
     answering(monkeypatch, body)
     with pytest.raises(openrouter.OpenRouterError, match="sent an answer the stage could not read"):
         openrouter.send("m", [], "k")
+
+
+def test_a_400_about_a_duration_parameter_is_not_a_video_limit(monkeypatch):
+    failing(monkeypatch, urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(json.dumps({"error": {"message": "Invalid duration value in the request"}}).encode())))
+    with pytest.raises(openrouter.OpenRouterError) as caught:
+        openrouter.send("m", [], "k")
+    assert not isinstance(caught.value, (openrouter.OpenRouterVideoRejected, openrouter.OpenRouterOutOfCredit))
+
+
+def test_a_422_saying_the_model_cannot_afford_it_is_not_out_of_credit(monkeypatch):
+    failing(monkeypatch, urllib.error.HTTPError("u", 422, "x", {}, io.BytesIO(json.dumps({"error": {"message": "This request is not one we can afford to process"}}).encode())))
+    with pytest.raises(openrouter.OpenRouterRefused):
+        openrouter.send("m", [], "k")
+
+
+def test_a_422_that_says_nothing_about_limits_is_still_a_refusal(monkeypatch):
+    failing(monkeypatch, urllib.error.HTTPError("u", 422, "x", {}, io.BytesIO(json.dumps({"error": {"message": "Content flagged"}}).encode())))
+    with pytest.raises(openrouter.OpenRouterRefused):
+        openrouter.send("m", [], "k")
+
+
+@pytest.mark.parametrize("text", ["Insufficient credits", "You are out of credit", "Not enough credits for this request"])
+def test_out_of_credit_wording_is_read(monkeypatch, text):
+    failing(monkeypatch, urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(json.dumps({"error": {"message": text}}).encode())))
+    with pytest.raises(openrouter.OpenRouterOutOfCredit):
+        openrouter.send("m", [], "k")
