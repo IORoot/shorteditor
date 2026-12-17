@@ -9,6 +9,20 @@ export interface AiKeyState {
   model: string;
 }
 
+/** One check of the AI connection test. error is the text to show when passed is false. */
+export interface AiCheck {
+  passed: boolean;
+  error: string | null;
+}
+
+/** The result of Test connection: the key, the model, and the input types the model reports. Sends no frames or video. */
+export interface AiConnection {
+  keyAccepted: AiCheck;
+  modelExists: AiCheck;
+  /** Empty when the model reports none. */
+  inputTypes: string[];
+}
+
 export interface PostizState {
   /** The saved address, in full form (https://host/api), or null. */
   url: string | null;
@@ -81,6 +95,11 @@ export class SettingsApi extends HttpClient {
   /** null leaves the model alone; an empty string goes back to the default model. */
   saveAiModel(model: string | null): Promise<AiKeyState> {
     return this.send<AiKeyState>(`${BASE}/ai`, 'PUT', { model });
+  }
+
+  /** Checks the saved key and model with OpenRouter. Sends no frames or video. */
+  testAi(): Promise<AiConnection> {
+    return this.request<AiConnection>(`${BASE}/ai/test`);
   }
 
   sshKey(): Promise<SshKeyState> {
