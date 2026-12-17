@@ -1,6 +1,6 @@
 import { HttpClient } from '../../shared/lib/http';
 import type { StageHandoff } from '../../shared/contracts/handoff';
-import type { ActionName, ActionResults, Batch, BatchCard, BatchMove, CutEntry, BatchCreate, BatchListItem, BatchUpdate, MovePlan, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogLines, Pass, PipelineChoice, StageSettingsView, WatchCheckResult } from './types';
+import type { ActionName, ActionResults, Batch, BatchCard, BatchMove, CutEntry, BatchCreate, BatchListItem, BatchUpdate, MovePlan, BulkCreate, BulkResult, Defaults, ExportRecord, FolderPreview, LogKind, LogLines, Pass, PipelineChoice, StageSettingsView, WatchCheckResult } from './types';
 
 const BASE = '/api/production';
 
@@ -142,8 +142,8 @@ export class ProductionApi extends HttpClient {
     return this.request<{ batch: Batch; passes: Pass[] }>(`${BASE}/batches/${batchId}`);
   }
 
-  /** The log of a pass: the pipeline's stage lines or the ffmpeg output, each with its time. */
-  passLog(passId: number, kind: 'pipeline' | 'ffmpeg'): Promise<LogLines> {
+  /** The log of a pass: the pipeline's stage lines, the ffmpeg output, or one JSON entry per AI detect model call. Each has its time. */
+  passLog(passId: number, kind: LogKind): Promise<LogLines> {
     return this.request<LogLines>(`${BASE}/passes/${passId}/logs?kind=${kind}`);
   }
 

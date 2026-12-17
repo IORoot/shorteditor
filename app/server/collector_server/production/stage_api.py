@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from collector_server.shared.ffmpeg import FfmpegRunner
     from collector_server.shared.worker import Worker
     from .postiz_client import PostizClient
+    from .ai_proxy import AiProxies
 
 
 POST_IT = "Post it"  # the choice that approves a post in manual mode
@@ -63,6 +64,8 @@ class StageContext:
     source_path: str = ""  # the card's folder inside the batch's scan folder, with / between folders, for a stage's source pattern
     part_number: int | None = None  # of a split video: this card's part, from 1; None for a video that was not split
     first_card_id: int | None = None  # of a split video: the first card, which is part 1; its export record gives part 2 its time
+    ai_proxies: AiProxies | None = None  # where the Detect action's proxies are kept and encoded, for its proxy send mode; None when there is no cache
+    ai_calls: list[dict] = field(default_factory=list)  # one record per chunk the Detect action sends, for the AI detect log: model, mode, source times, answers, error
 
 
 class ExportStore(Protocol):

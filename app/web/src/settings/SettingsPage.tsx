@@ -4,19 +4,24 @@ import { ConfirmDialog } from '../shared/components/ui/ConfirmDialog';
 import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type WorkersApi, workersApi } from '../shared/lib/workersApi';
-import { type AiKeyState, type SettingsApi } from './lib/api';
+import { type AiCheck, type AiConnection, type AiKeyState, type SettingsApi } from './lib/api';
 import { BackupSection } from './BackupSection';
 import { PostizSection } from './PostizSection';
 import { VersionSection } from './VersionSection';
 import { WorkersSection } from './WorkersSection';
 
 export interface SettingsPageProps {
-  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey' | 'version'>;
+  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'testAi' | 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey' | 'version'>;
   /** The Workers API. Defaults to the app's own. */
   workers?: Pick<WorkersApi, 'list' | 'add' | 'update' | 'reorder' | 'removeWorker' | 'check'>;
 }
 
 const DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl';
+
+/** One line of the AI test: the label when the check passed, the route's error text when it did not. */
+function AiCheckLine({ label, check }: { label: string; check: AiCheck }) {
+  return check.passed ? <p className="text-ok">{label}</p> : <p className="text-bad">{check.error ?? `${label} failed`}</p>;
+}
 
 export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
   const [state, setState] = useState<AiKeyState | null>(null);
@@ -25,6 +30,7 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [removingKey, setRemovingKey] = useState(false);
+  const [aiTest, setAiTest] = useState<AiConnection | null>(null);
 
   useEffect(() => {
     api
@@ -46,6 +52,19 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
       onSaved();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAiTest = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setAiTest(await api.testAi());
+    } catch (failure) {
+      setAiTest(null);
+      setError(failure instanceof Error ? failure.message : 'Could not test the connection');
     } finally {
       setBusy(false);
     }
@@ -80,6 +99,18 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
           <FormField label="Model" autoComplete="off" value={modelDraft} onChange={(event) => setModelDraft(event.target.value)} helper={`The OpenRouter model that looks at the frames. Leave it empty to use ${DEFAULT_MODEL}.`} />
           <div className="flex gap-2">
             <Button variant="primary" disabled={busy || state === null || modelDraft.trim() === state.model} onClick={() => save(() => api.saveAiModel(modelDraft.trim() === DEFAULT_MODEL ? '' : modelDraft), () => undefined)}>Save model</Button>
+          </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex gap-2">
+              <Button disabled={busy} onClick={() => void runAiTest()}>Test AI connection</Button>
+            </div>
+            {aiTest ? (
+              <div className="flex flex-col gap-1 text-small">
+                <AiCheckLine label="Key accepted" check={aiTest.keyAccepted} />
+                <AiCheckLine label="Model found" check={aiTest.modelExists} />
+                <p className="text-text-2">{aiTest.inputTypes.length > 0 ? `Input types: ${aiTest.inputTypes.join(', ')}` : 'Input types: not reported'}</p>
+              </div>
+            ) : null}
           </div>
           {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}
         </div>

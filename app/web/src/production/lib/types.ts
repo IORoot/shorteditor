@@ -239,6 +239,9 @@ export interface StageRun {
   details?: StageDetails | null;
 }
 
+/** The logs of a pass: the pipeline's stage lines, the FFmpeg output, or one JSON entry per AI detect model call. */
+export type LogKind = 'pipeline' | 'ffmpeg' | 'ai_detect';
+
 export interface LogEntry {
   at: string;
   text: string;

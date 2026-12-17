@@ -56,10 +56,10 @@ def frame_on_worker(worker: Worker, source: str, at: str, *, width: int, pixel_f
     argv = ["ffmpeg", "-v", "error", "-y", "-ss", at, "-i", source, "-frames:v", "1", "-vf", filters, *output_options, target]
     if worker.run(argv, lambda line: None) != 0:
         return None
-    return _take_file(worker, target)
+    return take_file_on_worker(worker, target)
 
 
-def _take_file(worker: Worker, target: str) -> bytes | None:
+def take_file_on_worker(worker: Worker, target: str) -> bytes | None:
     """The bytes of a file on the worker, which is removed once read. None when it is missing."""
     lines: list[str] = []
     if worker.run(["python3", "-c", READ_PICTURE_SCRIPT, target], lines.append) != 0:
@@ -72,13 +72,20 @@ def _scratch(suffix: str) -> str:
     return posixpath.join(PICTURE_FOLDER, f"shorteditor-preview-{uuid.uuid4().hex}{suffix}")
 
 
+def proxy_recipe(source: str, target: str, height: int, crf: int, fps: float | None = None) -> list[str]:
+    """The ffmpeg arguments, after the program name, that make an MP4 proxy of `source` at `target`: scaled to `height`, optionally
+    at a frame rate, H.264 at `crf`, AAC audio. The one recipe for every proxy the app makes."""
+    video = f"scale=-2:{height}" + (f",fps={fps:g}" if fps is not None else "")
+    return ["-v", "error", "-y", "-i", source, "-vf", video, "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
+
+
 def proxy_on_worker(worker: Worker, source: str) -> bytes | None:
     """A low-resolution copy of `source` (a path on the worker) made by the worker's ffmpeg, as MP4 bytes, for scrubbing.
     None when ffmpeg could not make it. An unreachable worker raises WorkerUnreachable."""
     target = _scratch(".mp4")
-    argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", f"scale=-2:{PROXY_HEIGHT}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "32",
-            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
-    return _take_file(worker, target) if worker.run(argv, lambda line: None) == 0 else None
+    argv = ["ffmpeg", *proxy_recipe(source, target, PROXY_HEIGHT, crf=32)]
+    return take_file_on_worker(worker, target) if worker.run(argv, lambda line: None) == 0 else None
 
 
 def strip_on_worker(worker: Worker, source: str, length: float) -> bytes | None:
@@ -89,7 +96,7 @@ def strip_on_worker(worker: Worker, source: str, length: float) -> bytes | None:
     target = _scratch(".jpg")
     filters = f"fps={STRIP_FRAMES / length:.6f},scale={STRIP_FRAME_WIDTH}:-2,tile={STRIP_FRAMES}x1"
     argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", filters, "-frames:v", "1", target]
-    return _take_file(worker, target) if worker.run(argv, lambda line: None) == 0 else None
+    return take_file_on_worker(worker, target) if worker.run(argv, lambda line: None) == 0 else None
 
 
 def clip_length_on_worker(worker: Worker, path: str) -> float:
