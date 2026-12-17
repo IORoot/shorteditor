@@ -13,6 +13,15 @@ const DEFAULTS = {
   chunkSeconds: 60,
   chunkOverlap: 5,
   framesPerSecond: 1,
+  paddingBefore: 0.25,
+  paddingAfter: 0.25,
+  mergeGap: 1,
+  minAction: 0.5,
+  cutPoints: 'use_stored',
+  retryPrompt: 'Answer again.',
+  outputLimitRetryPrompt: 'Answer shorter.',
+  invalidTimestampPrompt: 'Fix {{PROBLEMS}}.',
+  // The schema has no default for variables (pydantic omits default_factory), so the modal supplies the stage's own.
 };
 
 function result(over: Record<string, unknown> = {}) {
@@ -74,6 +83,15 @@ describe('AiTestModal', () => {
     expect(screen.getByLabelText('Chunk length (seconds)')).toHaveValue(60);
     expect(screen.getByLabelText('Chunk overlap (seconds)')).toHaveValue(5);
     expect(screen.getByLabelText('Frames per second')).toHaveValue(1);
+    expect(screen.getByLabelText('Padding before (seconds)')).toHaveValue(0.25);
+    expect(screen.getByLabelText('Padding after (seconds)')).toHaveValue(0.25);
+    expect(screen.getByLabelText('Join actions closer than (seconds)')).toHaveValue(1);
+    expect(screen.getByLabelText('Drop actions shorter than (seconds)')).toHaveValue(0.5);
+    expect(screen.getByLabelText('Cut points')).toHaveValue('use_stored');
+    expect(screen.getByLabelText('Variables')).toHaveValue('MAX_MODEL_SECTION_SECONDS = 30\nMAX_CLASS_CUT_SECONDS = 60');
+    expect(screen.getByLabelText('Retry prompt')).toHaveValue('Answer again.');
+    expect(screen.getByLabelText('Output-limit retry prompt')).toHaveValue('Answer shorter.');
+    expect(screen.getByLabelText('Invalid timestamp prompt')).toHaveValue('Fix {{PROBLEMS}}.');
     fireEvent.change(screen.getByLabelText('Chunk length (seconds)'), { target: { value: '30' } });
     expect(screen.getByLabelText('Chunk length (seconds)')).toHaveValue(30);
   });
@@ -96,10 +114,78 @@ describe('AiTestModal', () => {
       video: '/nas/clip.mp4',
       model: 'model-x',
       prompt: 'Only jumps.',
-      settings: { sendMode: 'frames', proxyHeight: 720, proxyCrf: 32, proxyFps: 2, chunkSeconds: 60, chunkOverlap: 5, framesPerSecond: 2 },
+      settings: {
+        sendMode: 'frames',
+        proxyHeight: 720,
+        proxyCrf: 32,
+        proxyFps: 2,
+        chunkSeconds: 60,
+        chunkOverlap: 5,
+        framesPerSecond: 2,
+        paddingBefore: 0.25,
+        paddingAfter: 0.25,
+        mergeGap: 1,
+        minAction: 0.5,
+        cutPoints: 'use_stored',
+        retryPrompt: 'Answer again.',
+        outputLimitRetryPrompt: 'Answer shorter.',
+        invalidTimestampPrompt: 'Fix {{PROBLEMS}}.',
+        variables: { MAX_MODEL_SECTION_SECONDS: '30', MAX_CLASS_CUT_SECONDS: '60' },
+      },
     });
     const run = await screen.findByRole('region', { name: 'Run 1' });
     expect(within(run).getByText('1.5s to 12.25s')).toBeInTheDocument();
+  });
+
+  it('sends the edited padding, joining, dropping, retry prompts and variables', async () => {
+    const a = api();
+    await openWithVideo(a);
+    fireEvent.change(screen.getByLabelText('Padding before (seconds)'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Join actions closer than (seconds)'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Drop actions shorter than (seconds)'), { target: { value: '1.5' } });
+    fireEvent.change(screen.getByLabelText('Retry prompt'), { target: { value: 'Retry now.' } });
+    fireEvent.change(screen.getByLabelText('Variables'), { target: { value: 'MAX_CLASS_CUT_SECONDS = 45\nCLIP_NOTE = close-up' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(a.aiTestRun).toHaveBeenCalledTimes(1));
+    const sent = a.aiTestRun.mock.calls[0][0];
+    expect(sent.settings).toMatchObject({ paddingBefore: 2, mergeGap: 3, minAction: 1.5, retryPrompt: 'Retry now.' });
+    expect(sent.settings.variables).toEqual({ MAX_CLASS_CUT_SECONDS: '45', CLIP_NOTE: 'close-up' });
+  });
+
+  it('shows the run as a row on the timeline, with its bars and the preview as unavailable', async () => {
+    await openWithVideo(api());
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    const run = await screen.findByRole('region', { name: 'Run 1' });
+    expect(run).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1.5s–12.25s' })).toBeInTheDocument();
+    expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be read/i)).not.toBeInTheDocument();
+  });
+
+  it('notes that the axis is estimated when the run has no video length', async () => {
+    await openWithVideo(api({ aiTestRun: vi.fn().mockResolvedValue(result({ duration: null })) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await screen.findByRole('region', { name: 'Run 1' });
+    expect(screen.getByText(/length of the video could not be read/i)).toBeInTheDocument();
+  });
+
+  it('draws the selected runs together for comparison, each in its own colour', async () => {
+    const a = api();
+    await openWithVideo(a);
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await screen.findByRole('region', { name: 'Run 1' });
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Second prompt.' } });
+    a.aiTestRun.mockResolvedValueOnce(result({ intervals: [[30, 40]] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await screen.findByRole('region', { name: 'Run 2' });
+
+    expect(screen.queryByRole('region', { name: 'Comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Compare run 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Compare run 2' }));
+    const comparison = screen.getByRole('region', { name: 'Comparison' });
+    const bars = within(comparison).getAllByRole('button');
+    expect(bars.map((bar) => bar.textContent)).toEqual(['1.5s–12.25s', '30s–40s']);
+    expect(bars[0].style.backgroundColor).not.toBe(bars[1].style.backgroundColor);
   });
 
   it('shows the busy state while the run is in flight', async () => {
