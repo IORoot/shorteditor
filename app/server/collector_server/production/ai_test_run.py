@@ -15,12 +15,13 @@ from collector_server.shared.errors import InvalidInputError
 from collector_server.shared.ffmpeg import FfmpegError, FfmpegRunner
 from collector_server.shared.worker import LocalWorker
 
-from .ai_detect_log import ai_detect_record
+from .ai_detect_log import ai_detect_record, read_sections
 from .ai_proxy import AiProxies
+from .detect_chunks import shift_chunk_intervals
 from .pieces import Piece, PiecesData
 from .proxy_cache import ProxyCache
 from .stage_api import DEFAULT_AI_MODEL, StageContext, StageError
-from .stages.detect_action import STAGE, DetectSettings, check_variables
+from .stages.detect_action import STAGE, DetectSettings, check_sections, check_variables
 
 
 TEST_RUN_FOLDER = 0  # the proxy cache folder for test runs, which have no batch. Batch ids start at 1, so no batch has this folder.
@@ -37,9 +38,27 @@ class AiTestResult(CamelModel):
     video: str
     duration: float | None = None  # the video's length in seconds, when it could be read
     intervals: list[list[float]] = Field(default_factory=list)  # the proposed clips, in seconds from the start of the video
-    calls: list[dict] = Field(default_factory=list)  # one entry per model call, in the AI detect log's shape
+    calls: list[dict] = Field(default_factory=list)  # one entry per model call, in the AI detect log's shape, with each attempt's request as sent and its intervals
     cut_points: Literal["use_stored", "always_send"] = "always_send"  # the cut points used: a test run always sends the clip to the model
     error: str | None = None
+
+
+def attempt_record(call: dict, duration: float) -> dict:
+    """One model call as the test run returns it: the AI detect log entry, and for each attempt the request as sent and the
+    intervals that attempt gave in clip seconds. An attempt that failed has no text, only its request and its error."""
+    record = ai_detect_record(call)
+    span = call["chunk_end"] - call["chunk_start"]
+    attempts = []
+    for answer in call["answers"]:
+        if answer["text"] is None:
+            attempts.append({"text": None, "finish": None, "sections": None, "request": answer["request"], "intervals": [], "error": answer["error"]})
+            continue
+        parts, _ = check_sections(read_sections(answer["text"]) or [], span)
+        shifted = shift_chunk_intervals(parts, call["chunk_start"], call["chunk_end"], duration)
+        attempts.append({"text": answer["text"], "finish": answer["finish"], "sections": read_sections(answer["text"]), "request": answer["request"],
+                         "intervals": [[a, b] for a, b in shifted], "error": None})
+    record["responses"] = attempts
+    return record
 
 
 def video_duration(path: str) -> float:
@@ -75,7 +94,7 @@ class AiTestRunner:
             result.error = str(error)
         finally:
             if ctx is not None:
-                result.calls = [ai_detect_record(call) for call in ctx.ai_calls]
+                result.calls = [attempt_record(call, result.duration or 0.0) for call in ctx.ai_calls]
         return result
 
     def _context(self, request: AiTestRequest, work: str) -> StageContext:

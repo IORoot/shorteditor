@@ -11,6 +11,7 @@ from collector_server.production.proxy_cache import ProxyCache
 from collector_server.production.schema import ensure_schema
 from collector_server.production.stage_api import StageError
 from collector_server.production.stages import detect_action as stage
+from collector_server.production.stages.detect_action import first_content as real_first_content
 from collector_server.shared import openrouter
 
 KEY = "sk-test-key-that-must-not-leak"
@@ -177,3 +178,69 @@ def test_a_test_run_writes_nothing_to_the_database(monkeypatch, video, db):
     result = runner().run(request(video))
     assert result.error is None and result.calls
     assert _rows(db) == before
+
+
+def test_each_attempt_records_the_request_as_sent_with_the_prompt_text_and_no_key(monkeypatch, video):
+    Model(monkeypatch)
+    result = runner().run(request(video))
+    [attempt] = result.calls[0]["responses"]
+    assert attempt["request"] == [{"role": "user", "content": [{"type": "text", "text": "Find the action in practice.mp4."}]}]
+    assert attempt["intervals"] == [[2.0, 5.0]]
+    assert KEY not in result.model_dump_json()
+
+
+def test_a_retry_records_the_whole_conversation_as_sent(monkeypatch, video):
+    Model(monkeypatch, answers=('{"actions": []', '{"actions": [{"start": 2, "end": 5}]}'))
+    result = runner().run(request(video))
+    first, second = result.calls[0]["responses"]
+    assert [message["role"] for message in second["request"]] == ["user", "assistant", "user"]
+    assert second["request"][1] == {"role": "assistant", "content": '{"actions": []'}
+    assert isinstance(second["request"][2]["content"], str) and second["request"][2]["content"]
+    assert first["request"] == [{"role": "user", "content": [{"type": "text", "text": "Find the action in practice.mp4."}]}]
+
+
+def test_a_proxy_request_describes_the_video_by_its_settings_and_bytes_not_its_data(monkeypatch, video, tmp_path):
+    def cut(proxy_path, start, length, target):
+        with open(target, "wb") as file:
+            file.write(b"chunk")
+
+    monkeypatch.setattr(stage, "ai_proxy_file", lambda cache, **kwargs: str(tmp_path / "proxy.mp4"))
+    monkeypatch.setattr(stage, "cut_chunk", cut)
+    monkeypatch.setattr(openrouter, "check_connection", lambda key, model: SimpleNamespace(input_types=["video"]))
+    monkeypatch.setattr(stage, "send", lambda model, messages, key: ('{"actions": [{"start": 2, "end": 5}]}', "stop"))
+    result = runner(proxies=ProxyCache(str(tmp_path / "proxies"))).run(
+        request(video, settings={"sendMode": "proxy", "proxyHeight": 480, "proxyCrf": 30, "proxyFps": 2, "chunkSeconds": 120, "paddingBefore": 0, "paddingAfter": 0}))
+    [attempt] = result.calls[0]["responses"]
+    video_part = attempt["request"][0]["content"][1]
+    assert video_part == {"type": "video", "description": "the proxy video of 0 s to 60 s, 480 p, CRF 30, 2.0 frames per second, 5 bytes"}
+    assert "base64" not in result.model_dump_json() and "data:video" not in result.model_dump_json()
+    assert KEY not in result.model_dump_json()
+
+
+def test_a_frames_request_says_the_frame_count_and_keeps_each_frame_time_in_the_text(monkeypatch, video, tmp_path):
+    frames = [str(tmp_path / f"frame-{number}.jpg") for number in (1, 2)]
+    for path in frames:
+        open(path, "wb").write(b"jpeg")
+    monkeypatch.setattr(stage, "first_content", real_first_content)
+    monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: frames)
+    monkeypatch.setattr(stage, "send", lambda model, messages, key: ('{"actions": [{"start": 2, "end": 5}]}', "stop"))
+    result = runner().run(request(video))
+    [attempt] = result.calls[0]["responses"]
+    content = attempt["request"][0]["content"]
+    assert content[1] == {"type": "text", "text": "Frame at 0.0 s"}
+    assert content[2] == {"type": "image", "description": "frame 1 of 2"}
+    assert content[4] == {"type": "image", "description": "frame 2 of 2"}
+    assert "base64" not in result.model_dump_json()
+
+
+def test_a_failed_send_keeps_the_request_it_sent_with_its_error(monkeypatch, video):
+    def refuse(model, messages, key):
+        raise StageError("the model is busy")
+
+    monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: ["f1.jpg"])
+    monkeypatch.setattr(stage, "send", refuse)
+    result = runner().run(request(video))
+    [attempt] = result.calls[0]["responses"]
+    assert attempt["text"] is None
+    assert attempt["error"] == "the model is busy"
+    assert attempt["request"][0]["content"][0]["text"] == "Find the action in practice.mp4."

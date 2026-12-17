@@ -175,6 +175,7 @@ class PieceCalls:
                 with open(target, "rb") as file:
                     video = file.read()
             content = first_video_content(prompt, video)
+            shown = shown_content(content, f"the proxy video of {source_start:g} s to {source_end:g} s, {height} p, CRF {settings.proxy_crf}, {settings.proxy_fps} frames per second, {len(video)} bytes")
             detail = {"frames": None, "proxy": {"height": height, "crf": settings.proxy_crf, "fps": settings.proxy_fps}}
             what = f"a {length:g} s video chunk at {height} p"
         else:
@@ -182,6 +183,7 @@ class PieceCalls:
             ctx.files.makedirs(frames_dir)
             frames = extract_frames(ctx, piece.model_copy(update={"start": source_start, "end": source_end}), frames_dir, settings.frames_per_second)
             content = first_content(prompt, frames, length, ctx.files)
+            shown = shown_content(content, "")
             detail = {"frames": len(frames), "proxy": None}
             what = f"{len(frames)} frames of {start:g} to {end:g} s"
         answers: list[dict] = []
@@ -190,7 +192,7 @@ class PieceCalls:
         ctx.ai_calls.append(record)
         ctx.log(f"Sending {what} of {self.name} to {ctx.ai_model}")
         try:
-            raw = ask_until_usable(self.call, values, content, length, answers)
+            raw = ask_until_usable(self.call, values, content, length, answers, shown)
         except ClipRefused:
             record["error"] = f"OpenRouter refused the {sent_what(settings)} (content safety screening)"
             raise
@@ -372,16 +374,40 @@ def first_content(prompt: str, frames: list[str], length: float, files: Files = 
     return content
 
 
-def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[str, Any]], length: float, answers: list[dict]) -> list[tuple[float, float]]:
+def shown_content(content: list[dict[str, Any]], video: str) -> list[dict[str, Any]]:
+    """The first message as the AI detect log shows it: the same text in the same order, with each frame and the video described
+    instead of written out, so no base64 data is kept. `video` describes the video part; a frame says its number and the frame count."""
+    frames = sum(1 for part in content if part["type"] == "image_url")
+    shown: list[dict[str, Any]] = []
+    frame = 0
+    for part in content:
+        if part["type"] == "image_url":
+            frame += 1
+            shown.append({"type": "image", "description": f"frame {frame} of {frames}"})
+        elif part["type"] == "video_url":
+            shown.append({"type": "video", "description": video})
+        else:
+            shown.append(part)
+    return shown
+
+
+def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[str, Any]], length: float, answers: list[dict], shown: list[dict[str, Any]] | None = None) -> list[tuple[float, float]]:
     """Asks the model, then asks again in the same conversation while its answer is cut off, unreadable or has bad times.
-    Each answer's text and why it stopped is added to answers."""
+    Each answer's text, why it stopped and the request as sent (with media described, see shown_content) is added to answers.
+    A send that fails is added with no text, so its request is still logged."""
     ctx, settings, key = call.ctx, call.settings, call.key
+    shown = first if shown is None else shown
     messages: list[dict[str, Any]] = [{"role": "user", "content": first}]
     retries = 0
     while True:
         sent_at = time.monotonic()
-        text, finish = send(ctx.ai_model, messages, key)
-        answers.append({"text": text, "finish": finish})
+        request = [{"role": "user", "content": shown}, *messages[1:]]
+        try:
+            text, finish = send(ctx.ai_model, messages, key)
+        except (ClipRefused, VideoRefused, StageError) as error:
+            answers.append({"text": None, "finish": None, "request": request, "error": str(error)})
+            raise
+        answers.append({"text": text, "finish": finish, "request": request})
         ctx.log(f"Answer from {ctx.ai_model} after {time.monotonic() - sent_at:.0f} s: {len(text)} characters, stopped because {finish}")
         messages.append({"role": "assistant", "content": text})
         parts: list[tuple[float, float]] = []
