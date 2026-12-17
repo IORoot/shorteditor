@@ -56,10 +56,10 @@ def frame_on_worker(worker: Worker, source: str, at: str, *, width: int, pixel_f
     argv = ["ffmpeg", "-v", "error", "-y", "-ss", at, "-i", source, "-frames:v", "1", "-vf", filters, *output_options, target]
     if worker.run(argv, lambda line: None) != 0:
         return None
-    return _take_file(worker, target)
+    return take_file_on_worker(worker, target)
 
 
-def _take_file(worker: Worker, target: str) -> bytes | None:
+def take_file_on_worker(worker: Worker, target: str) -> bytes | None:
     """The bytes of a file on the worker, which is removed once read. None when it is missing."""
     lines: list[str] = []
     if worker.run(["python3", "-c", READ_PICTURE_SCRIPT, target], lines.append) != 0:
@@ -78,7 +78,7 @@ def proxy_on_worker(worker: Worker, source: str) -> bytes | None:
     target = _scratch(".mp4")
     argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", f"scale=-2:{PROXY_HEIGHT}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "32",
             "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
-    return _take_file(worker, target) if worker.run(argv, lambda line: None) == 0 else None
+    return take_file_on_worker(worker, target) if worker.run(argv, lambda line: None) == 0 else None
 
 
 def strip_on_worker(worker: Worker, source: str, length: float) -> bytes | None:
@@ -89,7 +89,7 @@ def strip_on_worker(worker: Worker, source: str, length: float) -> bytes | None:
     target = _scratch(".jpg")
     filters = f"fps={STRIP_FRAMES / length:.6f},scale={STRIP_FRAME_WIDTH}:-2,tile={STRIP_FRAMES}x1"
     argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", filters, "-frames:v", "1", target]
-    return _take_file(worker, target) if worker.run(argv, lambda line: None) == 0 else None
+    return take_file_on_worker(worker, target) if worker.run(argv, lambda line: None) == 0 else None
 
 
 def clip_length_on_worker(worker: Worker, path: str) -> float:

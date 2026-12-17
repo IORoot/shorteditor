@@ -12,7 +12,8 @@ PROXY_CACHE_LIMIT_BYTES = 10 * 1024 * 1024 * 1024  # past this size the least re
 # The files kept for a clip, and the ending each one has.
 PROXY = "proxy"
 STRIP = "strip"
-_ENDINGS = {PROXY: ".mp4", STRIP: ".jpg"}
+AI_PROXY = "ai_proxy"  # a clip encoded for the AI detect stage; kept per proxy settings (see ai_proxy.py)
+_ENDINGS = {PROXY: ".mp4", STRIP: ".jpg", AI_PROXY: ".mp4"}
 
 
 def _digest(text: str) -> str:
@@ -28,11 +29,12 @@ class ProxyCache:
         self.root = root
         self._limit_bytes = PROXY_CACHE_LIMIT_BYTES if limit_bytes is None else limit_bytes
 
-    def fetch(self, *, batch_id: int, path: str, fingerprint: str, kind: str, make: Callable[[], bytes | None]) -> str | None:
+    def fetch(self, *, batch_id: int, path: str, fingerprint: str, kind: str, make: Callable[[], bytes | None], variant: str = "") -> str | None:
         """The file of this kind for the clip, made by `make` (bytes from the worker) when nothing is kept for this version of it.
+        `variant` names the settings a file was made at, so each setting keeps its own file.
         Falls back to the newest file kept for the path when `make` gives nothing. None when there is none."""
-        prefix = self._prefix(path, kind)
-        target = os.path.join(self._folder(batch_id), prefix + _digest(f"{path}|{fingerprint}") + _ENDINGS[kind])
+        prefix = self._prefix(path, kind, variant)
+        target = os.path.join(self._folder(batch_id), prefix + _digest(self._key(path, fingerprint, variant)) + _ENDINGS[kind])
         if os.path.isfile(target):
             os.utime(target)  # recently used files are removed last
             return target
@@ -43,11 +45,11 @@ class ProxyCache:
                 file.write(data)
             self._trim(keep=target)
             return target
-        return self.cached(batch_id=batch_id, path=path, kind=kind)
+        return self.cached(batch_id=batch_id, path=path, kind=kind, variant=variant)
 
-    def cached(self, *, batch_id: int, path: str, kind: str) -> str | None:
-        """The newest file kept for this clip path and kind, marked as used, or None. For when the worker cannot be reached."""
-        prefix = self._prefix(path, kind)
+    def cached(self, *, batch_id: int, path: str, kind: str, variant: str = "") -> str | None:
+        """The newest file kept for this clip path, kind and variant, marked as used, or None. For when the worker cannot be reached."""
+        prefix = self._prefix(path, kind, variant)
         found = [file for file in self._files(self._folder(batch_id)) if os.path.basename(file).startswith(prefix)]
         if not found:
             return None
@@ -66,8 +68,12 @@ class ProxyCache:
         return os.path.join(self.root, str(int(batch_id)))
 
     @staticmethod
-    def _prefix(path: str, kind: str) -> str:
-        return f"{_digest(path)}-{kind}-"
+    def _key(path: str, fingerprint: str, variant: str) -> str:
+        return f"{path}|{fingerprint}" + (f"|{variant}" if variant else "")
+
+    @staticmethod
+    def _prefix(path: str, kind: str, variant: str = "") -> str:
+        return f"{_digest(path)}-{kind}-" + (f"{_digest(variant)}-" if variant else "")
 
     @staticmethod
     def _files(folder: str) -> list[str]:

@@ -62,3 +62,23 @@ def test_removing_a_batch_removes_only_its_files(tmp_path):
     cache.remove_batch(1)
     assert not os.path.exists(gone) and os.path.isfile(kept)
     cache.remove_batch(7)  # a batch with nothing kept is not an error
+
+
+def test_ai_proxies_are_kept_apart_from_timeline_proxies_and_by_settings(tmp_path):
+    from collector_server.production.proxy_cache import AI_PROXY
+
+    cache = ProxyCache(str(tmp_path))
+    timeline = fetch(cache, kind=PROXY)
+    high = cache.fetch(batch_id=1, path="/mac/a.mp4", fingerprint="4|1.0", kind=AI_PROXY, make=made(100), variant="h720")
+    low = cache.fetch(batch_id=1, path="/mac/a.mp4", fingerprint="4|1.0", kind=AI_PROXY, make=made(50), variant="h240")
+    assert high.endswith(".mp4") and high != low and len({timeline, high, low}) == 3
+    assert os.path.isfile(high) and os.path.isfile(low) and os.path.isfile(timeline)
+
+
+def test_an_ai_proxy_is_never_replaced_by_one_made_at_other_settings(tmp_path):
+    from collector_server.production.proxy_cache import AI_PROXY
+
+    cache = ProxyCache(str(tmp_path))
+    kept = cache.fetch(batch_id=1, path="/mac/a.mp4", fingerprint="4|1.0", kind=AI_PROXY, make=made(100), variant="h720")
+    assert cache.fetch(batch_id=1, path="/mac/a.mp4", fingerprint="4|1.0", kind=AI_PROXY, make=lambda: None, variant="h360") is None
+    assert os.path.isfile(kept)
