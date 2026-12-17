@@ -309,3 +309,189 @@ def test_the_time_the_model_took_to_answer_is_logged(monkeypatch, tmp_path):
     ctx = StageContext(str(tmp_path), str(tmp_path), str(tmp_path), None, logs.append, cache_root=None, ai_key="k", ai_model="m/one")
     stage.ask_until_usable(ctx, stage.DetectSettings(), {}, [{"type": "text", "text": "go"}], 10, "k")
     assert any(line.startswith("Answer from m/one after 0 s") and "stopped because stop" in line for line in logs)
+
+
+# ---- T3: send mode, proxy settings, chunking, fallback ----
+
+import io  # noqa: E402
+import json  # noqa: E402
+import urllib.error  # noqa: E402
+
+from collector_server.production.proxy_cache import ProxyCache  # noqa: E402
+from collector_server.shared.openrouter import Check, ConnectionCheck  # noqa: E402
+
+
+def proxy_ctx(tmp_path):
+    ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="k")
+    ctx.proxies = ProxyCache(str(tmp_path / "proxies"))
+    ctx.batch_id = 1
+    return ctx
+
+
+def long_clip(tmp_path, length=200):
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    return PiecesData(items=[Piece(clip=str(clip), clip_duration=length)])
+
+
+class Replies:
+    """A stand-in for the model: answers in order, or raises the exception it is given in its place."""
+
+    def __init__(self, monkeypatch, replies):
+        self.replies, self.calls = list(replies), []
+        monkeypatch.setattr(stage, "send", self.send)
+
+    def send(self, model, messages, key):
+        self.calls.append(list(messages))
+        reply = self.replies[min(len(self.calls), len(self.replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply, "stop"
+
+
+class Proxies:
+    """Stands in for the proxy encode and the chunk cut: records each height encoded and each chunk cut."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.tmp, self.heights, self.cuts = tmp_path, [], []
+        monkeypatch.setattr(stage, "ai_proxy_file", self.encode)
+        monkeypatch.setattr(stage, "cut_chunk", self.cut)
+
+    def encode(self, cache, *, worker, batch_id, source, fingerprint, settings):
+        self.heights.append(settings.height)
+        path = self.tmp / f"proxy-{settings.height}.mp4"
+        path.write_bytes(b"proxy")
+        return str(path)
+
+    def cut(self, proxy, start, length, target):
+        self.cuts.append((start, length))
+        with open(target, "wb") as file:
+            file.write(b"chunk")
+
+
+def video_connection(monkeypatch, types=("text", "image", "video")):
+    monkeypatch.setattr(openrouter, "check_connection", lambda key, model: ConnectionCheck(Check(True), Check(True), list(types)))
+
+
+def http_error(code, body):
+    def opener(*args, **kwargs):
+        raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
+    return opener
+
+
+def test_send_mode_and_proxy_settings_have_their_defaults():
+    s = stage.DetectSettings()
+    assert (s.send_mode, s.proxy_height, s.proxy_crf, s.proxy_fps, s.chunk_seconds, s.chunk_overlap) == ("frames", 720, 32, 2.0, 110.0, 5.0)
+
+
+def test_a_chunk_length_above_120_seconds_is_refused_with_a_reason():
+    with pytest.raises(ValueError, match="120"):
+        stage.DetectSettings(chunk_seconds=121)
+
+
+def test_the_overlap_must_be_shorter_than_the_chunk():
+    with pytest.raises(ValueError, match="overlap"):
+        stage.DetectSettings(chunk_seconds=10, chunk_overlap=10)
+
+
+def test_a_long_piece_is_sent_in_chunks_and_merged_over_the_whole_piece(monkeypatch, tmp_path):
+    monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: ["f1.jpg"])
+    replies = Replies(monkeypatch, [answer(100, 108), answer(0, 10)])
+    result = stage.DetectAction().run(long_clip(tmp_path), stage.DetectSettings(padding_before=0, padding_after=0), ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="k"))
+    # chunk 1 is 0-110 s, chunk 2 is 105-200 s; their intervals meet at 105 and are merged into one
+    assert [(p.start, p.end) for p in result.items] == [(100.0, 115.0)]
+    assert len(replies.calls) == 2
+
+
+def test_frames_per_second_is_not_capped_by_the_piece_length(monkeypatch, tmp_path):
+    rates = []
+    monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: rates.append(fps) or ["f1.jpg"])
+    Replies(monkeypatch, [answer(1, 2), answer(1, 2)])
+    stage.DetectAction().run(long_clip(tmp_path), stage.DetectSettings(frames_per_second=1.0, padding_before=0, padding_after=0), ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="k"))
+    assert rates == [1.0, 1.0]
+
+
+def test_each_model_call_is_recorded_for_the_log_hook(monkeypatch, tmp_path):
+    monkeypatch.setattr(stage, "extract_frames", lambda ctx, piece, folder, fps: ["f1.jpg"])
+    Replies(monkeypatch, [answer(1, 2), answer(1, 2)])
+    ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="k")
+    stage.DetectAction().run(long_clip(tmp_path), stage.DetectSettings(padding_before=0, padding_after=0), ctx)
+    assert [(c["mode"], c["chunk_start"], c["chunk_end"], c["attempt"]) for c in ctx.ai_calls] == [("frames", 0.0, 110.0, 0), ("frames", 105.0, 200.0, 0)]
+    assert ctx.ai_calls[0]["answers"][0]["text"] == answer(1, 2)
+
+
+def test_proxy_mode_encodes_each_piece_once_and_sends_each_chunk_as_one_video(monkeypatch, tmp_path):
+    video_connection(monkeypatch)
+    proxies = Proxies(monkeypatch, tmp_path)
+    replies = Replies(monkeypatch, [answer(1, 2), answer(1, 2)])
+    stage.DetectAction().run(long_clip(tmp_path), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), proxy_ctx(tmp_path))
+    assert proxies.heights == [720]
+    assert proxies.cuts == [(0.0, 110.0), (105.0, 95.0)]
+    assert len(replies.calls) == 2
+    for call in replies.calls:
+        part = call[0]["content"][1]
+        assert part["type"] == "video_url" and part["video_url"]["url"].startswith("data:video/mp4;base64,")
+
+
+def test_proxy_mode_refuses_a_model_that_takes_no_video_before_any_encoding(monkeypatch, tmp_path):
+    video_connection(monkeypatch, types=("text", "image"))
+    proxies = Proxies(monkeypatch, tmp_path)
+    replies = Replies(monkeypatch, [answer(1, 2)])
+    ctx = proxy_ctx(tmp_path)
+    ctx.ai_model = "some/model"
+    with pytest.raises(StageError, match="some/model.*does not take video"):
+        stage.DetectAction().run(long_clip(tmp_path), stage.DetectSettings(send_mode="proxy"), ctx)
+    assert proxies.heights == [] and replies.calls == []
+
+
+def test_proxy_mode_lets_the_model_decide_when_no_input_types_are_reported(monkeypatch, tmp_path):
+    video_connection(monkeypatch, types=())
+    Proxies(monkeypatch, tmp_path)
+    Replies(monkeypatch, [answer(1, 2)])
+    result = stage.DetectAction().run(long_clip(tmp_path, 60), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), proxy_ctx(tmp_path))
+    assert [(p.start, p.end) for p in result.items] == [(1.0, 2.0)]
+
+
+def test_a_rejected_video_is_retried_at_the_next_lower_height_with_shorter_chunks(monkeypatch, tmp_path):
+    video_connection(monkeypatch)
+    proxies = Proxies(monkeypatch, tmp_path)
+    replies = Replies(monkeypatch, [stage.VideoRefused("too long"), answer(1, 2), answer(1, 2)])
+    stage.DetectAction().run(long_clip(tmp_path, 110), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), proxy_ctx(tmp_path))
+    assert proxies.heights == [720, 480]
+    assert proxies.cuts == [(0.0, 110.0), (0.0, 90.0), (85.0, 25.0)]
+    assert len(replies.calls) == 3
+
+
+def test_a_rejected_video_fails_the_stage_after_three_retries(monkeypatch, tmp_path):
+    video_connection(monkeypatch)
+    proxies = Proxies(monkeypatch, tmp_path)
+    Replies(monkeypatch, [stage.VideoRefused("the video is too large")])
+    with pytest.raises(StageError, match="too large"):
+        stage.DetectAction().run(long_clip(tmp_path, 110), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), proxy_ctx(tmp_path))
+    assert proxies.heights == [720, 480, 360, 240]
+
+
+def test_out_of_credit_fails_the_stage_without_a_retry(monkeypatch, tmp_path):
+    video_connection(monkeypatch)
+    proxies = Proxies(monkeypatch, tmp_path)
+    opened = []
+    body = json.dumps({"error": {"message": "Insufficient credits"}}).encode()
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", lambda *a, **k: opened.append(1) or http_error(402, body)())
+    with pytest.raises(StageError, match="out of credit"):
+        stage.DetectAction().run(long_clip(tmp_path, 110), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), proxy_ctx(tmp_path))
+    assert len(opened) == 1 and proxies.heights == [720]
+
+
+@pytest.mark.parametrize("code,text", [(400, "Video is too long for this model"), (413, "File too large"), (422, "Unsupported video resolution")])
+def test_a_video_limit_error_is_read_from_the_error_text(monkeypatch, code, text):
+    monkeypatch.setattr(openrouter.urllib.request, "urlopen", http_error(code, json.dumps({"error": {"message": text}}).encode()))
+    with pytest.raises(stage.VideoRefused):
+        stage.send("m", [], "k")
+
+
+def test_the_prompt_describes_the_media_each_mode_sends():
+    frames = stage.render(stage.DetectSettings().prompt, stage.clip_values(stage.DetectSettings(), "a.mp4", 20))
+    proxy = stage.render(stage.DetectSettings().prompt, stage.clip_values(stage.DetectSettings(send_mode="proxy"), "a.mp4", 20))
+    assert "the frames are sampled from the source at 1 per second" in frames and "lower-quality copy" not in frames
+    assert "a lower-quality copy with the same duration and playback speed as the source" in proxy and "frames are sampled" not in proxy
+    assert "the supplied proxy" not in frames and "the supplied proxy" not in proxy

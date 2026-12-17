@@ -30,6 +30,7 @@ from .stages import cut_versions
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
+from .proxy_cache import ProxyCache
 from collector_server.shared.worker import FALLBACK, LocalWorker, Stopped, Worker, WorkerUnreachable, stop_when
 from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 
@@ -217,7 +218,7 @@ class PassRunner:
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
                  ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL, postiz: Callable[[], PostizClient | None] = lambda: None,
                  exports: ExportStore | None = None, final_root: str | None = None, cleanups: CleanupLedger | None = None,
-                 worker_scratch: str = SCRATCH_ROOT) -> None:
+                 worker_scratch: str = SCRATCH_ROOT, proxies: ProxyCache | None = None) -> None:
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # part-written folders a disk that was away could not give up
         self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
         self._worker_scratch = worker_scratch  # where a process_on_worker card keeps its copies on a worker with no work folder of its own
@@ -225,6 +226,7 @@ class PassRunner:
         self._ai_key = ai_key  # read at the start of each pass, so a key saved in Settings is used by the next pass
         self._ai_model = ai_model
         self._postiz, self._exports = postiz, exports
+        self._proxies = proxies  # the kept AI proxies of the Detect action's proxy mode
 
     def run(self, pass_id: int, worker: Worker) -> None:
         waiting = self._passes.get(pass_id)
@@ -291,7 +293,8 @@ class PassRunner:
             ctx = StageContext(input_folder, work_dir, output_dir, FfmpegRunner(worker, ffmpeg), pipeline, local_ffmpeg=None if renders_on_worker(batch) else FfmpegRunner(LocalWorker(), ffmpeg), scan_worker=worker if worker_side else None, files=files, cache_root=cut_versions.store_root(self._final_root if on_worker_files else batch.output_root), cache_scope=worker.id if worker_side else "", ai_key=self._ai_key(), ai_model=self._ai_model(),
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10], "part": str(claimed.part_number or 1), "parts": str(claimed.part_count or 1)},
-                             overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number, first_card_id=claimed.split_of)
+                             overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number, first_card_id=claimed.split_of,
+                             proxies=self._proxies, batch_id=batch.id, proxy_worker=worker if worker_side else LocalWorker())
             if process:  # the final video is copied back to the NAS, then the worker's copies are removed
                 copier = lambda found: self._copy_back(batch, claimed, found, worker, pipeline)  # noqa: E731
             else:

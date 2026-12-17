@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -19,6 +20,18 @@ class OpenRouterRefused(Exception):
     """OpenRouter would not look at what was sent (HTTP 422)."""
 
 
+class OpenRouterVideoRejected(OpenRouterError):
+    """OpenRouter rejected a video for its length, size or resolution. A smaller or shorter video may be accepted."""
+
+
+class OpenRouterOutOfCredit(OpenRouterError):
+    """The OpenRouter account has no credit left, so nothing can be sent until credit is added."""
+
+
+_VIDEO_LIMIT_WORDS = re.compile(r"video|too long|too large|too big|file size|resolution|duration", re.IGNORECASE)
+_CREDIT_WORDS = re.compile(r"credit|afford", re.IGNORECASE)
+
+
 def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str]:
     """The model's answer text and why it stopped ("length" when it ran out of room)."""
     body = json.dumps({"model": model, "messages": messages}).encode("utf-8")
@@ -27,6 +40,11 @@ def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str
         with urllib.request.urlopen(request, timeout=180) as response:
             reply = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
+        text = _openrouter_error_text(error)
+        if error.code == 402 or _CREDIT_WORDS.search(text):
+            raise OpenRouterOutOfCredit(_with_text("OpenRouter says the account is out of credit. Add credit at OpenRouter", text)) from error
+        if error.code in (400, 413, 422) and _VIDEO_LIMIT_WORDS.search(text):
+            raise OpenRouterVideoRejected(_with_text("OpenRouter would not accept the video, because it is too long, too large or at an unsupported resolution", text)) from error
         if error.code == 422:
             raise OpenRouterRefused() from error
         if error.code in (401, 403):
