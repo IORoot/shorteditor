@@ -3,7 +3,7 @@ import { Bot, ChevronDown, Clapperboard, Terminal } from 'lucide-react';
 import { useLoad } from '../../../shared/hooks/useLoad';
 import type { ProductionApi } from '../../lib/api';
 import { clock, span, waitingSince } from '../../lib/passDetail';
-import type { BatchCard, LogEntry } from '../../lib/types';
+import type { BatchCard, LogEntry, LogKind } from '../../lib/types';
 import { LIVE_MS } from './usePassLive';
 
 const LABEL = 'text-label font-semibold uppercase tracking-[0.8px] text-text-3';
@@ -13,8 +13,6 @@ export interface PassConsoleProps {
   card: BatchCard;
   now: number;
 }
-
-type LogKind = 'pipeline' | 'ffmpeg' | 'ai_detect';
 
 const TABS = [
   { kind: 'pipeline', title: 'Pipeline log', icon: <Terminal size={14} aria-hidden="true" /> },
