@@ -406,3 +406,8 @@ class TimelineOpened(CamelModel):
 class TrimsSave(CamelModel):
     clip: str = Field(min_length=1, max_length=260)
     trims: list[TrimBody] = Field(max_length=200)
+
+
+class VideoFolder(CamelModel):
+    """A folder the user picked a video from, so the AI test preview may serve its videos."""
+    folder: str = Field(min_length=1, max_length=4096)

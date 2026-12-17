@@ -4,12 +4,23 @@ file picker browses, are served. Paths are resolved first, so a symlink that poi
 from __future__ import annotations
 
 import os
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
 
 from .models import Batch
 
 PREVIEW_SUFFIXES = (".mp4", ".mov")  # matched without regard to case
+ALLOWED_FOLDER_LIMIT = 20
+
+
+class FolderRefused(Exception):
+    """The folder to allow is not an absolute path."""
+
+
+class FolderMissing(Exception):
+    """The folder to allow does not exist or is not a directory."""
 
 
 class PreviewRefused(Exception):
@@ -18,6 +29,33 @@ class PreviewRefused(Exception):
 
 class PreviewMissing(Exception):
     """The path is allowed but is a folder or has no file."""
+
+
+class VideoFolderAllowance:
+    """The folders the user has picked a video from, kept in memory only (cleared on restart). The newest replace the oldest."""
+
+    def __init__(self, limit: int = ALLOWED_FOLDER_LIMIT) -> None:
+        self._limit = limit
+        self._folders: OrderedDict[str, None] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def allow(self, folder: str) -> str:
+        """Records the resolved folder and returns it. Raises FolderRefused or FolderMissing."""
+        if not os.path.isabs(folder):
+            raise FolderRefused("Folder must be an absolute path")
+        real = os.path.realpath(folder)
+        if not os.path.isdir(real):
+            raise FolderMissing("Folder not found")
+        with self._lock:
+            self._folders.pop(real, None)
+            self._folders[real] = None
+            while len(self._folders) > self._limit:
+                self._folders.popitem(last=False)
+        return real
+
+    def folders(self) -> list[str]:
+        with self._lock:
+            return list(self._folders)
 
 
 def preview_roots(batches: Iterable[Batch], browse_root: str) -> list[str]:

@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from collector_server.production.ai_preview import preview_roots
+from collector_server.production.ai_preview import VideoFolderAllowance, preview_roots
 from collector_server.production.api import build_router
 from collector_server.production.models import Batch
 
@@ -27,9 +27,9 @@ def folders(tmp_path):
     return made
 
 
-def client_for(roots):
+def client_for(roots, allowance=None):
     app = FastAPI()
-    app.include_router(build_router(service=None, video_roots=lambda: roots))
+    app.include_router(build_router(service=None, video_roots=lambda: roots, allowance=allowance))
     return TestClient(app)
 
 
@@ -105,3 +105,90 @@ def test_the_allowed_folders_are_the_batch_input_and_output_folders_and_the_brow
 
     roots = preview_roots([batch(folders["clips"], folders["reels"])], str(folders["browse"]))
     assert sorted(roots) == sorted(str(folders[name]) for name in ("clips", "reels", "browse"))
+
+
+def allow(client, folder):
+    return client.post("/api/production/ai-tests/allow", json={"folder": str(folder)})
+
+
+def shared_client(folders, roots=()):
+    """A client whose preview and picker share one allowance, as the production wiring does."""
+    allowance = VideoFolderAllowance()
+    return client_for(list(roots), allowance), allowance
+
+
+def test_a_video_in_a_picked_folder_is_refused_until_the_folder_is_allowed(folders):
+    client, _ = shared_client(folders, [str(folders["clips"])])
+    assert get(client, folders["elsewhere"] / "secret.mp4").status_code == 403
+    assert allow(client, folders["elsewhere"]).status_code == 200
+    response = get(client, folders["elsewhere"] / "secret.mp4")
+    assert response.status_code == 200
+    assert response.content == VIDEO
+
+
+def test_a_folder_that_was_never_recorded_is_still_refused(folders):
+    client, _ = shared_client(folders, [str(folders["clips"])])
+    assert allow(client, folders["browse"]).status_code == 200
+    assert get(client, folders["elsewhere"] / "secret.mp4").status_code == 403
+
+
+def test_only_the_newest_20_allowed_folders_are_served(tmp_path):
+    client, _ = shared_client(tmp_path)
+    folders = []
+    for index in range(21):
+        folder = tmp_path / f"f{index:02d}"
+        folder.mkdir()
+        (folder / "a.mp4").write_bytes(VIDEO)
+        folders.append(folder)
+    for folder in folders:
+        assert allow(client, folder).status_code == 200
+    assert get(client, folders[0] / "a.mp4").status_code == 403
+    for folder in folders[1:]:
+        assert get(client, folder / "a.mp4").status_code == 200
+
+
+def test_allowing_a_folder_again_makes_it_the_newest(tmp_path):
+    client, _ = shared_client(tmp_path)
+    folders = []
+    for index in range(20):
+        folder = tmp_path / f"f{index:02d}"
+        folder.mkdir()
+        (folder / "a.mp4").write_bytes(VIDEO)
+        folders.append(folder)
+        allow(client, folder)
+    assert allow(client, folders[0]).status_code == 200  # the oldest is picked again, so it is now the newest
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    (extra / "a.mp4").write_bytes(VIDEO)
+    allow(client, extra)
+    assert get(client, folders[0] / "a.mp4").status_code == 200
+    assert get(client, folders[1] / "a.mp4").status_code == 403
+
+
+def test_a_relative_folder_is_refused_with_400(folders):
+    client, _ = shared_client(folders)
+    response = client.post("/api/production/ai-tests/allow", json={"folder": "clips"})
+    assert response.status_code == 400
+
+
+def test_a_missing_folder_or_a_file_is_refused_with_404(folders):
+    client, _ = shared_client(folders)
+    assert allow(client, folders["elsewhere"] / "missing").status_code == 404
+    assert allow(client, folders["clips"] / "a.mp4").status_code == 404
+
+
+def test_the_containment_check_uses_the_realpath_with_an_allowed_folder(folders):
+    client, _ = shared_client(folders)
+    assert allow(client, folders["browse"]).status_code == 200
+    assert get(client, folders["clips2"] / "twin.mp4").status_code == 403  # a name-prefix sibling is not inside
+    link = folders["browse"] / "link.mp4"
+    os.symlink(folders["elsewhere"] / "secret.mp4", link)
+    assert get(client, link).status_code == 403  # a symlink inside the allowed folder that points outside is refused
+
+
+def test_a_symlinked_folder_is_allowed_by_its_real_location(folders):
+    client, _ = shared_client(folders)
+    alias = folders["browse"] / "alias"
+    os.symlink(folders["elsewhere"], alias)
+    assert allow(client, alias).status_code == 200
+    assert get(client, folders["elsewhere"] / "secret.mp4").status_code == 200
