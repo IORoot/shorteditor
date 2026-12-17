@@ -24,6 +24,9 @@ function api(over: Record<string, unknown> = {}) {
     pasteWorkerKey: vi.fn(),
     removeWorkerKey: vi.fn(),
     version: vi.fn().mockResolvedValue({ commit: '3861e84a9c1f0d2b7e6a5f4c3b2a1908f7e6d5c4', build: 42 }),
+    browseVideos: vi.fn().mockResolvedValue({ path: '/nas', parent: null, entries: [] }),
+    aiTestRun: vi.fn(),
+    detectDefaults: vi.fn().mockResolvedValue({ prompt: 'Find the jumps.', sendMode: 'frames', framesPerSecond: 1 }),
     ...over,
   };
 }
@@ -42,6 +45,16 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
     await waitFor(() => expect(a.saveAiKey).toHaveBeenCalledWith('sk-or-1234'));
     expect(await screen.findByText('A key is saved (...1234)')).toBeInTheDocument();
+  });
+
+  it('opens Test model from the AI card, with the saved model, and closes it', async () => {
+    const a = api();
+    render(<SettingsPage api={a} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Test model' }));
+    expect(await screen.findByLabelText('Prompt')).toHaveValue('Find the jumps.');
+    expect(screen.getByLabelText('Model')).toHaveValue(DEFAULT);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Test model' })).not.toBeInTheDocument();
   });
 
   it('shows the saved model, and saves a different one typed in', async () => {
