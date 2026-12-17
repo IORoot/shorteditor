@@ -13,7 +13,7 @@ DEFAULT_FOLDER_TEMPLATE = "{{date}}-{{name}}-{{id}}"  # the batch's folder under
 
 PassStatus = Literal["queued", "held", "paused", "running", "review", "blocked", "failed", "stopped", "approved"]
 ActionName = Literal["pause", "resume", "stop", "rerun", "delete", "clear_output"]
-LogKind = Literal["pipeline", "ffmpeg"]
+LogKind = Literal["pipeline", "ffmpeg", "ai_detect"]
 # How a batch runs. "normal": the batch's folders and rendering are on its worker, or this computer. "process_on_worker": the folders stay on the NAS
 # and the worker from Settings renders them. Batches made before the mode existed are "normal".
 BatchMode = Literal["normal", "process_on_worker"]

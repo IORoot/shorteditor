@@ -394,6 +394,17 @@ def ask_until_usable(ctx: StageContext, settings: DetectSettings, values: dict[s
         messages.append({"role": "user", "content": follow})
 
 
+AI_DETECT_FIELDS = ("model", "mode", "chunk_start", "chunk_end", "overlap", "attempt", "frames", "proxy", "intervals", "error")
+
+
+def ai_detect_entry(call: dict) -> str:
+    """One AI detect log entry as JSON text: the model call's details, each raw answer with its parsed sections, and its intervals.
+    The call record holds neither the API key nor the prompt, so neither can be written."""
+    body = {name: call[name] for name in AI_DETECT_FIELDS}
+    body["responses"] = [{"text": answer["text"], "finish": answer["finish"], "sections": read_sections(answer["text"])} for answer in call["answers"]]
+    return json.dumps(body)
+
+
 def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str]:
     """The model's answer text and why it stopped ("length" when it ran out of room)."""
     try:

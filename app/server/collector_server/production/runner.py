@@ -27,6 +27,7 @@ from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext
 from .stage_details import describe
 from .start_points import fingerprint, nas_copy_saved, output_problem, recorded_choices
 from .stages import cut_versions
+from .stages.detect_action import ai_detect_entry
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
@@ -340,6 +341,14 @@ class PassRunner:
             with contextlib.suppress(Exception):  # a log that cannot be written must not hide the result
                 pipeline.flush()
                 ffmpeg.flush()
+
+    def _write_ai_calls(self, pass_id: int, ctx: StageContext) -> None:
+        """Writes the model calls the stage made since the last write, one AI detect entry each, then forgets them so none is written twice."""
+        if not ctx.ai_calls:
+            return
+        rows = [(self._now(), ai_detect_entry(call)) for call in ctx.ai_calls]
+        ctx.ai_calls.clear()
+        self._logs.add_many(pass_id, "ai_detect", rows)
 
     @contextlib.contextmanager
     def _timed_copy(self, pass_id: int, way: str):  # noqa: ANN202
@@ -735,6 +744,8 @@ class PassRunner:
                 stages[-1].update(status="failed", finished_at=self._now())
                 self._passes.update(current.id, stages=stages)
                 raise
+            finally:
+                self._write_ai_calls(current.id, ctx)  # a call made before a stage failed is logged too
             details = self._details(step.key, before, data, settings, ctx)
             parts = None
             if step.key == "limit_length" and isinstance(data, PiecesData) and data.parts:
