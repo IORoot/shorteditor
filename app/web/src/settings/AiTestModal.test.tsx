@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AiTestModal } from './AiTestModal';
 
@@ -56,6 +56,7 @@ function api(over: Record<string, unknown> = {}) {
       parent: null,
       entries: [{ name: 'clip.mp4', path: '/nas/clip.mp4', isFile: true }],
     }),
+    allowVideoFolder: vi.fn().mockResolvedValue({ folder: '/nas' }),
     aiTestRun: vi.fn().mockResolvedValue(result()),
     detectDefaults: vi.fn().mockResolvedValue(DEFAULTS),
     ...over,
@@ -69,6 +70,7 @@ async function openWithVideo(a: ReturnType<typeof api>) {
   fireEvent.click(screen.getByRole('button', { name: 'Choose video' }));
   fireEvent.click(await screen.findByRole('button', { name: 'clip.mp4' }));
   fireEvent.click(screen.getByRole('button', { name: 'Choose this video' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled());
 }
 
 describe('AiTestModal', () => {
@@ -188,7 +190,35 @@ describe('AiTestModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose video' }));
     fireEvent.click(await screen.findByRole('button', { name: 'my clip&1.mov' }));
     fireEvent.click(screen.getByRole('button', { name: 'Choose this video' }));
-    expect(document.querySelector('video')).toHaveAttribute('src', '/api/production/ai-tests/video?path=%2Fnas%2Fmy%20clip%261.mov');
+    await waitFor(() => expect(document.querySelector('video')).toHaveAttribute('src', '/api/production/ai-tests/video?path=%2Fnas%2Fmy%20clip%261.mov'));
+  });
+
+  it('allows the folder of the chosen video, and loads the preview only after that', async () => {
+    let finishAllow: () => void = () => undefined;
+    const a = api({
+      allowVideoFolder: vi.fn(() => new Promise<{ folder: string }>((resolve) => { finishAllow = () => resolve({ folder: '/nas' }); })),
+    });
+    render(<AiTestModal api={a} model="model-x" onClose={() => undefined} />);
+    await screen.findByLabelText('Prompt');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose video' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'clip.mp4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose this video' }));
+    expect(a.allowVideoFolder).toHaveBeenCalledWith('/nas');
+    expect(document.querySelector('video')).toBeNull();
+    await act(async () => finishAllow());
+    await waitFor(() => expect(document.querySelector('video')).toHaveAttribute('src', '/api/production/ai-tests/video?path=%2Fnas%2Fclip.mp4'));
+  });
+
+  it('shows the error when the video folder cannot be allowed, and does not preview or run that video', async () => {
+    const a = api({ allowVideoFolder: vi.fn().mockRejectedValue(new Error('Folder not found')) });
+    render(<AiTestModal api={a} model="model-x" onClose={() => undefined} />);
+    await screen.findByLabelText('Prompt');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose video' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'clip.mp4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose this video' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Folder not found');
+    expect(document.querySelector('video')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled();
   });
 
   it('notes that the axis is estimated when the run has no video length', async () => {

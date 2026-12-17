@@ -25,6 +25,7 @@ function api(over: Record<string, unknown> = {}) {
     removeWorkerKey: vi.fn(),
     version: vi.fn().mockResolvedValue({ commit: '3861e84a9c1f0d2b7e6a5f4c3b2a1908f7e6d5c4', build: 42 }),
     browseVideos: vi.fn().mockResolvedValue({ path: '/nas', parent: null, entries: [] }),
+    allowVideoFolder: vi.fn(),
     aiTestRun: vi.fn(),
     detectDefaults: vi.fn().mockResolvedValue({ prompt: 'Find the jumps.', sendMode: 'frames', framesPerSecond: 1 }),
     ...over,

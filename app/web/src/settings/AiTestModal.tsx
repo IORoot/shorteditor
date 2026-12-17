@@ -9,7 +9,7 @@ import { AiTestTimeline, type TimelineRow } from './AiTestTimeline';
 import { type AiTestCall, type AiTestRequest, type AiTestResult, type AiTestSettings, aiTestVideoUrl, type SettingsApi } from './lib/api';
 
 export interface AiTestModalProps {
-  api: Pick<SettingsApi, 'browseVideos' | 'aiTestRun' | 'detectDefaults'>;
+  api: Pick<SettingsApi, 'browseVideos' | 'allowVideoFolder' | 'aiTestRun' | 'detectDefaults'>;
   /** The saved model; the test starts from it. */
   model: string;
   onClose: () => void;
@@ -226,6 +226,18 @@ export function AiTestModal({ api, model, onClose }: AiTestModalProps) {
     <FormField label={label} type="number" step={step} value={form?.settings[key] ?? ''} onChange={(event) => patchSettings({ [key]: Number(event.target.value) })} />
   );
 
+  /** Allows the folder the video is in, then sets the video. A folder the server refuses leaves no video chosen, so nothing stale is previewed or run. */
+  const chooseVideo = async (path: string) => {
+    setError(null);
+    try {
+      await api.allowVideoFolder(path.slice(0, path.lastIndexOf('/')) || '/');
+      setVideo(path);
+    } catch (failure) {
+      setVideo(null);
+      setError(failure instanceof Error ? failure.message : 'The video folder could not be allowed');
+    }
+  };
+
   const toggleSelected = (id: number) =>
     setSelected((previous) => {
       const next = new Set(previous);
@@ -384,8 +396,8 @@ export function AiTestModal({ api, model, onClose }: AiTestModalProps) {
             location="Videos on the NAS"
             browse={(path) => api.browseVideos(path)}
             onChoose={(path) => {
-              setVideo(path);
               setPicking(false);
+              void chooseVideo(path);
             }}
             onClose={() => setPicking(false)}
           />

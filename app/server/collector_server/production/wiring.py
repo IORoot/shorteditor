@@ -12,7 +12,7 @@ from fastapi import APIRouter
 from collector_server.shared.database import Database
 from collector_server.shared.pipeline import PipelineSource
 
-from .ai_preview import preview_roots
+from .ai_preview import VideoFolderAllowance, preview_roots
 from .ai_test_run import AiTestRunner
 from .api import build_router
 from .builtin import build_registry
@@ -126,6 +126,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
 
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
-    router = build_router(service, watcher.check, AiTestRunner(ai_key, proxies), video_roots=lambda: preview_roots(batches.list(), browse_root()))
+    allowance = VideoFolderAllowance()  # the folders the picker has chosen a video from; shared by the picker route and the preview route
+    router = build_router(service, watcher.check, AiTestRunner(ai_key, proxies), video_roots=lambda: preview_roots(batches.list(), browse_root()), allowance=allowance)
     router.include_router(build_worker_router(store, checker, service.worker_removed))
     return Production(router, queue, watcher, prepare, posted_count=service.posted_count, forget_posted=service.forget_posted)
