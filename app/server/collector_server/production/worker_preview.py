@@ -72,12 +72,19 @@ def _scratch(suffix: str) -> str:
     return posixpath.join(PICTURE_FOLDER, f"shorteditor-preview-{uuid.uuid4().hex}{suffix}")
 
 
+def proxy_recipe(source: str, target: str, height: int, crf: int, fps: float | None = None) -> list[str]:
+    """The ffmpeg arguments, after the program name, that make an MP4 proxy of `source` at `target`: scaled to `height`, optionally
+    at a frame rate, H.264 at `crf`, AAC audio. The one recipe for every proxy the app makes."""
+    video = f"scale=-2:{height}" + (f",fps={fps:g}" if fps is not None else "")
+    return ["-v", "error", "-y", "-i", source, "-vf", video, "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
+
+
 def proxy_on_worker(worker: Worker, source: str) -> bytes | None:
     """A low-resolution copy of `source` (a path on the worker) made by the worker's ffmpeg, as MP4 bytes, for scrubbing.
     None when ffmpeg could not make it. An unreachable worker raises WorkerUnreachable."""
     target = _scratch(".mp4")
-    argv = ["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", f"scale=-2:{PROXY_HEIGHT}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "32",
-            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
+    argv = ["ffmpeg", *proxy_recipe(source, target, PROXY_HEIGHT, crf=32)]
     return take_file_on_worker(worker, target) if worker.run(argv, lambda line: None) == 0 else None
 
 

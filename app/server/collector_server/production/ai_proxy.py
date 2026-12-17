@@ -12,7 +12,7 @@ from collector_server.shared.errors import InvalidInputError
 from collector_server.shared.ffmpeg import FfmpegError
 from collector_server.shared.worker import LocalWorker, Worker
 from .proxy_cache import AI_PROXY, ProxyCache
-from .worker_preview import take_file_on_worker
+from .worker_preview import proxy_recipe, take_file_on_worker
 
 HEIGHTS = (240, 360, 480, 720)
 CRF_RANGE = (18, 40)
@@ -49,8 +49,7 @@ def encode_ai_proxy(worker: Worker, source: str, settings: ProxySettings) -> byt
     local = isinstance(worker, LocalWorker)
     program = (shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg") if local else "ffmpeg"  # an SSH worker swaps in its own path
     target = posixpath.join(SCRATCH_FOLDER, f"shorteditor-ai-proxy-{uuid.uuid4().hex}.mp4")
-    argv = [program, "-v", "error", "-y", "-i", source, "-vf", f"scale=-2:{settings.height},fps={settings.fps:g}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(settings.crf), "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", target]
+    argv = [program, *proxy_recipe(source, target, settings.height, settings.crf, settings.fps)]
     tail: list[str] = []
 
     def keep(line: str) -> None:
@@ -61,16 +60,14 @@ def encode_ai_proxy(worker: Worker, source: str, settings: ProxySettings) -> byt
     if code != 0:
         worker.run(["rm", "-f", target], lambda line: None)  # a part-written file is not left behind
         raise FfmpegError(code, tail)
-    data = _read_output(worker, target, local)
+    data = _take_local_output(target) if local else take_file_on_worker(worker, target)
     if not data:
         raise FfmpegError(code, ["ffmpeg made no output"])
     return data
 
 
-def _read_output(worker: Worker, target: str, local: bool) -> bytes | None:
-    """The encoded file's bytes, removed from the worker once read. A local file is read directly."""
-    if not local:
-        return take_file_on_worker(worker, target)
+def _take_local_output(target: str) -> bytes | None:
+    """The encoded file's bytes on this computer, removed once read. None when it cannot be read."""
     try:
         with open(target, "rb") as file:
             data = file.read()
