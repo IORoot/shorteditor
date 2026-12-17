@@ -1,7 +1,7 @@
 # AI detect: test connection, proxy video input, chunking and an AI detect log
 
 Date: 2026-12-17
-Status: settled in grill-me rounds 1–3, one question open (see the end)
+Status: settled in grill-me rounds 1–3; the open question is decided (see the end)
 
 ## Context
 
@@ -18,7 +18,7 @@ The stage scales everything to 360 px high, so the second row applies. Pieces ca
 
 ### 1. Test connection (AI settings)
 
-A "Test connection" button in the AI settings section sends one request to OpenRouter using the saved key and model ID. It sends no frames or video. Each check is shown on its own line, pass or fail, with OpenRouter's error text when it fails:
+A "Test connection" button in the AI settings section makes two read-only requests to OpenRouter using the saved key and model ID: one checks that the key is accepted, and one lists the models to find the model ID and the input types it reports. It sends no frames, video or prompt. Each check is shown on its own line, pass or fail, with OpenRouter's error text when it fails:
 
 - the key is accepted;
 - the model ID exists;
@@ -74,9 +74,9 @@ The API key and the prompt text are never logged. Retention follows the pipeline
 
 The production card and batch card sidebars show an **AI detect** tab. It appears only when the pass has a Detect stage. The JSON is collapsible.
 
-## Open question
+## Decided: known no-video model
 
-- **Known no-video model:** if the Test connection result says the chosen model does not take video, should proxy mode (a) be refused before any encoding with a clear error, or (b) fall back to frames?
+If the model's listed input types show that it does not take video, proxy mode is refused before any clip is encoded, with a clear error that names the model and the types it takes. The stage does not fall back to frames. When OpenRouter reports no input types, the stage does not refuse and the model decides. Each proxy run makes the same two read-only requests as Test connection before encoding.
 
 ## Out of scope
 
