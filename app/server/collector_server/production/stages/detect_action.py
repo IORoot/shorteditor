@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import fnmatch
-import json
 import os
 import re
 import tempfile
@@ -17,8 +16,9 @@ from collector_server.shared.ffmpeg import FfmpegRunner
 from collector_server.shared.worker import LocalWorker
 from collector_server.shared.worker_files import LOCAL_FILES, Files
 
-from ..ai_proxy import CRF_RANGE, FPS_RANGE, HEIGHTS, ProxySettings, ai_proxy_file
-from ..detect_chunks import DEFAULT_CHUNK_SECONDS, DEFAULT_OVERLAP_SECONDS, MAX_CHUNK_SECONDS, merge_intervals, plan_chunks, shift_chunk_intervals
+from ..ai_detect_log import read_sections
+from ..ai_proxy import CRF_RANGE, FPS_RANGE, HEIGHTS, ProxyHeight, ProxySettings, ai_proxy_file
+from ..detect_chunks import DEFAULT_CHUNK_SECONDS, DEFAULT_OVERLAP_SECONDS, check_chunking, merge_intervals, plan_chunks, shift_chunk_intervals
 from ..pieces import Piece, PiecesData
 from ..stage_api import StageContext, StageError
 from . import cut_versions as versions
@@ -36,6 +36,9 @@ DEFAULT_RETRY = "Your answer could not be read. Answer again with only the JSON 
 DEFAULT_OUTPUT_LIMIT = "Your answer was cut off because it was too long. Answer again with fewer intervals, joining neighbouring ones, and only the JSON in the format from the instructions."
 DEFAULT_INVALID = "These timestamps were invalid: {{PROBLEMS}}. Answer again with every interval inside 0 and {{DURATION_SECONDS}} seconds, with end after start, and only the JSON in the format from the instructions."
 DEFAULT_VARIABLES = {"MAX_MODEL_SECTION_SECONDS": "30", "MAX_CLASS_CUT_SECONDS": "60"}
+
+
+SendMode = Literal["frames", "proxy"]
 
 
 class DetectSettings(CamelModel):
@@ -66,8 +69,8 @@ class DetectSettings(CamelModel):
     )
     use_stored_once: bool = Field(False, json_schema_extra={"hidden": True})  # set from the card for one run: choosing a version must not call the model, whatever Cut points says
     resend: list[str] = Field([], max_length=500, json_schema_extra={"hidden": True})  # set from the card: clips to send again once, or "*" for all of them
-    send_mode: Literal["frames", "proxy"] = Field("frames", title="Send", description="Frames: still frames sampled from the clip at Frames per second. Proxy: a low-resolution copy of the clip, sent as video.")
-    proxy_height: Literal[240, 360, 480, 720] = Field(720, title="Proxy height", description="Height in pixels of the proxy video. Used in proxy mode.")
+    send_mode: SendMode = Field("frames", title="Send", description="Frames: still frames sampled from the clip at Frames per second. Proxy: a low-resolution copy of the clip, sent as video.")
+    proxy_height: ProxyHeight = Field(720, title="Proxy height", description="Height in pixels of the proxy video. Used in proxy mode.")
     proxy_crf: int = Field(32, ge=CRF_RANGE[0], le=CRF_RANGE[1], title="Proxy CRF", description="Quality of the proxy video: lower is better and bigger. Used in proxy mode.")
     proxy_fps: float = Field(2.0, ge=FPS_RANGE[0], le=FPS_RANGE[1], title="Proxy frame rate", description="Frames a second in the proxy video. Used in proxy mode.")
     chunk_seconds: float = Field(DEFAULT_CHUNK_SECONDS, gt=0, title="Chunk length (seconds)", description="Longest part of a clip sent in one model call. At most 120 seconds.")
@@ -83,17 +86,13 @@ class DetectSettings(CamelModel):
             values.setdefault("cutPoints", "use_stored" if reuse else "always_send")
         return values
 
-    @field_validator("chunk_seconds")
-    @classmethod
-    def _chunk_not_too_long(cls, value: float) -> float:
-        if value > MAX_CHUNK_SECONDS:
-            raise ValueError(f"The chunk length is {value:g} seconds, above the most the model takes, {MAX_CHUNK_SECONDS:g}. Use {MAX_CHUNK_SECONDS:g} seconds or less")
-        return value
+    @property
+    def proxy_mode(self) -> bool:
+        return self.send_mode == "proxy"
 
     @model_validator(mode="after")
-    def _overlap_is_shorter_than_chunk(self) -> DetectSettings:
-        if self.chunk_overlap >= self.chunk_seconds:
-            raise ValueError(f"The chunk overlap ({self.chunk_overlap:g} s) must be shorter than the chunk length ({self.chunk_seconds:g} s)")
+    def _chunking_is_allowed(self) -> DetectSettings:
+        check_chunking(self.chunk_seconds, self.chunk_overlap)
         return self
 
     @field_validator("variables")
@@ -117,16 +116,24 @@ class VideoRefused(Exception):
     """OpenRouter rejected a video chunk for its length, size or resolution, so a shorter or lower one may be accepted."""
 
 
+class ModelCall:
+    """What the model calls of one clip share: the stage context, the settings and the OpenRouter key."""
+
+    def __init__(self, ctx: StageContext, settings: DetectSettings, key: str) -> None:
+        self.ctx, self.settings, self.key = ctx, settings, key
+
+
 class PieceCalls:
     """The model calls for one piece. Each chunk is one call, in frames or as proxy video. A video chunk the model rejects is
     cut shorter and sent at the next lower height. The chunks' intervals are shifted to clip seconds and merged over the whole piece,
     so cut points are never worked out per chunk. Every call is added to ctx.ai_calls, the records the AI detect log reads."""
 
     def __init__(self, piece: Piece, number: int, settings: DetectSettings, ctx: StageContext, key: str) -> None:
-        self.piece, self.number, self.settings, self.ctx, self.key = piece, number, settings, ctx, key
+        self.piece, self.number, self.settings, self.ctx = piece, number, settings, ctx
+        self.call = ModelCall(ctx, settings, key)
         self.name = os.path.basename(piece.clip)
         self.proxies: dict[int, str] = {}  # this piece's proxy file per height: encoded once each
-        self.sent = 0
+        self.calls_made = 0  # numbers each chunk's frame folder, so folders are not reused
 
     def run(self) -> list[tuple[float, float]]:
         found: list[tuple[float, float]] = []
@@ -137,9 +144,9 @@ class PieceCalls:
     def chunk(self, start: float, end: float, height: int, depth: int) -> list[tuple[float, float]]:
         """The intervals of one chunk in clip seconds. A rejected video is retried at the next lower height, cut shorter, at most MAX_VIDEO_RETRIES times."""
         try:
-            return self.send(start, end, height, depth)
+            return self.ask_chunk(start, end, height, depth)
         except VideoRefused as error:
-            if self.settings.send_mode != "proxy":
+            if not self.settings.proxy_mode:
                 raise StageError(str(error)) from error
             if depth == MAX_VIDEO_RETRIES:
                 raise StageError(f"{error}. It was retried {depth} times at lower heights and shorter chunks") from error
@@ -152,15 +159,15 @@ class PieceCalls:
                 found += self.chunk(start + part_start, start + part_end, lower, depth + 1)
             return found
 
-    def send(self, start: float, end: float, height: int, depth: int) -> list[tuple[float, float]]:
-        """One model call for a chunk, then its intervals in clip seconds."""
+    def ask_chunk(self, start: float, end: float, height: int, depth: int) -> list[tuple[float, float]]:
+        """One model call for a chunk, then its intervals in clip seconds. The prompt is made for this chunk alone."""
         settings, ctx, piece = self.settings, self.ctx, self.piece
         length = end - start
-        self.sent += 1
+        self.calls_made += 1
         values = clip_values(settings, self.name, length)  # the model sees only this chunk, so its length and times are the chunk's
         prompt = render(settings.prompt, values)
         source_start, source_end = piece.start + start, piece.start + end
-        if settings.send_mode == "proxy":
+        if settings.proxy_mode:
             proxy = self.proxy(height)
             with tempfile.TemporaryDirectory() as folder:
                 target = os.path.join(folder, "chunk.mp4")
@@ -171,7 +178,7 @@ class PieceCalls:
             detail = {"frames": None, "proxy": {"height": height, "crf": settings.proxy_crf, "fps": settings.proxy_fps}}
             what = f"a {length:g} s video chunk at {height} p"
         else:
-            frames_dir = os.path.join(ctx.work_dir, f"frames-{self.number}-{self.sent}")
+            frames_dir = os.path.join(ctx.work_dir, f"frames-{self.number}-{self.calls_made}")
             ctx.files.makedirs(frames_dir)
             frames = extract_frames(ctx, piece.model_copy(update={"start": source_start, "end": source_end}), frames_dir, settings.frames_per_second)
             content = first_content(prompt, frames, length, ctx.files)
@@ -183,9 +190,9 @@ class PieceCalls:
         ctx.ai_calls.append(record)
         ctx.log(f"Sending {what} of {self.name} to {ctx.ai_model}")
         try:
-            raw = ask_until_usable(ctx, settings, values, content, length, self.key, answers)
+            raw = ask_until_usable(self.call, values, content, length, answers)
         except ClipRefused:
-            record["error"] = "OpenRouter refused the frames (content safety screening)"
+            record["error"] = f"OpenRouter refused the {sent_what(settings)} (content safety screening)"
             raise
         except (VideoRefused, StageError) as error:
             record["error"] = str(error)
@@ -197,14 +204,14 @@ class PieceCalls:
     def proxy(self, height: int) -> str:
         """The kept proxy of this piece's clip at this height. It is encoded once per height, and read from the cache after that."""
         if height not in self.proxies:
-            if self.ctx.proxies is None:
+            ai = self.ctx.ai_proxies
+            if ai is None:
                 raise StageError("The AI proxy cache is not set up, so proxy mode cannot run")
             try:
                 fingerprint = f"{self.ctx.files.size(self.piece.clip)}|{self.ctx.files.mtime(self.piece.clip)}"
             except OSError as error:
                 raise StageError(f"Cannot read {self.name} to make its proxy") from error
-            worker = self.ctx.proxy_worker if self.ctx.proxy_worker is not None else LocalWorker()
-            self.proxies[height] = ai_proxy_file(self.ctx.proxies, worker=worker, batch_id=self.ctx.batch_id, source=self.piece.clip, fingerprint=fingerprint,
+            self.proxies[height] = ai_proxy_file(ai.cache, worker=ai.worker, batch_id=ai.batch_id, source=self.piece.clip, fingerprint=fingerprint,
                                                  settings=ProxySettings(height=height, crf=self.settings.proxy_crf, fps=self.settings.proxy_fps))
         return self.proxies[height]
 
@@ -222,7 +229,7 @@ class DetectAction:
         if not key:
             raise StageError("Add your OpenRouter key in Settings to use Detect action")
         check_variables(settings)
-        if settings.send_mode == "proxy":
+        if settings.proxy_mode:
             check_video_input(ctx, key)  # before any clip is encoded
         found: list[Piece] = []
         report: list[dict] = []
@@ -260,7 +267,7 @@ class DetectAction:
             raw = PieceCalls(piece, number, settings, ctx, key).run()
         except ClipRefused:
             # not stored, so the next run asks again
-            ctx.log(f"Skipped {name}: OpenRouter refused its frames (content safety screening)")
+            ctx.log(f"Skipped {name}: OpenRouter refused its {sent_what(settings)} (content safety screening)")
             return [], {}
         if root and clip:
             made = versions.add(root, clip, ctx.ai_model, settings.prompt, raw)
@@ -292,6 +299,11 @@ def clip_key(piece: Piece, files: Files = LOCAL_FILES, worker: str = "") -> str 
     return versions.key_for(piece.clip, size, mtime, piece.start, piece.end or piece.clip_duration, worker)
 
 
+def sent_what(settings: DetectSettings) -> str:
+    """What the model is sent for a chunk, for messages: the frames, or the video."""
+    return "video" if settings.proxy_mode else "frames"
+
+
 def check_variables(settings: DetectSettings) -> None:
     """Refuses a prompt that names a variable nobody defined, before any clip is sent."""
     known = set(BUILT_IN) | set(settings.variables)
@@ -320,7 +332,7 @@ def clip_values(settings: DetectSettings, name: str, duration: float) -> dict[st
 
 def media_note(settings: DetectSettings) -> str:
     """How the model is sent the clip, for the sentence in the prompt that says what the timing of the media is."""
-    if settings.send_mode == "proxy":
+    if settings.proxy_mode:
         return "the video is a lower-quality copy with the same duration and playback speed as the source"
     return f"the frames are sampled from the source at {settings.frames_per_second:g} per second"
 
@@ -360,17 +372,16 @@ def first_content(prompt: str, frames: list[str], length: float, files: Files = 
     return content
 
 
-def ask_until_usable(ctx: StageContext, settings: DetectSettings, values: dict[str, str], first: list[dict[str, Any]], length: float, key: str,
-                     answers: list[dict] | None = None) -> list[tuple[float, float]]:
+def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[str, Any]], length: float, answers: list[dict]) -> list[tuple[float, float]]:
     """Asks the model, then asks again in the same conversation while its answer is cut off, unreadable or has bad times.
-    Each answer's text and why it stopped is added to answers when that list is given."""
+    Each answer's text and why it stopped is added to answers."""
+    ctx, settings, key = call.ctx, call.settings, call.key
     messages: list[dict[str, Any]] = [{"role": "user", "content": first}]
     retries = 0
     while True:
         sent_at = time.monotonic()
         text, finish = send(ctx.ai_model, messages, key)
-        if answers is not None:
-            answers.append({"text": text, "finish": finish})
+        answers.append({"text": text, "finish": finish})
         ctx.log(f"Answer from {ctx.ai_model} after {time.monotonic() - sent_at:.0f} s: {len(text)} characters, stopped because {finish}")
         messages.append({"role": "assistant", "content": text})
         parts: list[tuple[float, float]] = []
@@ -394,17 +405,6 @@ def ask_until_usable(ctx: StageContext, settings: DetectSettings, values: dict[s
         messages.append({"role": "user", "content": follow})
 
 
-AI_DETECT_FIELDS = ("model", "mode", "chunk_start", "chunk_end", "overlap", "attempt", "frames", "proxy", "intervals", "error")
-
-
-def ai_detect_entry(call: dict) -> str:
-    """One AI detect log entry as JSON text: the model call's details, each raw answer with its parsed sections, and its intervals.
-    The call record holds neither the API key nor the prompt, so neither can be written."""
-    body = {name: call[name] for name in AI_DETECT_FIELDS}
-    body["responses"] = [{"text": answer["text"], "finish": answer["finish"], "sections": read_sections(answer["text"])} for answer in call["answers"]]
-    return json.dumps(body)
-
-
 def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str]:
     """The model's answer text and why it stopped ("length" when it ran out of room)."""
     try:
@@ -415,21 +415,6 @@ def send(model: str, messages: list[dict[str, Any]], key: str) -> tuple[str, str
         raise VideoRefused(str(error)) from error
     except openrouter.OpenRouterError as error:
         raise StageError(str(error)) from error
-
-
-def read_sections(text: str) -> list[Any] | None:
-    """The list of intervals in the answer's JSON, or None when there is no readable list."""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if not match:
-        return None
-    try:
-        data = json.loads(match.group(0))
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    items = data.get("sections", data.get("actions"))
-    return items if isinstance(items, list) else None
 
 
 def check_sections(items: list[Any], length: float) -> tuple[list[tuple[float, float]], list[str]]:
@@ -451,12 +436,6 @@ def check_sections(items: list[Any], length: float) -> tuple[list[tuple[float, f
     return parts, problems
 
 
-def parse_actions(text: str, length: float) -> list[tuple[float, float]]:
-    """The usable intervals from an answer. Bad or empty answers give no parts."""
-    items = read_sections(text)
-    return [] if items is None else check_sections(items, length)[0]
-
-
 def tidy_parts(parts: list[tuple[float, float]], length: float, padding_before: float, padding_after: float, merge_gap: float, min_action: float) -> list[tuple[float, float]]:
     """Pad each part, join parts that are close, and drop the short ones. Never goes outside [0, length]."""
     inside = [(max(0.0, start), min(length, end)) for start, end in parts]  # a saved result may be out of range
@@ -470,20 +449,6 @@ def tidy_parts(parts: list[tuple[float, float]], length: float, padding_before: 
     return [(start, end) for start, end in merged if end - start >= max(min_action, 0.001)]
 
 
-def fill_prompt(prompt: str, source_name: str, duration: float, padding: float) -> str:
-    """The prompt with this clip's name, length and the limits the editor applies filled in."""
-    values = {
-        "SOURCE_NAME": source_name,
-        "DURATION_SECONDS": f"{duration:.1f}",
-        "MAX_MODEL_SECTION_SECONDS": f"{MAX_MODEL_SECTION_SECONDS:g}",
-        "MAX_CUT_CONTEXT_SECONDS": f"{padding:g}",
-        "MAX_CLASS_CUT_SECONDS": f"{MAX_CLASS_CUT_SECONDS:g}",
-    }
-    for name, value in values.items():
-        prompt = prompt.replace("{{" + name + "}}", value)
-    return prompt
-
-
 def cut_chunk(proxy: str, start: float, length: float, target: str) -> None:
     """Cuts a chunk out of the proxy by time. It is re-encoded so the cut is exact, not moved to a key frame. The proxy is kept on this computer."""
     FfmpegRunner(LocalWorker(), lambda line: None).run(["-i", f"file:{proxy}", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-an",
@@ -495,7 +460,6 @@ def extract_frames(ctx: StageContext, piece: Piece, frames_dir: str, fps: float)
     pattern = os.path.join(frames_dir, "frame-%04d.jpg")
     ctx.ffmpeg.run(["-ss", str(piece.start), "-t", str(piece.length), "-i", f"file:{piece.clip}", "-vf", f"fps={fps},scale=-2:360", "-q:v", "6", pattern])
     return [os.path.join(frames_dir, name) for name in ctx.files.listdir(frames_dir) if fnmatch.fnmatch(name, "frame-*.jpg")]
-
 
 
 STAGE = DetectAction()

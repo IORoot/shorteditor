@@ -27,7 +27,8 @@ from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext
 from .stage_details import describe
 from .start_points import fingerprint, nas_copy_saved, output_problem, recorded_choices
 from .stages import cut_versions
-from .stages.detect_action import ai_detect_entry
+from .ai_detect_log import ai_detect_entry
+from .ai_proxy import AiProxies
 from .stages.postiz_export import cut_of
 from .worker_store import ANY, LOCAL_ID
 from .validation import build_settings, validate_pipeline
@@ -295,7 +296,7 @@ class PassRunner:
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10], "part": str(claimed.part_number or 1), "parts": str(claimed.part_count or 1)},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number, first_card_id=claimed.split_of,
-                             proxies=self._proxies, batch_id=batch.id, proxy_worker=worker if worker_side else LocalWorker())
+                             ai_proxies=None if self._proxies is None else AiProxies(self._proxies, batch.id, worker if worker_side else LocalWorker()))
             if process:  # the final video is copied back to the NAS, then the worker's copies are removed
                 copier = lambda found: self._copy_back(batch, claimed, found, worker, pipeline)  # noqa: E731
             else:

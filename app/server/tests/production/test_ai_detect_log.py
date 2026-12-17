@@ -5,6 +5,7 @@ import pytest
 from collector_server.production.pieces import Piece, PiecesData
 from collector_server.production.registry import StageRegistry
 from collector_server.production.stage_api import StageError
+from collector_server.production import ai_detect_log
 from collector_server.production.stages import detect_action as stage
 from tests.production.helpers import FakeStage
 from tests.production.test_api import api  # noqa: F401 - the API fixture, for the read-back test
@@ -30,7 +31,7 @@ def frames_call(**overrides):
 
 
 def entry(call):
-    return json.loads(stage.ai_detect_entry(call))
+    return json.loads(ai_detect_log.ai_detect_entry(call))
 
 
 def test_a_frames_entry_holds_the_call_details_and_the_answer():
@@ -59,7 +60,7 @@ def test_the_key_and_the_prompt_are_never_written(monkeypatch, tmp_path):
     ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key=KEY)
     settings = stage.DetectSettings(prompt=PROMPT + " {{SOURCE_NAME}}", padding_before=0, padding_after=0)
     stage.DetectAction().run(PiecesData(items=[Piece(clip=str(clip), clip_duration=60)]), settings, ctx)
-    texts = [stage.ai_detect_entry(call) for call in ctx.ai_calls]
+    texts = [ai_detect_log.ai_detect_entry(call) for call in ctx.ai_calls]
     assert texts and all(KEY not in text and PROMPT not in text for text in texts)
 
 

@@ -11,16 +11,21 @@ MAX_CHUNK_SECONDS = 120.0
 DEFAULT_OVERLAP_SECONDS = 5.0
 
 
+def check_chunking(chunk_length: float, overlap: float) -> None:
+    """The one rule for chunk length and overlap: the length is at most MAX_CHUNK_SECONDS, and the overlap is shorter than it. Raises ValueError with the reason."""
+    if chunk_length > MAX_CHUNK_SECONDS:
+        raise ValueError(f"The chunk length is {chunk_length:g} seconds, above the most the model takes, {MAX_CHUNK_SECONDS:g}. Use {MAX_CHUNK_SECONDS:g} seconds or less")
+    if overlap >= chunk_length:
+        raise ValueError(f"The chunk overlap ({overlap:g} s) must be shorter than the chunk length ({chunk_length:g} s)")
+
+
 def plan_chunks(
     piece_length: float,
     chunk_length: float = DEFAULT_CHUNK_SECONDS,
     overlap: float = DEFAULT_OVERLAP_SECONDS,
 ) -> list[tuple[float, float]]:
     """Return (start, end) chunks in clip seconds covering the whole piece."""
-    if chunk_length > MAX_CHUNK_SECONDS:
-        raise ValueError(f"chunk length {chunk_length} s is above the maximum of {MAX_CHUNK_SECONDS:g} s")
-    if chunk_length <= overlap:
-        raise ValueError(f"chunk length {chunk_length} s must be longer than the overlap {overlap} s")
+    check_chunking(chunk_length, overlap)
     if piece_length <= chunk_length:
         return [(0.0, float(piece_length))]
     step = chunk_length - overlap

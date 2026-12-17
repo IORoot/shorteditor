@@ -7,6 +7,7 @@ import posixpath
 import shutil
 import uuid
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from collector_server.shared.errors import InvalidInputError
 from collector_server.shared.ffmpeg import FfmpegError
@@ -14,12 +15,22 @@ from collector_server.shared.worker import LocalWorker, Worker
 from .proxy_cache import AI_PROXY, ProxyCache
 from .worker_preview import proxy_recipe, take_file_on_worker
 
-HEIGHTS = (240, 360, 480, 720)
+ProxyHeight = Literal[240, 360, 480, 720]
+HEIGHTS: tuple[int, ...] = get_args(ProxyHeight)
 CRF_RANGE = (18, 40)
 FPS_RANGE = (1, 2)  # the model samples at 2 fps for 720p and below, so a higher rate only adds file size
 DEFAULT_HEIGHT, DEFAULT_CRF, DEFAULT_FPS = 720, 32, 2.0
 SCRATCH_FOLDER = "/tmp"  # where the encode is written, on the worker or this computer, until it is read back
 _LINE_LIMIT = 500
+
+
+@dataclass(frozen=True)
+class AiProxies:
+    """Where a card's AI proxies go: the cache they are kept in, the batch the card belongs to, and the worker that encodes the clip."""
+
+    cache: ProxyCache
+    batch_id: int
+    worker: Worker
 
 
 @dataclass(frozen=True)

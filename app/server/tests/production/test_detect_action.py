@@ -14,14 +14,19 @@ def text_only_first_message(monkeypatch):
     monkeypatch.setattr(stage, "first_content", lambda prompt, frames, length, files=None: [{"type": "text", "text": prompt}])
 
 
+def parse_actions(text, length):
+    """The usable intervals of an answer: what the stage keeps from it."""
+    return stage.check_sections(stage.read_sections(text) or [], length)[0]
+
+
 def ctx_for(tmp_path, cache=None, key=None):
     return StageContext(str(tmp_path), str(tmp_path), str(tmp_path), None, lambda line: None, cache_root=cache, ai_key=key)
 
 
 def test_only_real_actions_inside_the_clip_are_kept():
     text = 'Sure: {"actions": [{"start": 1, "end": 4}, {"start": -2, "end": 99}, {"start": "x"}, {"start": 6, "end": 6}]}'
-    assert stage.parse_actions(text, 10) == [(1.0, 4.0), (0.0, 10.0)]
-    assert stage.parse_actions("no json here", 10) == []
+    assert parse_actions(text, 10) == [(1.0, 4.0), (0.0, 10.0)]
+    assert parse_actions("no json here", 10) == []
 
 
 def test_padding_merging_and_short_drops_stay_inside_the_clip():
@@ -192,7 +197,7 @@ def test_at_most_ten_versions_are_kept_and_a_chosen_one_is_never_dropped(monkeyp
 
 @pytest.mark.full
 def test_the_sections_answer_is_read_and_variables_are_filled():
-    assert stage.parse_actions('{"sections": [{"start": 1.0, "end": 4.0, "action": "vault attempt"}]}', 10) == [(1.0, 4.0)]
+    assert parse_actions('{"sections": [{"start": 1.0, "end": 4.0, "action": "vault attempt"}]}', 10) == [(1.0, 4.0)]
     values = {"SOURCE_NAME": "a.mov", "DURATION_SECONDS": "12.3", "MAX_CUT_CONTEXT_SECONDS": "0.25", "MAX_CLASS_CUT_SECONDS": "60"}
     assert stage.render("{{SOURCE_NAME}} {{DURATION_SECONDS}} {{MAX_CUT_CONTEXT_SECONDS}} {{MAX_CLASS_CUT_SECONDS}}", values) == "a.mov 12.3 0.25 60"
 
@@ -231,7 +236,7 @@ def test_an_unreadable_answer_is_asked_again_with_the_retry_prompt(monkeypatch, 
 
     monkeypatch.setattr(stage, "send", fake_send)
     settings = stage.DetectSettings(retry_prompt="Try again, JSON only.")
-    raw = stage.ask_until_usable(ctx_for(tmp_path, key="k"), settings, {}, [{"type": "text", "text": "go"}], 10, "k")
+    raw = stage.ask_until_usable(stage.ModelCall(ctx_for(tmp_path, key="k"), settings, "k"), {}, [{"type": "text", "text": "go"}], 10, [])
     assert raw == [(1.0, 3.0)]
     assert sent[1][-1] == {"role": "user", "content": "Try again, JSON only."}
 
@@ -242,7 +247,7 @@ def test_a_cut_off_answer_gets_the_output_limit_prompt(monkeypatch, tmp_path):
     sent = []
     monkeypatch.setattr(stage, "send", lambda model, messages, key: sent.append(list(messages)) or next(answers))
     settings = stage.DetectSettings(output_limit_retry_prompt="Shorter please.")
-    assert stage.ask_until_usable(ctx_for(tmp_path, key="k"), settings, {}, [{"type": "text", "text": "go"}], 10, "k") == [(1.0, 2.0)]
+    assert stage.ask_until_usable(stage.ModelCall(ctx_for(tmp_path, key="k"), settings, "k"), {}, [{"type": "text", "text": "go"}], 10, []) == [(1.0, 2.0)]
     assert sent[1][-1]["content"] == "Shorter please."
 
 
@@ -252,7 +257,7 @@ def test_invalid_timestamps_are_named_in_the_invalid_timestamp_prompt(monkeypatc
     sent = []
     monkeypatch.setattr(stage, "send", lambda model, messages, key: sent.append(list(messages)) or next(answers))
     settings = stage.DetectSettings(invalid_timestamp_prompt="Bad: {{PROBLEMS}} within {{DURATION_SECONDS}}.")
-    assert stage.ask_until_usable(ctx_for(tmp_path, key="k"), settings, {"DURATION_SECONDS": "10.0"}, [{"type": "text", "text": "go"}], 10, "k") == [(1.0, 3.0)]
+    assert stage.ask_until_usable(stage.ModelCall(ctx_for(tmp_path, key="k"), settings, "k"), {"DURATION_SECONDS": "10.0"}, [{"type": "text", "text": "go"}], 10, []) == [(1.0, 3.0)]
     assert sent[1][-1]["content"] == "Bad: 6 to 2 ends before it starts within 10.0."
 
 
@@ -307,7 +312,7 @@ def test_the_time_the_model_took_to_answer_is_logged(monkeypatch, tmp_path):
     monkeypatch.setattr(stage, "send", lambda *args: ('{"sections": []}', "stop"))
     logs = []
     ctx = StageContext(str(tmp_path), str(tmp_path), str(tmp_path), None, logs.append, cache_root=None, ai_key="k", ai_model="m/one")
-    stage.ask_until_usable(ctx, stage.DetectSettings(), {}, [{"type": "text", "text": "go"}], 10, "k")
+    stage.ask_until_usable(stage.ModelCall(ctx, stage.DetectSettings(), "k"), {}, [{"type": "text", "text": "go"}], 10, [])
     assert any(line.startswith("Answer from m/one after 0 s") and "stopped because stop" in line for line in logs)
 
 
@@ -317,14 +322,14 @@ import io  # noqa: E402
 import json  # noqa: E402
 import urllib.error  # noqa: E402
 
+from collector_server.production.ai_proxy import AiProxies  # noqa: E402
 from collector_server.production.proxy_cache import ProxyCache  # noqa: E402
 from collector_server.shared.openrouter import Check, ConnectionCheck  # noqa: E402
 
 
 def proxy_ctx(tmp_path):
     ctx = ctx_for(tmp_path, cache=str(tmp_path / "cache"), key="k")
-    ctx.proxies = ProxyCache(str(tmp_path / "proxies"))
-    ctx.batch_id = 1
+    ctx.ai_proxies = AiProxies(ProxyCache(str(tmp_path / "proxies")), 1, LocalWorker())
     return ctx
 
 
@@ -500,3 +505,13 @@ def test_a_custom_prompt_can_say_how_each_mode_sends_the_clip():
     proxy = stage.render("{{MEDIA_NOTE}}", stage.clip_values(stage.DetectSettings(send_mode="proxy"), "a.mp4", 20))
     assert frames == "the frames are sampled from the source at 1 per second"
     assert proxy == "the video is a lower-quality copy with the same duration and playback speed as the source"
+
+
+def test_a_video_chunk_openrouter_refuses_is_logged_as_video(monkeypatch, tmp_path):
+    video_connection(monkeypatch)
+    Proxies(monkeypatch, tmp_path)
+    Replies(monkeypatch, [stage.ClipRefused()])
+    ctx = proxy_ctx(tmp_path)
+    with pytest.raises(StageError):
+        stage.DetectAction().run(long_clip(tmp_path, 60), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), ctx)
+    assert "video" in ctx.ai_calls[0]["error"] and "frames" not in ctx.ai_calls[0]["error"]
