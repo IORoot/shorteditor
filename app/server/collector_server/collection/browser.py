@@ -32,6 +32,10 @@ class FolderBrowser:
         parent = os.path.dirname(target)
         return BrowseResult(path=target, parent=parent if parent != target else None, entries=entries)
 
+    def root(self) -> str:
+        """The folder the picker opens on when it is given no path."""
+        return self._resolve(None)
+
     def _resolve(self, path: str | None) -> str:
         if path:
             expanded = os.path.expanduser(path)

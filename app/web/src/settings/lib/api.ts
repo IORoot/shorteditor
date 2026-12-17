@@ -3,6 +3,11 @@ import type { BrowseResult } from '../../shared/lib/types';
 
 const BASE = '/api/settings';
 
+/** The URL that streams a video the AI test modal picked from the NAS. The server serves only videos inside its allowed folders. */
+export function aiTestVideoUrl(path: string): string {
+  return `/api/production/ai-tests/video?path=${encodeURIComponent(path)}`;
+}
+
 export interface AiKeyState {
   keySet: boolean;
   keyHint: string | null;

@@ -6,7 +6,7 @@ import { FormField } from '../shared/components/ui/FormField';
 import { SelectField } from '../shared/components/ui/SelectField';
 import { AiTestPreview } from './AiTestPreview';
 import { AiTestTimeline, type TimelineRow } from './AiTestTimeline';
-import type { AiTestCall, AiTestRequest, AiTestResult, AiTestSettings, SettingsApi } from './lib/api';
+import { type AiTestCall, type AiTestRequest, type AiTestResult, type AiTestSettings, aiTestVideoUrl, type SettingsApi } from './lib/api';
 
 export interface AiTestModalProps {
   api: Pick<SettingsApi, 'browseVideos' | 'aiTestRun' | 'detectDefaults'>;
@@ -343,7 +343,7 @@ export function AiTestModal({ api, model, onClose }: AiTestModalProps) {
 
             <div className="flex flex-col gap-4">
               <h2 className="text-small font-semibold">Timeline</h2>
-              <AiTestPreview src={null} seek={seek} />
+              <AiTestPreview src={video ? aiTestVideoUrl(video) : null} seek={seek} />
               {runs.length === 0 ? <p className="text-small text-text-3">No runs yet.</p> : null}
               {selectedRuns.length > 0 ? (
                 <section aria-label="Comparison" className="flex flex-col gap-2 rounded-2xl border border-line p-4">
