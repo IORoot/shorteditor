@@ -9,6 +9,7 @@ function api(over: Record<string, unknown> = {}) {
     aiKey: vi.fn().mockResolvedValue({ keySet: true, keyHint: '...1234', model: DEFAULT }),
     saveAiKey: vi.fn().mockResolvedValue({ keySet: true, keyHint: '...1234', model: DEFAULT }),
     saveAiModel: vi.fn().mockResolvedValue({ keySet: true, keyHint: '...1234', model: 'openai/gpt-6.2-astra' }),
+    testAi: vi.fn().mockResolvedValue({ keyAccepted: { passed: true, error: null }, modelExists: { passed: true, error: null }, inputTypes: ['text', 'image', 'video'] }),
     postiz: vi.fn().mockResolvedValue({ url: null, localUrl: null, keySet: false, keyHint: null }),
     savePostiz: vi.fn().mockResolvedValue({ url: 'https://postiz.example/api', localUrl: null, keySet: true, keyHint: '...9876' }),
     testPostiz: vi.fn().mockResolvedValue({ channels: [{ id: 'c1', name: 'London Parkour', identifier: 'instagram' }], folders: 4 }),
@@ -60,6 +61,46 @@ describe('SettingsPage', () => {
     fireEvent.change(await screen.findByLabelText('Model'), { target: { value: DEFAULT } });
     fireEvent.click(screen.getByRole('button', { name: 'Save model' }));
     await waitFor(() => expect(a.saveAiModel).toHaveBeenCalledWith(''));
+  });
+
+  describe('AI test connection', () => {
+    it('shows the key, the model and the input types, one per line', async () => {
+      const a = api();
+      render(<SettingsPage api={a} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Test AI connection' }));
+      expect(await screen.findByText('Key accepted')).toBeInTheDocument();
+      expect(screen.getByText('Model found')).toBeInTheDocument();
+      expect(screen.getByText('Input types: text, image, video')).toBeInTheDocument();
+      expect(a.testAi).toHaveBeenCalledTimes(1);
+    });
+
+    it('says not reported when the model lists no input types', async () => {
+      const a = api({ testAi: vi.fn().mockResolvedValue({ keyAccepted: { passed: true, error: null }, modelExists: { passed: true, error: null }, inputTypes: [] }) });
+      render(<SettingsPage api={a} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Test AI connection' }));
+      expect(await screen.findByText('Input types: not reported')).toBeInTheDocument();
+    });
+
+    it('shows the error text from the route for a refused key and an unknown model', async () => {
+      const a = api({
+        testAi: vi.fn().mockResolvedValue({
+          keyAccepted: { passed: false, error: 'OpenRouter did not accept the key: Invalid API key' },
+          modelExists: { passed: false, error: 'OpenRouter does not know the model nvidia/nemotron-3.5-super-vl. Check the model in Settings' },
+          inputTypes: [],
+        }),
+      });
+      render(<SettingsPage api={a} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Test AI connection' }));
+      expect(await screen.findByText('OpenRouter did not accept the key: Invalid API key')).toBeInTheDocument();
+      expect(screen.getByText('OpenRouter does not know the model nvidia/nemotron-3.5-super-vl. Check the model in Settings')).toBeInTheDocument();
+    });
+
+    it('shows the error text when the request itself fails', async () => {
+      const a = api({ testAi: vi.fn().mockRejectedValue(new Error('Backend unreachable')) });
+      render(<SettingsPage api={a} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Test AI connection' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Backend unreachable');
+    });
   });
 
   describe('Post-iz', () => {

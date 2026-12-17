@@ -142,8 +142,8 @@ export class ProductionApi extends HttpClient {
     return this.request<{ batch: Batch; passes: Pass[] }>(`${BASE}/batches/${batchId}`);
   }
 
-  /** The log of a pass: the pipeline's stage lines or the ffmpeg output, each with its time. */
-  passLog(passId: number, kind: 'pipeline' | 'ffmpeg'): Promise<LogLines> {
+  /** The log of a pass: the pipeline's stage lines, the ffmpeg output, or one JSON entry per AI detect model call. Each has its time. */
+  passLog(passId: number, kind: 'pipeline' | 'ffmpeg' | 'ai_detect'): Promise<LogLines> {
     return this.request<LogLines>(`${BASE}/passes/${passId}/logs?kind=${kind}`);
   }
 
