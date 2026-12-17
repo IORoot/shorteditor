@@ -138,3 +138,23 @@ def test_existing_databases_are_migrated_with_new_columns(tmp_path):
     row = db.query("SELECT * FROM collectors")[0]
     assert row["group_by"] == "day" and row["output_folder"] == "" and row["name"] == "Old"
     db.close()
+
+
+def test_browse_videos_mode_lists_mov_and_mp4_files_beside_folders(client, tmp_path):
+    (tmp_path / "Day One").mkdir()
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    (tmp_path / "B.MOV").write_bytes(b"x")
+    (tmp_path / "notes.txt").write_bytes(b"x")
+    (tmp_path / "clip.mkv").write_bytes(b"x")
+    (tmp_path / ".hidden.mp4").write_bytes(b"x")
+    body = client.get("/api/fs/browse", params={"mode": "videos"}).json()
+    assert body["path"] == str(tmp_path)
+    assert [(e["name"], e["isFile"]) for e in body["entries"]] == [("clips", False), ("Day One", False), ("a.mp4", True), ("B.MOV", True)]
+    assert body["entries"][2]["path"] == str(tmp_path / "a.mp4")
+
+
+def test_browse_default_mode_still_lists_only_folders(client, tmp_path):
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    body = client.get("/api/fs/browse").json()
+    assert [e["name"] for e in body["entries"]] == ["clips"]
+    assert client.get("/api/fs/browse", params={"mode": "nope"}).status_code == 422

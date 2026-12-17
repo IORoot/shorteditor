@@ -12,6 +12,8 @@ from fastapi import APIRouter
 from collector_server.shared.database import Database
 from collector_server.shared.pipeline import PipelineSource
 
+from .ai_preview import VideoFolderAllowance, preview_roots
+from .ai_test_run import AiTestRunner
 from .api import build_router
 from .builtin import build_registry
 from .catalog import StageLibrary
@@ -101,7 +103,8 @@ def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Calla
 
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, proxies: ProxyCache | None = None, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
-                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[str], str | None] = lambda worker_id: None) -> Production:
+                     postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[str], str | None] = lambda worker_id: None,
+                     browse_root: Callable[[], str] = lambda: "") -> Production:
     """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     final_root = final_root_for(data_dir or os.path.dirname(os.path.abspath(default_output_root)))  # the NAS data folder
@@ -123,6 +126,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
 
     prepare()
     watcher = BatchWatcher(service, batches, passes, time.time)
-    router = build_router(service, watcher.check)
+    allowance = VideoFolderAllowance()  # the folders the picker has chosen a video from; shared by the picker route and the preview route
+    router = build_router(service, watcher.check, AiTestRunner(ai_key, proxies), video_roots=lambda: preview_roots(batches.list(), browse_root()), allowance=allowance)
     router.include_router(build_worker_router(store, checker, service.worker_removed))
     return Production(router, queue, watcher, prepare, posted_count=service.posted_count, forget_posted=service.forget_posted)

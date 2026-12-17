@@ -5,13 +5,14 @@ import { FormField } from '../shared/components/ui/FormField';
 import { SectionCard } from '../shared/components/ui/SectionCard';
 import { type WorkersApi, workersApi } from '../shared/lib/workersApi';
 import { type AiCheck, type AiConnection, type AiKeyState, type SettingsApi } from './lib/api';
+import { AiTestModal } from './AiTestModal';
 import { BackupSection } from './BackupSection';
 import { PostizSection } from './PostizSection';
 import { VersionSection } from './VersionSection';
 import { WorkersSection } from './WorkersSection';
 
 export interface SettingsPageProps {
-  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'testAi' | 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey' | 'version'>;
+  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'testAi' | 'browseVideos' | 'allowVideoFolder' | 'aiTestRun' | 'detectDefaults' | 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey' | 'version'>;
   /** The Workers API. Defaults to the app's own. */
   workers?: Pick<WorkersApi, 'list' | 'add' | 'update' | 'reorder' | 'removeWorker' | 'check'>;
 }
@@ -31,6 +32,7 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
   const [busy, setBusy] = useState(false);
   const [removingKey, setRemovingKey] = useState(false);
   const [aiTest, setAiTest] = useState<AiConnection | null>(null);
+  const [testingModel, setTestingModel] = useState(false);
 
   useEffect(() => {
     api
@@ -103,6 +105,7 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
           <div className="flex flex-col gap-2">
             <div className="flex gap-2">
               <Button disabled={busy} onClick={() => void runAiTest()}>Test AI connection</Button>
+              <Button disabled={busy || state === null} onClick={() => setTestingModel(true)}>Test model</Button>
             </div>
             {aiTest ? (
               <div className="flex flex-col gap-1 text-small">
@@ -115,6 +118,7 @@ export function SettingsPage({ api, workers = workersApi }: SettingsPageProps) {
           {error ? <p role="alert" className="text-small text-bad">{error}</p> : null}
         </div>
       </SectionCard>
+      {testingModel && state ? <AiTestModal api={api} model={state.model} onClose={() => setTestingModel(false)} /> : null}
       <WorkersSection workers={workers} keys={api} />
       <PostizSection api={api} />
       <BackupSection api={api} />

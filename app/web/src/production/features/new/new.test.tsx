@@ -8,7 +8,7 @@ const defaults = { outputRoot: '/Volumes/Edit/production_output', workers: [{ id
 const browse = vi.fn(async (path?: string) =>
   path === '/clips/coach'
     ? { path: '/clips/coach', parent: '/clips', entries: [] }
-    : { path: '/clips', parent: '/', entries: [{ name: 'coach', path: '/clips/coach' }] },
+    : { path: '/clips', parent: '/', entries: [{ name: 'coach', path: '/clips/coach', isFile: false }] },
 );
 
 const preview = {

@@ -8,14 +8,17 @@ from fastapi.responses import FileResponse, Response
 
 from collector_server.shared.handoff import StageHandoff
 
-from .models import BatchMove, MovePlanResult, WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain, TimelineOpened
-from collector_server.shared.errors import guarded
+from .models import VideoFolder, BatchMove, MovePlanResult, WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain, TimelineOpened
+from collector_server.shared.errors import InvalidInputError, guarded
 from collector_server.shared.worker import WorkerUnreachable
 
+from .ai_preview import FolderMissing, FolderRefused, PreviewMissing, PreviewRefused, VideoFolderAllowance, preview_path
+from .ai_test_run import AiTestRequest, AiTestResult, AiTestRunner
 from .batch_watch import WatchCheck
 from .move_files import MoveError
 from .picture_cache import PLACEHOLDER, PLACEHOLDER_MEDIA_TYPE, WORKER_UNREACHABLE_PLACEHOLDER
 from .service import ProductionService
+from .stage_api import StageError
 
 
 T = TypeVar("T")
@@ -54,8 +57,39 @@ def _moving(call: Callable[[], T]) -> T:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None) -> APIRouter:
+def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None, ai_tests: AiTestRunner | None = None,
+                 video_roots: Callable[[], list[str]] | None = None, allowance: VideoFolderAllowance | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/production")
+    allowed = allowance or VideoFolderAllowance()
+
+    @router.post("/ai-tests/allow")
+    def allow_video_folder(request: VideoFolder) -> dict[str, str]:
+        """Records the folder of a video the user picked, so the preview may serve its videos. Only folders that exist are recorded."""
+        try:
+            return {"folder": allowed.allow(request.folder)}
+        except FolderRefused as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except FolderMissing as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @router.get("/ai-tests/video")
+    def ai_test_video(path: Annotated[str, Query(min_length=1, max_length=4096)]) -> FileResponse:
+        """A video for the AI test preview. Served with Range support, so the browser can seek. Refused outside the allowed folders."""
+        try:
+            real = preview_path(path, [*(video_roots or (lambda: []))(), *allowed.folders()])
+        except PreviewRefused as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except PreviewMissing as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return FileResponse(real, media_type="video/quicktime" if real.lower().endswith(".mov") else "video/mp4")
+
+    if ai_tests is not None:
+        @router.post("/ai-tests", response_model=AiTestResult)
+        def run_ai_test(request: AiTestRequest) -> AiTestResult:
+            try:
+                return ai_tests.run(request)
+            except (InvalidInputError, StageError) as error:  # refused before any model call: a bad video path or an unknown variable
+                raise HTTPException(status_code=422, detail=str(error)) from error
 
     @router.get("/defaults", response_model=Defaults)
     def defaults() -> Defaults:

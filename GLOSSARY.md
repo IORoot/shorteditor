@@ -71,3 +71,11 @@
 **AI detect log**: the Logs tab that lists one JSON entry per model call a Detect action stage makes, with its settings, raw answers, intervals and any error. It never holds the API key or the prompt.
 
 **Test connection**: the button in the AI settings that checks the saved key and model ID with two read-only requests to OpenRouter. It sends no frames or video.
+
+**AI test modal**: the Settings dialog that tries the Detect action's settings and prompt on one video, before any pipeline uses them. Changes in it affect test runs only.
+
+**Test run**: one run of the Detect action from the AI test modal, on one whole video on this computer. It writes nothing to batches, cards or logs; its proxy files stay in the proxy cache. Not the same as a pipeline run.
+
+**Session log**: the list of test runs in the AI test modal, kept only while the modal is open. Not the same as the AI detect log.
+
+**Comparison row**: a timeline row in the AI test modal that draws a selected test run's clips over the others, so the runs can be compared on one axis.

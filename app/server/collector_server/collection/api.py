@@ -6,7 +6,7 @@ from collector_server.shared.errors import NotFoundError
 from collector_server.shared.worker_listing import WorkerFolderMissing
 
 from .browser import FolderBrowser
-from .models import ActiveRequest, BrowseResult, Collector, CollectorConfig, CollectorCreate, FilterPreviewResult, FolderPreview, FolderPreviewRequest, PlanResult, Run, ScheduleDraft
+from .models import ActiveRequest, BrowseMode, BrowseResult, Collector, CollectorConfig, CollectorCreate, FilterPreviewResult, FolderPreview, FolderPreviewRequest, PlanResult, Run, ScheduleDraft
 from .presenters import present_plan, present_run
 from .run_service import RunService
 from .service import CollectorService
@@ -109,9 +109,9 @@ def build_router(service: CollectorService, browser: FolderBrowser, runs: RunSer
             raise HTTPException(status_code=422, detail=str(error)) from error
 
     @router.get("/fs/browse", response_model=BrowseResult)
-    def browse(path: str | None = None) -> BrowseResult:
+    def browse(path: str | None = None, mode: BrowseMode = "folders") -> BrowseResult:
         try:
-            return browser.list(path)
+            return browser.list(path, mode)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except FileNotFoundError as error:

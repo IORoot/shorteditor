@@ -515,3 +515,7 @@ def test_a_video_chunk_openrouter_refuses_is_logged_as_video(monkeypatch, tmp_pa
     with pytest.raises(StageError):
         stage.DetectAction().run(long_clip(tmp_path, 60), stage.DetectSettings(send_mode="proxy", padding_before=0, padding_after=0), ctx)
     assert "video" in ctx.ai_calls[0]["error"] and "frames" not in ctx.ai_calls[0]["error"]
+
+def test_the_schema_gives_the_variables_default_so_the_test_modal_reads_it(): 
+    schema = stage.STAGE.settings_model.model_json_schema(by_alias=True)
+    assert schema["properties"]["variables"]["default"] == {"MAX_MODEL_SECTION_SECONDS": "30", "MAX_CLASS_CUT_SECONDS": "60"}

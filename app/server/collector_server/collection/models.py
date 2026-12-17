@@ -132,9 +132,13 @@ class FolderPreview(CamelModel):
     full_path: str
 
 
+BrowseMode = Literal["folders", "videos"]  # folders only, or also the video files in a folder (the AI test modal's picker)
+
+
 class BrowseEntry(CamelModel):
     name: str
     path: str
+    is_file: bool = False  # True for a video file in the videos mode; always sent, False for a folder
 
 
 class BrowseResult(CamelModel):
