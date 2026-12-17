@@ -40,7 +40,16 @@ function result(over: Record<string, unknown> = {}) {
         proxy: null,
         intervals: [[1.5, 12.25]],
         error: null,
-        responses: [{ text: '{"sections": [[1.5, 12.25]]}', finish: 'stop', sections: [[1.5, 12.25]] }],
+        responses: [
+          {
+            text: '{"sections": [[1.5, 12.25]]}',
+            finish: 'stop',
+            sections: [[1.5, 12.25]],
+            request: [{ role: 'user', content: [{ type: 'text', text: 'Find the clips in clip.mp4.' }, { type: 'image', description: 'frame 1 of 1' }] }],
+            intervals: [[1.5, 12.25]],
+            error: null,
+          },
+        ],
       },
     ],
     cutPoints: 'always_send',
@@ -61,6 +70,10 @@ function api(over: Record<string, unknown> = {}) {
     detectDefaults: vi.fn().mockResolvedValue(DEFAULTS),
     ...over,
   };
+}
+
+function openTab(name: string) {
+  fireEvent.click(screen.getByRole('tab', { name }));
 }
 
 /** Opens the modal, waits for the Detect defaults, and picks the video through the picker. */
@@ -135,7 +148,9 @@ describe('AiTestModal', () => {
         variables: { MAX_MODEL_SECTION_SECONDS: '30', MAX_CLASS_CUT_SECONDS: '60' },
       },
     });
-    const run = await screen.findByRole('region', { name: 'Run 1' });
+    expect(await screen.findByRole('button', { name: '1.5s–12.25s' })).toBeInTheDocument();
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
     expect(within(run).getByText('1.5s to 12.25s')).toBeInTheDocument();
   });
 
@@ -157,9 +172,7 @@ describe('AiTestModal', () => {
   it('shows the run as a row on the timeline, with its bars', async () => {
     await openWithVideo(api());
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    const run = await screen.findByRole('region', { name: 'Run 1' });
-    expect(run).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '1.5s–12.25s' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '1.5s–12.25s' })).toBeInTheDocument();
     expect(screen.queryByText(/preview unavailable/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/could not be read/i)).not.toBeInTheDocument();
   });
@@ -174,7 +187,7 @@ describe('AiTestModal', () => {
   it('plays the picked video through the preview route, and a bar click seeks it to that clip start', async () => {
     await openWithVideo(api());
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('button', { name: '1.5s–12.25s' });
     const video = document.querySelector('video');
     expect(video).toHaveAttribute('src', '/api/production/ai-tests/video?path=%2Fnas%2Fclip.mp4');
     fireEvent.click(screen.getByRole('button', { name: '1.5s–12.25s' }));
@@ -224,7 +237,7 @@ describe('AiTestModal', () => {
   it('notes that the axis is estimated when the run has no video length', async () => {
     await openWithVideo(api({ aiTestRun: vi.fn().mockResolvedValue(result({ duration: null })) }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('button', { name: '1.5s–12.25s' });
     expect(screen.getByText(/length of the video could not be read/i)).toBeInTheDocument();
   });
 
@@ -232,11 +245,11 @@ describe('AiTestModal', () => {
     const a = api();
     await openWithVideo(a);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Second prompt.' } });
     a.aiTestRun.mockResolvedValueOnce(result({ intervals: [[30, 40]] }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await screen.findByRole('region', { name: 'Run 2' });
+    await screen.findByRole('checkbox', { name: 'Compare run 2' });
 
     expect(screen.queryByRole('region', { name: 'Comparison' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Compare run 1' }));
@@ -262,7 +275,9 @@ describe('AiTestModal', () => {
     await openWithVideo(a);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Video not found: /nas/clip.mp4');
-    const run = await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
     expect(within(run).getByText('Video not found: /nas/clip.mp4')).toBeInTheDocument();
     expect(within(run).getByText('No model calls.')).toBeInTheDocument();
   });
@@ -271,7 +286,9 @@ describe('AiTestModal', () => {
     const a = api({ aiTestRun: vi.fn().mockRejectedValue(new Error('The prompt uses {{NOPE}}, which is not a variable.')) });
     await openWithVideo(a);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    const run = await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('alert');
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
     expect(within(run).getByText('The prompt uses {{NOPE}}, which is not a variable.')).toBeInTheDocument();
   });
 
@@ -279,11 +296,12 @@ describe('AiTestModal', () => {
     const a = api({ aiTestRun: vi.fn().mockResolvedValue(result({ error: 'The model refused the answer' })) });
     await openWithVideo(a);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    const run = await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
     expect(within(run).getByText(PROMPT)).toBeInTheDocument();
-    expect(within(run).getByText('Chunk 0s to 60s')).toBeInTheDocument();
-    expect(within(run).getByText('Retry 1')).toBeInTheDocument();
     expect(within(run).getByText(/Always send/)).toBeInTheDocument();
+    expect(within(run).getByText('Attempt 1: chunk 0s to 60s, video retry 1: 1 intervals')).toBeInTheDocument();
     expect(within(run).getByText('{"sections": [[1.5, 12.25]]}')).toBeInTheDocument();
     expect(within(run).getByText('The model refused the answer')).toBeInTheDocument();
   });
@@ -292,20 +310,24 @@ describe('AiTestModal', () => {
     const first = result({ calls: [{ ...result().calls[0], attempt: 0, chunkStart: 0, chunkEnd: 30 }, { ...result().calls[0], attempt: 2, chunkStart: 30, chunkEnd: 60 }] });
     await openWithVideo(api({ aiTestRun: vi.fn().mockResolvedValue(first) }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    const run = await screen.findByRole('region', { name: 'Run 1' });
-    expect(within(run).queryByText(/^Attempt/)).not.toBeInTheDocument();
-    expect(within(run).queryByText('Retry 0')).not.toBeInTheDocument();
-    expect(within(run).getAllByText(/^Retry/).map((node) => node.textContent)).toEqual(['Retry 2']);
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
+    expect(within(run).getByText('Attempt 1: chunk 0s to 30s: 1 intervals')).toBeInTheDocument();
+    expect(within(run).getByText('Attempt 2: chunk 30s to 60s, video retry 2: 1 intervals')).toBeInTheDocument();
+    expect(within(run).queryByText(/video retry 0/)).not.toBeInTheDocument();
   });
 
   it('keeps each run as it was run, and adds the next run below it', async () => {
     const a = api();
     await openWithVideo(a);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    await screen.findByRole('region', { name: 'Run 1' });
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Second prompt.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    const second = await screen.findByRole('region', { name: 'Run 2' });
+    await screen.findByRole('checkbox', { name: 'Compare run 2' });
+    openTab('Log');
+    const second = screen.getByRole('region', { name: 'Run 2' });
     expect(within(second).getByText('Second prompt.')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Run 1' })).getByText(PROMPT)).toBeInTheDocument();
   });
@@ -317,5 +339,63 @@ describe('AiTestModal', () => {
     expect(screen.queryByText(/sk-or/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+  it('opens on the video and timeline tab, with the four tabs in order', async () => {
+    render(<AiTestModal api={api()} model="model-x" onClose={() => undefined} />);
+    await screen.findByLabelText('Prompt');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Video and timeline', 'Model settings', 'Prompts', 'Log']);
+    expect(screen.getByRole('tab', { name: 'Video and timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Choose video' })).toBeVisible();
+    openTab('Model settings');
+    expect(screen.getByRole('tabpanel', { name: 'Model settings' })).toBeVisible();
+    expect(document.getElementById('ai-test-panel-video')).not.toBeVisible();
+  });
+
+  it('keeps the settings and prompt editable on their tabs and used by the next run', async () => {
+    const a = api();
+    await openWithVideo(a);
+    openTab('Model settings');
+    fireEvent.change(screen.getByLabelText('Chunk length (seconds)'), { target: { value: '45' } });
+    openTab('Prompts');
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Only jumps.' } });
+    openTab('Video and timeline');
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(a.aiTestRun).toHaveBeenCalledTimes(1));
+    expect(a.aiTestRun.mock.calls[0][0]).toMatchObject({ prompt: 'Only jumps.', settings: { chunkSeconds: 45 } });
+  });
+
+  it('keeps each log row collapsed until it is opened, then shows the request as sent', async () => {
+    await openWithVideo(api());
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
+    const rows = run.querySelectorAll('details');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).not.toHaveAttribute('open');
+    expect(rows[1]).not.toHaveAttribute('open');
+    fireEvent.click(within(run).getByText('Attempt 1: chunk 0s to 60s, video retry 1: 1 intervals'));
+    expect(rows[1]).toHaveAttribute('open');
+    expect(within(run).getByText('frame 1 of 1', { exact: false })).toBeInTheDocument();
+    expect(within(run).getAllByText('Find the clips in clip.mp4.').length).toBeGreaterThan(0);
+  });
+
+  it('shows the settings snapshot of each run collapsed at the top of its entry', async () => {
+    await openWithVideo(api());
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await screen.findByRole('checkbox', { name: 'Compare run 1' });
+    openTab('Log');
+    const run = screen.getByRole('region', { name: 'Run 1' });
+    const snapshot = within(run).getByText('Settings and prompt').closest('details');
+    expect(snapshot).not.toHaveAttribute('open');
+    expect(run.querySelector('details')).toBe(snapshot);
+  });
+
+  it('makes the modal 80% of the viewport wide, without a fixed pixel width', () => {
+    render(<AiTestModal api={api()} model="model-x" onClose={() => undefined} />);
+    const box = document.querySelector('.modal-box');
+    expect(box).toHaveClass('w-[80vw]');
+    expect(box).toHaveClass('max-w-full');
+    expect(box?.className).not.toMatch(/w-\[\d+px\]/);
   });
 });
