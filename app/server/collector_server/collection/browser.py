@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import os
-from typing import Literal
 
-from .models import BrowseEntry, BrowseResult
+from .models import BrowseEntry, BrowseMode, BrowseResult
 
 VIDEO_SUFFIXES = (".mp4", ".mov")  # the videos the test modal can pick, matched without regard to case
 
@@ -12,7 +11,7 @@ class FolderBrowser:
     def __init__(self, default: str | None = None) -> None:
         self._default = default
 
-    def list(self, path: str | None, mode: Literal["folders", "videos"] = "folders") -> BrowseResult:
+    def list(self, path: str | None, mode: BrowseMode = "folders") -> BrowseResult:
         """The folders in path. In the videos mode, also the .mp4 and .mov files in it, after the folders."""
         target = self._resolve(path)
         if not os.path.isdir(target):
