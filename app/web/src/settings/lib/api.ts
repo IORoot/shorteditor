@@ -24,7 +24,7 @@ export interface AiConnection {
   inputTypes: string[];
 }
 
-/** The Detect action settings the AI test modal edits. Each name is the one the Detect stage uses. */
+/** The Detect action settings the AI test modal edits. Each name is the one the Detect stage uses (camelCase of DetectSettings). The prompt is sent separately. */
 export interface AiTestSettings {
   sendMode: 'frames' | 'proxy';
   proxyHeight: number;
@@ -33,6 +33,15 @@ export interface AiTestSettings {
   chunkSeconds: number;
   chunkOverlap: number;
   framesPerSecond: number;
+  paddingBefore: number;
+  paddingAfter: number;
+  mergeGap: number;
+  minAction: number;
+  cutPoints: 'use_stored' | 'always_send';
+  variables: Record<string, string>;
+  retryPrompt: string;
+  outputLimitRetryPrompt: string;
+  invalidTimestampPrompt: string;
 }
 
 export interface AiTestRequest {
