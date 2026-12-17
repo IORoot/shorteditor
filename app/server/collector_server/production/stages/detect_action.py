@@ -50,7 +50,7 @@ class DetectSettings(CamelModel):
         description="What to look for, and the answer format the stage can read. Use {{NAME}} for a variable: the built-in SOURCE_NAME, DURATION_SECONDS and MAX_CUT_CONTEXT_SECONDS, or one of your own below.",
     )
     variables: dict[str, str] = Field(
-        default_factory=lambda: dict(DEFAULT_VARIABLES),
+        default=DEFAULT_VARIABLES,
         max_length=30,
         title="Variables",
         description="Your own values for {{NAME}} in the prompts, such as MAX_CLASS_CUT_SECONDS = 60. Names are letters, digits and underscores.",
