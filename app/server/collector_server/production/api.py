@@ -9,13 +9,15 @@ from fastapi.responses import FileResponse, Response
 from collector_server.shared.handoff import StageHandoff
 
 from .models import BatchMove, MovePlanResult, WatchCheckResult, Approval, CutEntry, CutResend, CutVersionChoice, RerunFrom, RunCard, ExportRecord, StageSettingsSave, TrimsSave, ActionRequest, ActionResults, Batch, BatchesDelete, BatchesDeleted, BatchListItem, BatchUpdate, BulkCreate, BulkResult, Defaults, FolderPreview, FolderPreviewRequest, BatchCard, BatchCreate, BatchDetail, LogEntry, LogKind, LogLines, Pass, PipelineChoice, Resolve, RunAgain, TimelineOpened
-from collector_server.shared.errors import guarded
+from collector_server.shared.errors import InvalidInputError, guarded
 from collector_server.shared.worker import WorkerUnreachable
 
+from .ai_test_run import AiTestRequest, AiTestResult, AiTestRunner
 from .batch_watch import WatchCheck
 from .move_files import MoveError
 from .picture_cache import PLACEHOLDER, PLACEHOLDER_MEDIA_TYPE, WORKER_UNREACHABLE_PLACEHOLDER
 from .service import ProductionService
+from .stage_api import StageError
 
 
 T = TypeVar("T")
@@ -54,8 +56,16 @@ def _moving(call: Callable[[], T]) -> T:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None) -> APIRouter:
+def build_router(service: ProductionService, check_watch: Callable[..., WatchCheck] | None = None, ai_tests: AiTestRunner | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/production")
+
+    if ai_tests is not None:
+        @router.post("/ai-tests", response_model=AiTestResult)
+        def run_ai_test(request: AiTestRequest) -> AiTestResult:
+            try:
+                return ai_tests.run(request)
+            except (InvalidInputError, StageError) as error:  # refused before any model call: a bad video path or an unknown variable
+                raise HTTPException(status_code=422, detail=str(error)) from error
 
     @router.get("/defaults", response_model=Defaults)
     def defaults() -> Defaults:

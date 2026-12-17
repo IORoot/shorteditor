@@ -1,25 +1,35 @@
 from __future__ import annotations
 
 import os
+from typing import Literal
 
 from .models import BrowseEntry, BrowseResult
+
+VIDEO_SUFFIXES = (".mp4", ".mov")  # the videos the test modal can pick, matched without regard to case
 
 
 class FolderBrowser:
     def __init__(self, default: str | None = None) -> None:
         self._default = default
 
-    def list(self, path: str | None) -> BrowseResult:
+    def list(self, path: str | None, mode: Literal["folders", "videos"] = "folders") -> BrowseResult:
+        """The folders in path. In the videos mode, also the .mp4 and .mov files in it, after the folders."""
         target = self._resolve(path)
         if not os.path.isdir(target):
             raise FileNotFoundError(f"Folder not found: {target}")
-        entries: list[BrowseEntry] = []
+        folders: list[BrowseEntry] = []
+        files: list[BrowseEntry] = []
         with os.scandir(target) as scan:
             for entry in scan:
-                if entry.name.startswith(".") or not entry.is_dir():
+                if entry.name.startswith("."):
                     continue
-                entries.append(BrowseEntry(name=entry.name, path=entry.path))
-        entries.sort(key=lambda item: item.name.lower())
+                if entry.is_dir():
+                    folders.append(BrowseEntry(name=entry.name, path=entry.path))
+                elif mode == "videos" and entry.is_file() and entry.name.lower().endswith(VIDEO_SUFFIXES):
+                    files.append(BrowseEntry(name=entry.name, path=entry.path, is_file=True))
+        folders.sort(key=lambda item: item.name.lower())
+        files.sort(key=lambda item: item.name.lower())
+        entries = folders + files
         parent = os.path.dirname(target)
         return BrowseResult(path=target, parent=parent if parent != target else None, entries=entries)
 
