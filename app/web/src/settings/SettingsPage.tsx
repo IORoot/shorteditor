@@ -12,7 +12,7 @@ import { VersionSection } from './VersionSection';
 import { WorkersSection } from './WorkersSection';
 
 export interface SettingsPageProps {
-  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'testAi' | 'browseVideos' | 'aiTestRun' | 'detectDefaults' | 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey' | 'version'>;
+  api: Pick<SettingsApi, 'aiKey' | 'saveAiKey' | 'saveAiModel' | 'testAi' | 'browseVideos' | 'allowVideoFolder' | 'aiTestRun' | 'detectDefaults' | 'postiz' | 'savePostiz' | 'testPostiz' | 'postedCount' | 'forgetPosted' | 'exportBackup' | 'importBackup' | 'sshKey' | 'pasteSshKey' | 'removeSshKey' | 'workerKeys' | 'pasteWorkerKey' | 'removeWorkerKey' | 'version'>;
   /** The Workers API. Defaults to the app's own. */
   workers?: Pick<WorkersApi, 'list' | 'add' | 'update' | 'reorder' | 'removeWorker' | 'check'>;
 }

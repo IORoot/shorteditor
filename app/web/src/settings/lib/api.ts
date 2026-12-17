@@ -163,6 +163,11 @@ export class SettingsApi extends HttpClient {
     return this.request<BrowseResult>(`/api/fs/browse?mode=videos${query}`);
   }
 
+  /** Records the folder of a video the picker chose, so the AI test preview may serve the videos in it. */
+  allowVideoFolder(folder: string): Promise<{ folder: string }> {
+    return this.send<{ folder: string }>('/api/production/ai-tests/allow', 'POST', { folder });
+  }
+
   /** Runs the Detect action on one whole video. Nothing is written to batches, cards or logs. */
   aiTestRun(body: AiTestRequest): Promise<AiTestResult> {
     return this.send<AiTestResult>('/api/production/ai-tests', 'POST', body);
