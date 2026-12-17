@@ -19,6 +19,7 @@ const DEFAULTS = {
   minAction: 0.5,
   retryPrompt: 'Answer again.',
   outputLimitRetryPrompt: 'Answer shorter.',
+  noSectionsRetryPrompt: 'Look again.',
   invalidTimestampPrompt: 'Fix {{PROBLEMS}}.',
   variables: { MAX_MODEL_SECTION_SECONDS: '30', MAX_CLASS_CUT_SECONDS: '60' },
 };
@@ -144,6 +145,7 @@ describe('AiTestModal', () => {
         minAction: 0.5,
         retryPrompt: 'Answer again.',
         outputLimitRetryPrompt: 'Answer shorter.',
+        noSectionsRetryPrompt: 'Look again.',
         invalidTimestampPrompt: 'Fix {{PROBLEMS}}.',
         variables: { MAX_MODEL_SECTION_SECONDS: '30', MAX_CLASS_CUT_SECONDS: '60' },
       },

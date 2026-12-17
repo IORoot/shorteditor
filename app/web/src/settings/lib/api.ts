@@ -45,6 +45,7 @@ export interface AiTestSettings {
   variables: Record<string, string>;
   retryPrompt: string;
   outputLimitRetryPrompt: string;
+  noSectionsRetryPrompt: string;
   invalidTimestampPrompt: string;
 }
 

@@ -74,6 +74,7 @@ function fromDefaults(defaults: Record<string, unknown>, model: string): TestFor
       minAction: Number(defaults.minAction),
       retryPrompt: String(defaults.retryPrompt ?? ''),
       outputLimitRetryPrompt: String(defaults.outputLimitRetryPrompt ?? ''),
+      noSectionsRetryPrompt: String(defaults.noSectionsRetryPrompt ?? ''),
       invalidTimestampPrompt: String(defaults.invalidTimestampPrompt ?? ''),
     },
   };
@@ -267,6 +268,7 @@ export function AiTestModal({ api, model, onClose }: AiTestModalProps) {
             { id: 'ai-test-variables', label: 'Variables', helper: 'One NAME = value per line.', value: form.variablesText, onChange: (variablesText: string) => setForm({ ...form, variablesText }) },
             { id: 'ai-test-retry', label: 'Retry prompt', value: form.settings.retryPrompt, onChange: (retryPrompt: string) => patchSettings({ retryPrompt }) },
             { id: 'ai-test-output-limit', label: 'Output-limit retry prompt', value: form.settings.outputLimitRetryPrompt, onChange: (outputLimitRetryPrompt: string) => patchSettings({ outputLimitRetryPrompt }) },
+            { id: 'ai-test-no-sections', label: 'No sections retry prompt', value: form.settings.noSectionsRetryPrompt, onChange: (noSectionsRetryPrompt: string) => patchSettings({ noSectionsRetryPrompt }) },
             { id: 'ai-test-invalid', label: 'Invalid timestamp prompt', helper: '{{PROBLEMS}} lists the bad timestamps.', value: form.settings.invalidTimestampPrompt, onChange: (invalidTimestampPrompt: string) => patchSettings({ invalidTimestampPrompt }) },
           ].map((area) => (
             <div key={area.id} className="flex flex-col gap-1.5">

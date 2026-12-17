@@ -147,7 +147,7 @@ function RunEntry({ run }: { run: TestRun }) {
           <div className="flex flex-col gap-1">
             <p className="text-small text-text-2">Variables and retry prompts</p>
             <pre className="whitespace-pre-wrap break-words rounded-xl bg-surface p-3 font-mono text-caption">
-              {[form.variablesText, settings.retryPrompt, settings.outputLimitRetryPrompt, settings.invalidTimestampPrompt].join('\n\n')}
+              {[form.variablesText, settings.retryPrompt, settings.outputLimitRetryPrompt, settings.noSectionsRetryPrompt, settings.invalidTimestampPrompt].join('\n\n')}
             </pre>
           </div>
         </div>

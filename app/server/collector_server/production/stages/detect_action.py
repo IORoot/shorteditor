@@ -33,6 +33,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 _PLACEHOLDER = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}")
 
 DEFAULT_RETRY = "Your answer could not be read. Answer again with only the JSON in the format from the instructions, and no other text."
+DEFAULT_NO_SECTIONS = "Your answer had no sections. Look at the whole clip again and answer with every action you can see, in the JSON format from the instructions, and no other text."
 DEFAULT_OUTPUT_LIMIT = "Your answer was cut off because it was too long. Answer again with fewer intervals, joining neighbouring ones, and only the JSON in the format from the instructions."
 DEFAULT_INVALID = "These timestamps were invalid: {{PROBLEMS}}. Answer again with every interval inside 0 and {{DURATION_SECONDS}} seconds, with end after start, and only the JSON in the format from the instructions."
 DEFAULT_VARIABLES = {"MAX_MODEL_SECTION_SECONDS": "30", "MAX_CLASS_CUT_SECONDS": "60"}
@@ -56,6 +57,7 @@ class DetectSettings(CamelModel):
         description="Your own values for {{NAME}} in the prompts, such as MAX_CLASS_CUT_SECONDS = 60. Names are letters, digits and underscores.",
     )
     retry_prompt: str = Field(DEFAULT_RETRY, min_length=1, max_length=4000, title="Retry prompt", description="Sent when the answer cannot be read, so the model answers again.")
+    no_sections_retry_prompt: str = Field(DEFAULT_NO_SECTIONS, min_length=1, max_length=4000, title="No sections retry prompt", description="Sent when the answer has an empty list of sections, so the model looks again.")
     output_limit_retry_prompt: str = Field(DEFAULT_OUTPUT_LIMIT, min_length=1, max_length=4000, title="Output-limit retry prompt", description="Sent when the model's answer is cut off by its length limit.")
     invalid_timestamp_prompt: str = Field(DEFAULT_INVALID, min_length=1, max_length=4000, title="Invalid timestamp prompt", description="Sent when intervals have bad times. {{PROBLEMS}} lists the bad ones.")
     frames_per_second: float = Field(1.0, ge=0.1, le=2.0, title="Frames per second", description="How many frames a second are sent to the model.")
@@ -312,6 +314,7 @@ def check_variables(settings: DetectSettings) -> None:
     for label, text, extra in (
         ("prompt", settings.prompt, set()),
         ("retry prompt", settings.retry_prompt, set()),
+        ("no sections retry prompt", settings.no_sections_retry_prompt, set()),
         ("output-limit retry prompt", settings.output_limit_retry_prompt, set()),
         ("invalid timestamp prompt", settings.invalid_timestamp_prompt, {"PROBLEMS"}),
     ):
@@ -417,6 +420,8 @@ def ask_until_usable(call: ModelCall, values: dict[str, str], first: list[dict[s
             items = read_sections(text)
             if items is None:
                 reason, follow = "the answer could not be read", render(settings.retry_prompt, values)
+            elif not items:
+                reason, follow = "the answer had no sections", render(settings.no_sections_retry_prompt, values)
             else:
                 parts, problems = check_sections(items, length)
                 if not problems:
