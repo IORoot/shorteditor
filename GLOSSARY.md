@@ -54,7 +54,7 @@
 
 **Scratch folder (on the worker)**: the folder under a worker's work folder where a process-on-worker card keeps its copied clips and its work while it runs. One per batch, with one folder per card inside it. Removed when the card ends.
 
-**Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
+**Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card that draws a template also reserves its input again, for the overlay clip. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
 
 **Concurrency limit**: how many process-on-worker cards run on one worker at once. Set per worker in Settings, from 1 to 10, default 2. A normal card still needs its worker to itself.
 

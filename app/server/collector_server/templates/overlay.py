@@ -15,6 +15,9 @@ from playwright.async_api import CDPSession, async_playwright
 
 from collector_server.shared.ffmpeg import FfmpegError, _binary
 from collector_server.shared.templates import lay_over_args as _lay_over_args
+from collector_server.shared.worker import STOP_POLL_SECONDS, Stopped, stop_requested
+
+BROWSER_STEP_SECONDS = 30  # a hung hidden browser is ended after this long
 
 
 class OwnAddressError(Exception):
@@ -52,9 +55,11 @@ def lay_over_args(video: Path, clip: Path, out: Path) -> list[str]:
 async def _make_overlay_clip(url: str, out: Path, width: int, height: int, fps: int | Fraction, seconds: float, pages: int, origin: str, prepare: str | None) -> int:
     async with async_playwright() as playwright:
         # Docker has Debian's Chromium. Elsewhere None picks the one Playwright downloaded.
-        browser = await playwright.chromium.launch(executable_path=shutil.which("chromium-headless-shell"))
+        browser = await _await(playwright.chromium.launch(executable_path=shutil.which("chromium-headless-shell")))
+        watch = asyncio.create_task(_watch_stop(browser))
         try:
-            context = await browser.new_context(viewport={"width": width, "height": height})
+            _raise_if_stopped()
+            context = await _await(browser.new_context(viewport={"width": width, "height": height}))
             await context.route("**/*", lambda route: _allow(route, origin))
             sessions = [await _open(context, url, prepare) for _ in range(pages)]
             times = [float(n / fps) for n in range(round(seconds * fps))]
@@ -62,8 +67,48 @@ async def _make_overlay_clip(url: str, out: Path, width: int, height: int, fps: 
             stretches = [list(stretch) for _, stretch in groupby(range(len(times)), key=looks.__getitem__)]
             await _encode(sessions, [(times[s[0]], len(s)) for s in stretches], out, fps)
             return len(stretches)
+        except Exception:
+            _raise_if_stopped()
+            raise
         finally:
-            await browser.close()
+            watch.cancel()
+            with_cancel = asyncio.gather(watch, return_exceptions=True)
+            await with_cancel
+            await _end(browser)
+
+
+async def _watch_stop(browser) -> None:  # noqa: ANN001
+    while True:
+        if stop_requested():
+            await _end(browser)
+            return
+        await asyncio.sleep(STOP_POLL_SECONDS)
+
+
+async def _end(browser) -> None:  # noqa: ANN001
+    try:
+        await browser.close()
+    except Exception:  # noqa: BLE001 - already closed, or the process is gone
+        pass
+    process = getattr(browser, "process", None)
+    if process is not None and process.returncode is None:
+        process.kill()
+
+
+def _raise_if_stopped() -> None:
+    if stop_requested():
+        raise Stopped()
+
+
+async def _await(pending):  # noqa: ANN001, ANN202
+    _raise_if_stopped()
+    try:
+        return await asyncio.wait_for(pending, BROWSER_STEP_SECONDS)
+    except TimeoutError:
+        raise RuntimeError("The hidden browser did not answer in time") from None
+    except Exception:
+        _raise_if_stopped()
+        raise
 
 
 async def _allow(route, origin: str) -> None:  # noqa: ANN001
@@ -75,10 +120,10 @@ async def _allow(route, origin: str) -> None:  # noqa: ANN001
 
 
 async def _open(context, url: str, prepare: str | None) -> CDPSession:
-    page = await context.new_page()
-    await page.goto(url)
-    session = await context.new_cdp_session(page)
-    await session.send("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
+    page = await _await(context.new_page())
+    await _await(page.goto(url))
+    session = await _await(context.new_cdp_session(page))
+    await _await(session.send("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}}))
     if prepare:
         await _evaluate(session, prepare)
     await _evaluate(session, "document.fonts.ready.then(() => null)")
@@ -86,7 +131,7 @@ async def _open(context, url: str, prepare: str | None) -> CDPSession:
 
 
 async def _evaluate(session: CDPSession, script: str):
-    reply = await session.send("Runtime.evaluate", {"expression": script, "awaitPromise": True, "returnByValue": True})
+    reply = await _await(session.send("Runtime.evaluate", {"expression": script, "awaitPromise": True, "returnByValue": True}))
     if "exceptionDetails" in reply:
         raise RuntimeError(f"The page failed: {reply['exceptionDetails']['exception'].get('description')}")
     return reply["result"].get("value")
@@ -94,7 +139,7 @@ async def _evaluate(session: CDPSession, script: str):
 
 async def _capture(session: CDPSession, time: float) -> bytes:
     await _evaluate(session, f"showTime({time})")
-    reply = await session.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True})
+    reply = await _await(session.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True}))
     return base64.b64decode(reply["data"])
 
 
@@ -114,6 +159,7 @@ async def _encode(sessions: list[CDPSession], stretches: list[tuple[float, int]]
 
     try:
         for n, (time, frames) in enumerate(stretches):
+            _raise_if_stopped()
             if len(waiting) == len(sessions):
                 await write_oldest()  # it was made by the page this picture needs
             waiting.append((asyncio.create_task(_capture(sessions[n % len(sessions)], time)), frames))

@@ -115,9 +115,9 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     store = WorkerStore(db, now=_now)
     known_hosts = os.path.join(data_dir, "ssh_known_hosts") if data_dir else None
     checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda worker_id: ssh_key(worker_id) is not None,
-                            room_needed=lambda worker_id: smallest_reservation(passes, batches, worker_id))
+                            room_needed=lambda worker_id: smallest_reservation(passes, batches, worker_id, pipelines))
     workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
-    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups, proxies=proxies, templates=templates), workers, _now, cleanups=cleanups)
+    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups, proxies=proxies, templates=templates), workers, _now, cleanups=cleanups, pipelines=pipelines)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers, proxies=proxies, final_root=final_root)
     def prepare() -> None:
         ensure_schema(db)

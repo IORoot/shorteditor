@@ -89,19 +89,48 @@ def input_bytes(source: str) -> int:
     return sum(LOCAL_FILES.size(path) for path in clips_under(source))
 
 
-def reserved_bytes(input_total: int) -> int:
-    """The space a card reserves on its worker when it starts: its input plus 50%, rounded up to a whole byte."""
-    return (input_total * 3 + 1) // 2
+def reserved_bytes(input_total: int, overlay: bool = False) -> int:
+    """The space a card reserves on its worker when it starts: its input plus 50%, rounded up to a whole byte.
+    A card that draws a template also reserves its input again, for the overlay clip sent to the worker."""
+    held = (input_total * 3 + 1) // 2
+    return held + input_total if overlay else held
 
 
-def smallest_reservation(passes, batches, worker_id: str) -> int:  # noqa: ANN001 - a PassRepository and a BatchRepository
+def draws_overlay(steps, overrides: dict | None = None) -> bool:  # noqa: ANN001 - StageStep list
+    """Whether this run lays a template over the video, so the worker needs room for the overlay clip."""
+    chosen = None
+    found = False
+    for step in steps:
+        if step.key == "template" and step.enabled:
+            found = True
+            chosen = step.settings.get("templateId", step.settings.get("template_id"))
+    if not found:
+        return False
+    override = (overrides or {}).get("template") or {}
+    if "templateId" in override or "template_id" in override:
+        chosen = override.get("templateId", override.get("template_id"))
+    return chosen is not None
+
+
+def steps_for_reservation(card, batch, pipelines=None):  # noqa: ANN001
+    """The steps this card will run, for deciding whether it needs room for an overlay clip."""
+    pipeline_id = card.pipeline_id if card.pipeline_id is not None else batch.pipeline_id
+    if pipeline_id is not None and pipelines is not None:
+        ref = pipelines.get_pipeline(pipeline_id)
+        if ref is not None:
+            return ref.steps
+    return card.steps_used or batch.steps
+
+
+def smallest_reservation(passes, batches, worker_id: str, pipelines=None) -> int:  # noqa: ANN001 - a PassRepository and a BatchRepository
     """The least space a waiting process-on-worker card that may run on this worker reserves there, and at least one byte.
     A worker with less free than this cannot start any of them."""
     needs = []
     for card in passes.queued():
         batch = batches.get(card.batch_id)
         if card.split_of is None and batch is not None and is_process_on_worker(batch) and batch.run_on in (worker_id, ANY, FALLBACK):
-            needs.append(reserved_bytes(input_bytes(card.folder or batch.input_folder)))
+            overlay = draws_overlay(steps_for_reservation(card, batch, pipelines), card.overrides)
+            needs.append(reserved_bytes(input_bytes(card.folder or batch.input_folder), overlay=overlay))
     return max(1, min(needs, default=1))
 
 
@@ -143,6 +172,14 @@ def _copy_in_checked(worker: SshWorker, path: str, destination: str, size: int, 
         except WorkerUnreachable as away:
             raise WorkerUnreachable(f"the worker dropped while {relative} was being copied to it ({away})", away.reason) from away
     raise StageError(f"{relative} could not be copied to the worker: {problem}")
+
+
+def copy_file_to_worker(worker: SshWorker, path: str, destination: str, log: Callable[[str], None]) -> None:
+    """Sends one local file to the worker through the same checked raw copy the card's clips use."""
+    size = LOCAL_FILES.size(path)
+    name = os.path.basename(path)
+    log(f"Copying {name} to the worker ({size} bytes)")
+    _copy_in_checked(worker, path, destination, size, name)
 
 
 def copy_video_back(worker: SshWorker, remote_path: str, local_path: str, log: Callable[[str], None]) -> int:

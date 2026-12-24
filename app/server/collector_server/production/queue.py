@@ -11,7 +11,7 @@ from collector_server.shared.worker_files import LOCAL_FILES, Files, RemoteFiles
 from .cleanup import CleanupLedger, MemoryCleanups, remove_or_owe, settle_owed
 from .models import Pass
 from .output_paths import output_paths
-from .process_on_worker import SCRATCH_ROOT, abandon_split, input_bytes, is_process_on_worker, reserved_bytes, scratch_paths, split_still_needs_copies
+from .process_on_worker import SCRATCH_ROOT, abandon_split, draws_overlay, input_bytes, is_process_on_worker, reserved_bytes, scratch_paths, split_still_needs_copies, steps_for_reservation
 from .repositories import BatchRepository, PassRepository
 from .worker_store import ANY, LOCAL_ID, FixedWorkers, WorkerRoster
 
@@ -62,9 +62,10 @@ class JobQueue:
     waits for it, and the worker is checked every RECHECK_SECONDS while a card waits."""
 
     def __init__(self, passes: PassRepository, batches: BatchRepository, runner: _Runner, workers: WorkerRoster | dict[str, Worker], now: Callable[[], str], cleanups: CleanupLedger | None = None,
-                 scratch_root: str = SCRATCH_ROOT) -> None:
+                 scratch_root: str = SCRATCH_ROOT, pipelines=None) -> None:  # noqa: ANN001 - PipelineSource, for overlay reservation
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # folders to remove once their worker answers
         self._passes, self._batches, self._runner, self._now = passes, batches, runner, now
+        self._pipelines = pipelines
         self._workers: WorkerRoster = FixedWorkers(workers) if isinstance(workers, dict) else workers
         self._scratch_root = scratch_root  # where a process_on_worker card's copies go on a worker with no work folder of its own
         self._lock = threading.Lock()
@@ -172,7 +173,8 @@ class JobQueue:
             return None
         if waiting.id not in self._input_bytes:
             self._input_bytes[waiting.id] = input_bytes(waiting.folder or batch.input_folder)
-        return reserved_bytes(self._input_bytes[waiting.id])
+        overlay = draws_overlay(steps_for_reservation(waiting, batch, self._pipelines), waiting.overrides)
+        return reserved_bytes(self._input_bytes[waiting.id], overlay=overlay)
 
     @staticmethod
     def _copies_to(batch: Batch, worker_id: str | None) -> bool:
