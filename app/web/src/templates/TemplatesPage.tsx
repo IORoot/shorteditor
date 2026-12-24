@@ -5,7 +5,14 @@ import { SelectField } from '../shared/components/ui/SelectField';
 import { drawTemplate, SHAPE_SIZE, type Shape, type TextLayer } from '../shared/drawing/draw';
 import { useAction } from '../shared/hooks/useAction';
 import { useLoad } from '../shared/hooks/useLoad';
+import { canRedo, canUndo, endBurst, jumpHistory, openHistory, recordChange, redoHistory, undoHistory, type EditorHistory } from './history';
 import type { TemplateDetail, TemplatesApi } from './lib/api';
+
+interface EditorSnapshot {
+  name: string;
+  shape: Shape;
+  layers: TextLayer[];
+}
 
 const SHAPES: { value: Shape; label: string }[] = [
   { value: '9:16', label: '9:16' },
@@ -81,10 +88,13 @@ function TemplateEditor({ api, id, onClose }: { api: TemplatesApi; id: number; o
   return <EditorForm api={api} initial={state.data} onClose={onClose} />;
 }
 
+function snapshotOf(detail: TemplateDetail): EditorSnapshot {
+  return { name: detail.name, shape: detail.shape, layers: detail.layers };
+}
+
 function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: TemplateDetail; onClose: () => void }) {
-  const [name, setName] = useState(initial.name);
-  const [shape] = useState(initial.shape);
-  const [layers, setLayers] = useState<TextLayer[]>(initial.layers);
+  const [history, setHistory] = useState<EditorHistory<EditorSnapshot>>(() => openHistory(snapshotOf(initial)));
+  const { name, shape, layers } = history.present;
   const action = useAction();
   const preview = useRef<HTMLDivElement>(null);
   const layer = layers[0];
@@ -94,9 +104,25 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
     if (preview.current) drawTemplate(preview.current, { shape, layers }, { width: design.width / 6, height: design.height / 6 });
   }, [shape, layers, design.height, design.width]);
 
-  const update = (patch: Partial<TextLayer>) => {
+  const apply = (change: string, next: EditorSnapshot, burst: string | null = null) => {
+    setHistory((current) => recordChange(current, change, next, burst));
+  };
+
+  const endTyping = () => setHistory(endBurst);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
+      event.preventDefault();
+      setHistory((current) => (event.shiftKey ? redoHistory(current) : undoHistory(current)));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const update = (change: string, burst: string, patch: Partial<TextLayer>) => {
     if (!layer) return;
-    setLayers([{ ...layer, ...patch }]);
+    apply(change, { name, shape, layers: [{ ...layer, ...patch }] }, burst);
   };
 
   const save = async () => {
@@ -108,24 +134,47 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
       <header className="flex items-center justify-between">
         <h1 className="text-h2 font-semibold">Edit template</h1>
         <div className="flex gap-2">
+          <Button onClick={() => setHistory(undoHistory)} disabled={!canUndo(history)}>Undo</Button>
+          <Button onClick={() => setHistory(redoHistory)} disabled={!canRedo(history)}>Redo</Button>
           <Button onClick={onClose}>Back</Button>
           <Button variant="primary" onClick={() => void save()}>Save</Button>
         </div>
       </header>
       {action.error ? <p role="alert">{action.error}</p> : null}
-      <FormField label="Name" value={name} onChange={(event) => setName(event.target.value)} />
+      <FormField
+        label="Name"
+        value={name}
+        onChange={(event) => apply('Change name', { name: event.target.value, shape, layers }, 'name')}
+        onBlur={endTyping}
+      />
       <div className="flex gap-6">
         <div ref={preview} className="shrink-0 bg-[repeating-conic-gradient(#ddd_0_25%,#fff_0_50%)] bg-[length:16px_16px]" />
+        <section className="flex min-w-40 flex-col gap-2">
+          <h2 className="text-caption font-semibold text-text-2">History</h2>
+          <ol aria-label="History" className="flex flex-col gap-1">
+            {history.entries.map((entry, index) => (
+              <li key={`${entry.name}-${index}`}>
+                <button
+                  type="button"
+                  className={`w-full rounded-[10px] px-3 py-1.5 text-left text-small ${index === history.index ? 'bg-fill-2 font-semibold' : 'text-text-2'}`}
+                  onClick={() => setHistory((current) => jumpHistory(current, index))}
+                >
+                  {entry.name}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </section>
         <div className="flex min-w-64 flex-col gap-3">
-          {layer ? null : <Button onClick={() => setLayers([BLANK_LAYER])}>Add text</Button>}
+          {layer ? null : <Button onClick={() => apply('Add text', { name, shape, layers: [BLANK_LAYER] })}>Add text</Button>}
           {layer ? (
             <>
-              <FormField label="Text" value={layer.text} onChange={(event) => update({ text: event.target.value })} />
-              <FormField label="X" type="number" value={String(layer.x)} onChange={(event) => update({ x: Number(event.target.value) })} />
-              <FormField label="Y" type="number" value={String(layer.y)} onChange={(event) => update({ y: Number(event.target.value) })} />
-              <FormField label="Width" type="number" value={String(layer.width)} onChange={(event) => update({ width: Number(event.target.value) })} />
-              <FormField label="Height" type="number" value={String(layer.height)} onChange={(event) => update({ height: Number(event.target.value) })} />
-              <FormField label="Colour" value={layer.color} onChange={(event) => update({ color: event.target.value })} />
+              <FormField label="Text" value={layer.text} onChange={(event) => update('Change text', 'text', { text: event.target.value })} onBlur={endTyping} />
+              <FormField label="X" type="number" value={String(layer.x)} onChange={(event) => update('Change X', 'x', { x: Number(event.target.value) })} onBlur={endTyping} />
+              <FormField label="Y" type="number" value={String(layer.y)} onChange={(event) => update('Change Y', 'y', { y: Number(event.target.value) })} onBlur={endTyping} />
+              <FormField label="Width" type="number" value={String(layer.width)} onChange={(event) => update('Change width', 'width', { width: Number(event.target.value) })} onBlur={endTyping} />
+              <FormField label="Height" type="number" value={String(layer.height)} onChange={(event) => update('Change height', 'height', { height: Number(event.target.value) })} onBlur={endTyping} />
+              <FormField label="Colour" value={layer.color} onChange={(event) => update('Change colour', 'colour', { color: event.target.value })} onBlur={endTyping} />
             </>
           ) : null}
         </div>
