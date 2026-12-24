@@ -3,7 +3,7 @@ import ast
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent / "collector_server"
-STAGES = ["collection", "production", "output", "pipeline", "shared"]
+STAGES = ["collection", "production", "output", "pipeline", "templates", "shared"]
 
 
 def violations(files):

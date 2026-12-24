@@ -13,6 +13,8 @@ Design source: `../designs/video-editor.pen` (Style Guide, Components, Collectio
     cd server && .venv/bin/python -m pytest
     cd web && npm test && npm run typecheck
 
+The template render test (`pytest --full tests/templates`) needs FFmpeg and a hidden browser: `.venv/bin/playwright install chromium`.
+
 ## Layout
 
 Server: `server/collector_server/{collection,shared}` plus `main.py` as the app root. `shared` holds `database`, `clock`, `camel_model` and `handoff`; `collection` holds everything else (cron, schedule, scheduler, repositories, service, api). Tests are under `server/tests/{collection,shared}`.
