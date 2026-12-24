@@ -24,6 +24,7 @@ class TextLayer(CamelModel):
     height: float = 120
     color: str = "#ffffff"
     font_size: float = 64
+    rotate: float = 0
 
 
 class SavedTemplate(CamelModel):
