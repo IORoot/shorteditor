@@ -27,11 +27,28 @@ class TextLayer(CamelModel):
     rotate: float = 0
 
 
+class GridSettings(CamelModel):
+    """Editor-only grid. Saved with the template; never drawn in a render."""
+
+    visible: bool = False
+    snap: bool = False
+    columns_by: Literal["size", "count"] = "count"
+    columns: float = 12
+    rows_by: Literal["size", "count"] = "count"
+    rows: float = 12
+    margin: float = 0
+    offset_x: float = 0
+    offset_y: float = 0
+    colour: str = "#3b82f6"
+    opacity: float = 0.35
+
+
 class SavedTemplate(CamelModel):
     id: int
     name: str
     shape: Shape
     layers: list[TextLayer] = []
+    grid: GridSettings = GridSettings()
 
 
 @runtime_checkable

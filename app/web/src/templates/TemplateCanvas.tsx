@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { SHAPE_SIZE, drawTemplate, rotateOf, type Shape, type TextLayer } from '../shared/drawing/draw';
 import { angleAt, designPoint, topLayerAt, type Handle, type Point } from './canvasMath';
+import { gridLines, type GridSettings } from './grid';
+import type { SnapGuides } from './snap';
 
 export type CanvasBackground =
   | { kind: 'checkerboard' }
@@ -26,6 +28,8 @@ export function TemplateCanvas({
   pan,
   background,
   editing,
+  grid,
+  guides,
   onSelect,
   onMoveStart,
   onMove,
@@ -48,12 +52,14 @@ export function TemplateCanvas({
   pan: Point;
   background: CanvasBackground;
   editing: number | null;
+  grid: GridSettings;
+  guides: SnapGuides;
   onSelect: (index: number | null, additive: boolean) => void;
   onMoveStart: () => void;
-  onMove: (dx: number, dy: number) => void;
+  onMove: (dx: number, dy: number, options: { snapOff: boolean }) => void;
   onMoveEnd: () => void;
   onResizeStart: () => void;
-  onResize: (handle: Handle, dx: number, dy: number) => void;
+  onResize: (handle: Handle, dx: number, dy: number, options: { snapOff: boolean }) => void;
   onResizeEnd: () => void;
   onRotateStart: () => void;
   onRotate: (degrees: number) => void;
@@ -116,8 +122,9 @@ export function TemplateCanvas({
         if (current.kind === 'resize') onResizeStart();
         if (current.kind === 'rotate') onRotateStart();
       }
-      if (current.kind === 'move') onMove(dx, dy);
-      if (current.kind === 'resize' && current.handle) onResize(current.handle, dx, dy);
+      const snapOff = event.metaKey || event.ctrlKey;
+      if (current.kind === 'move') onMove(dx, dy, { snapOff });
+      if (current.kind === 'resize' && current.handle) onResize(current.handle, dx, dy, { snapOff });
       if (current.kind === 'rotate' && current.startAngle !== undefined && current.startRotate !== undefined) {
         const layer = layers[selected[0]];
         if (!layer) return;
@@ -255,6 +262,8 @@ export function TemplateCanvas({
             />
           </div>
         ) : null}
+        {grid.visible ? <CanvasGrid shape={shape} grid={grid} /> : null}
+        {guides.vertical.length || guides.horizontal.length ? <SnapGuideLines shape={shape} guides={guides} /> : null}
         {editing !== null && layers[editing] ? (
           <textarea
             aria-label="Edit text"
@@ -276,6 +285,47 @@ export function TemplateCanvas({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function SnapGuideLines({ shape, guides }: { shape: Shape; guides: SnapGuides }) {
+  const design = SHAPE_SIZE[shape];
+  return (
+    <svg
+      data-testid="snap-guide"
+      className="pointer-events-none absolute left-0 top-0"
+      width={design.width}
+      height={design.height}
+      aria-hidden="true"
+    >
+      {guides.vertical.map((x) => (
+        <line key={`gv-${x}`} x1={x} y1={0} x2={x} y2={design.height} stroke="#f43f5e" strokeWidth={1} />
+      ))}
+      {guides.horizontal.map((y) => (
+        <line key={`gh-${y}`} x1={0} y1={y} x2={design.width} y2={y} stroke="#f43f5e" strokeWidth={1} />
+      ))}
+    </svg>
+  );
+}
+
+function CanvasGrid({ shape, grid }: { shape: Shape; grid: GridSettings }) {
+  const design = SHAPE_SIZE[shape];
+  const lines = gridLines(shape, grid);
+  return (
+    <svg
+      data-testid="canvas-grid"
+      className="pointer-events-none absolute left-0 top-0"
+      width={design.width}
+      height={design.height}
+      aria-hidden="true"
+    >
+      {lines.vertical.map((x) => (
+        <line key={`v-${x}`} x1={x} y1={0} x2={x} y2={design.height} stroke={grid.colour} strokeOpacity={grid.opacity} strokeWidth={1} />
+      ))}
+      {lines.horizontal.map((y) => (
+        <line key={`h-${y}`} x1={0} y1={y} x2={design.width} y2={y} stroke={grid.colour} strokeOpacity={grid.opacity} strokeWidth={1} />
+      ))}
+    </svg>
   );
 }
 

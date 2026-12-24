@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../shared/components/ui/Button';
+import { Checkbox } from '../shared/components/ui/Checkbox';
 import { FormField } from '../shared/components/ui/FormField';
 import { SelectField } from '../shared/components/ui/SelectField';
 import { SHAPE_SIZE, rotateOf, type Shape, type TextLayer } from '../shared/drawing/draw';
@@ -8,13 +9,21 @@ import { useLoad } from '../shared/hooks/useLoad';
 import { TemplateCanvas, type CanvasBackground } from './TemplateCanvas';
 import { alignSelected, cloneLayers, distributeSelected, moveSelected, nudgeSelected, pasteLayers, resizeLayer, withRotate, type Handle } from './canvasMath';
 import { beginGroup, canRedo, canUndo, endBurst, endGroup, jumpHistory, openHistory, recordChange, redoHistory, undoHistory, updateGroup, type EditorHistory } from './history';
+import { gridOf, type GridMeasure, type GridSettings } from './grid';
+import { snapMove, snapResize, type SnapGuides } from './snap';
 import type { FinishedVideo, TemplateDetail, TemplatesApi } from './lib/api';
 
 interface EditorSnapshot {
   name: string;
   shape: Shape;
   layers: TextLayer[];
+  grid: GridSettings;
 }
+
+const GRID_MEASURES: { value: GridMeasure; label: string }[] = [
+  { value: 'count', label: 'Count' },
+  { value: 'size', label: 'Size' },
+];
 
 const SHAPES: { value: Shape; label: string }[] = [
   { value: '9:16', label: '9:16' },
@@ -91,7 +100,7 @@ function TemplateEditor({ api, id, onClose }: { api: TemplatesApi; id: number; o
 }
 
 function snapshotOf(detail: TemplateDetail): EditorSnapshot {
-  return { name: detail.name, shape: detail.shape, layers: detail.layers.map(withRotate) };
+  return { name: detail.name, shape: detail.shape, layers: detail.layers.map(withRotate), grid: gridOf(detail.grid) };
 }
 
 function typingInField(target: EventTarget | null): boolean {
@@ -100,7 +109,7 @@ function typingInField(target: EventTarget | null): boolean {
 
 function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: TemplateDetail; onClose: () => void }) {
   const [history, setHistory] = useState<EditorHistory<EditorSnapshot>>(() => openHistory(snapshotOf(initial)));
-  const { name, shape, layers } = history.present;
+  const { name, shape, layers, grid } = history.present;
   const action = useAction();
   const [selected, setSelected] = useState<number[]>(() => (initial.layers.length ? [0] : []));
   const [zoom, setZoom] = useState(1);
@@ -109,6 +118,7 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
   const [backgroundColour, setBackgroundColour] = useState('#112233');
   const [videos, setVideos] = useState<FinishedVideo[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
+  const [guides, setGuides] = useState<SnapGuides>({ vertical: [], horizontal: [] });
   const clipboard = useRef<TextLayer[]>([]);
   const dragOrigin = useRef<TextLayer[] | null>(null);
   const historyRef = useRef(history);
@@ -140,7 +150,11 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
   const endTyping = () => setHistory(endBurst);
 
   const replaceLayers = (change: string, nextLayers: TextLayer[], burst: string | null = null) => {
-    apply(change, { name, shape, layers: nextLayers }, burst);
+    apply(change, { name, shape, layers: nextLayers, grid }, burst);
+  };
+
+  const replaceGrid = (change: string, next: GridSettings, burst: string | null = null) => {
+    apply(change, { name, shape, layers, grid: next }, burst);
   };
 
   const startGroup = (change: string) => {
@@ -154,6 +168,7 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
 
   const finishGroup = () => {
     dragOrigin.current = null;
+    setGuides({ vertical: [], horizontal: [] });
     setHistory(endGroup);
   };
 
@@ -176,7 +191,7 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
   const paste = () => {
     if (clipboard.current.length === 0) return;
     const next = pasteLayers(layers, clipboard.current);
-    apply(clipboard.current.length > 1 ? 'Paste layers' : 'Paste layer', { name, shape, layers: next });
+    apply(clipboard.current.length > 1 ? 'Paste layers' : 'Paste layer', { name, shape, layers: next, grid });
     setSelected(clipboard.current.map((_, offset) => layers.length + offset));
   };
 
@@ -184,14 +199,14 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
     if (selected.length === 0) return;
     const copied = selected.map((index) => layers[index]).filter(Boolean);
     const next = pasteLayers(layers, copied);
-    apply(copied.length > 1 ? 'Duplicate layers' : 'Duplicate layer', { name, shape, layers: next });
+    apply(copied.length > 1 ? 'Duplicate layers' : 'Duplicate layer', { name, shape, layers: next, grid });
     setSelected(copied.map((_, offset) => layers.length + offset));
   };
 
   const remove = () => {
     if (selected.length === 0) return;
     const next = layers.filter((_, index) => !selected.includes(index));
-    apply(selected.length > 1 ? 'Delete layers' : 'Delete layer', { name, shape, layers: next });
+    apply(selected.length > 1 ? 'Delete layers' : 'Delete layer', { name, shape, layers: next, grid });
     setSelected([]);
   };
 
@@ -259,7 +274,7 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
   };
 
   const save = async () => {
-    await action.run(() => api.save(initial.id, { name, shape, layers }));
+    await action.run(() => api.save(initial.id, { name, shape, layers, grid }));
   };
 
   const fit = () => {
@@ -284,18 +299,18 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
         <FormField
           label="Name"
           value={name}
-          onChange={(event) => apply('Change name', { name: event.target.value, shape, layers }, 'name')}
+          onChange={(event) => apply('Change name', { name: event.target.value, shape, layers, grid }, 'name')}
           onBlur={endTyping}
         />
         <label className="flex flex-col gap-1.5">
           <span className="font-sans text-caption font-semibold text-text-2">Shape</span>
-          <SelectField label="Shape" value={shape} options={SHAPES} onChange={(next) => apply('Change shape', { name, shape: next, layers })} />
+          <SelectField label="Shape" value={shape} options={SHAPES} onChange={(next) => apply('Change shape', { name, shape: next, layers, grid })} />
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => {
           const next = [...layers, { ...BLANK_LAYER, x: 80 + layers.length * 20, y: 80 + layers.length * 20 }];
-          apply('Add text', { name, shape, layers: next });
+          apply('Add text', { name, shape, layers: next, grid });
           setSelected([next.length - 1]);
         }}>Add text</Button>
         <Button onClick={copy}>Copy</Button>
@@ -319,6 +334,25 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
         <Button onClick={() => replaceLayers(selected.length > 1 ? 'Align layers' : 'Align layer', alignSelected(layers, selected, 'bottom', shape, false))}>Align bottom</Button>
         <Button onClick={() => replaceLayers('Distribute layers', distributeSelected(layers, selected, 'horizontal'))}>Distribute horizontally</Button>
         <Button onClick={() => replaceLayers('Distribute layers', distributeSelected(layers, selected, 'vertical'))}>Distribute vertically</Button>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <Checkbox label="Show grid" checked={grid.visible} onChange={(visible) => replaceGrid(visible ? 'Show grid' : 'Hide grid', { ...grid, visible })} />
+        <Checkbox label="Snap to grid" checked={grid.snap} onChange={(snap) => replaceGrid(snap ? 'Snap to grid' : 'Stop snapping to grid', { ...grid, snap })} />
+        <label className="flex flex-col gap-1.5">
+          <span className="font-sans text-caption font-semibold text-text-2">Columns by</span>
+          <SelectField label="Columns by" value={grid.columnsBy} options={GRID_MEASURES} onChange={(columnsBy) => replaceGrid('Change grid', { ...grid, columnsBy })} />
+        </label>
+        <FormField label="Columns" type="number" value={String(grid.columns)} onChange={(event) => replaceGrid('Change grid', { ...grid, columns: Number(event.target.value) }, 'grid-columns')} onBlur={endTyping} />
+        <label className="flex flex-col gap-1.5">
+          <span className="font-sans text-caption font-semibold text-text-2">Rows by</span>
+          <SelectField label="Rows by" value={grid.rowsBy} options={GRID_MEASURES} onChange={(rowsBy) => replaceGrid('Change grid', { ...grid, rowsBy })} />
+        </label>
+        <FormField label="Rows" type="number" value={String(grid.rows)} onChange={(event) => replaceGrid('Change grid', { ...grid, rows: Number(event.target.value) }, 'grid-rows')} onBlur={endTyping} />
+        <FormField label="Margin" type="number" value={String(grid.margin)} onChange={(event) => replaceGrid('Change grid', { ...grid, margin: Number(event.target.value) }, 'grid-margin')} onBlur={endTyping} />
+        <FormField label="Offset X" type="number" value={String(grid.offsetX)} onChange={(event) => replaceGrid('Change grid', { ...grid, offsetX: Number(event.target.value) }, 'grid-offset-x')} onBlur={endTyping} />
+        <FormField label="Offset Y" type="number" value={String(grid.offsetY)} onChange={(event) => replaceGrid('Change grid', { ...grid, offsetY: Number(event.target.value) }, 'grid-offset-y')} onBlur={endTyping} />
+        <FormField label="Grid colour" value={grid.colour} onChange={(event) => replaceGrid('Change grid', { ...grid, colour: event.target.value }, 'grid-colour')} onBlur={endTyping} />
+        <FormField label="Grid opacity" type="number" value={String(grid.opacity)} onChange={(event) => replaceGrid('Change grid', { ...grid, opacity: Number(event.target.value) }, 'grid-opacity')} onBlur={endTyping} />
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <div role="radiogroup" aria-label="Background" className="flex rounded-xl bg-fill-2 p-[3px]">
@@ -362,19 +396,27 @@ function EditorForm({ api, initial, onClose }: { api: TemplatesApi; initial: Tem
           pan={pan}
           background={background}
           editing={editing}
+          grid={grid}
+          guides={guides}
           onSelect={select}
           onMoveStart={() => startGroup(selectedRef.current.length > 1 ? 'Move layers' : 'Move layer')}
-          onMove={(dx, dy) => {
+          onMove={(dx, dy, options) => {
             const origin = dragOrigin.current ?? historyRef.current.present.layers;
-            patchGroup(moveSelected(origin, selectedRef.current, dx, dy));
+            const moved = moveSelected(origin, selectedRef.current, dx, dy);
+            const snapped = snapMove(moved, selectedRef.current, historyRef.current.present.shape, historyRef.current.present.grid, zoom, options);
+            setGuides(snapped.guides);
+            patchGroup(snapped.layers);
           }}
           onMoveEnd={finishGroup}
           onResizeStart={() => startGroup('Resize layer')}
-          onResize={(handle: Handle, dx, dy) => {
+          onResize={(handle: Handle, dx, dy, options) => {
             const origin = dragOrigin.current ?? historyRef.current.present.layers;
             const index = selectedRef.current[0];
             if (index === undefined) return;
-            patchGroup(origin.map((item, itemIndex) => (itemIndex === index ? resizeLayer(item, handle, dx, dy) : item)));
+            const resized = origin.map((item, itemIndex) => (itemIndex === index ? resizeLayer(item, handle, dx, dy) : item));
+            const snapped = snapResize(resized, index, handle, historyRef.current.present.shape, historyRef.current.present.grid, zoom, options);
+            setGuides(snapped.guides);
+            patchGroup(snapped.layers);
           }}
           onResizeEnd={finishGroup}
           onRotateStart={() => startGroup('Rotate layer')}

@@ -22,6 +22,7 @@ class TemplateSave(CamelModel):
     name: str
     shape: Shape
     layers: list[dict] = []
+    grid: dict | None = None
 
 
 class TemplateSummary(CamelModel):

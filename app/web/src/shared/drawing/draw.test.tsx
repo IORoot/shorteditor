@@ -44,4 +44,16 @@ describe('drawing a template', () => {
     }, { width: 1080, height: 1080 }, { clip: false });
     expect(root.style.overflow).toBe('visible');
   });
+
+  it('never draws a grid, even when the template carries grid settings', () => {
+    const root = document.createElement('div');
+    drawTemplate(root, {
+      shape: '1:1',
+      layers: [{ kind: 'text', text: 'Hello', x: 10, y: 10, width: 100, height: 40, color: '#ffffff', fontSize: 24 }],
+      grid: { visible: true, columns: 4, colour: '#ff0000' },
+    } as never, { width: 1080, height: 1080 });
+    expect(root.querySelector('[data-testid="canvas-grid"]')).toBeNull();
+    expect(root.innerHTML).not.toContain('grid');
+    expect(root.querySelectorAll('line')).toHaveLength(0);
+  });
 });

@@ -55,3 +55,81 @@ def test_opening_a_missing_template_says_so(tmp_path):
     missing = client.get(f"{BASE}/9")
     assert missing.status_code == 404
     db.close()
+
+
+def test_a_template_keeps_its_grid_settings_and_a_new_one_starts_with_defaults(tmp_path):
+    client, db = api(tmp_path)
+    made = client.post(BASE, json={"name": "Title", "shape": "9:16"}).json()
+    assert made["grid"]["visible"] is False
+    assert made["grid"]["snap"] is False
+    assert made["grid"]["columnsBy"] == "count" and made["grid"]["columns"] == 12
+    saved = client.put(
+        f"{BASE}/{made['id']}",
+        json={
+            "name": "Title",
+            "shape": "9:16",
+            "layers": [],
+            "grid": {
+                "visible": True,
+                "snap": True,
+                "columnsBy": "size",
+                "columns": 80,
+                "rowsBy": "count",
+                "rows": 6,
+                "margin": 40,
+                "offsetX": 10,
+                "offsetY": 20,
+                "colour": "#ff0000",
+                "opacity": 0.5,
+            },
+        },
+    )
+    assert saved.status_code == 200
+    opened = client.get(f"{BASE}/{made['id']}").json()
+    assert opened["grid"] == {
+        "visible": True,
+        "snap": True,
+        "columnsBy": "size",
+        "columns": 80,
+        "rowsBy": "count",
+        "rows": 6,
+        "margin": 40,
+        "offsetX": 10,
+        "offsetY": 20,
+        "colour": "#ff0000",
+        "opacity": 0.5,
+    }
+    db.close()
+
+
+def test_drawing_an_overlay_does_not_send_the_grid_to_the_render_page(tmp_path, monkeypatch):
+    from collector_server.templates import service as templates_service
+
+    seen = {}
+
+    def fake_clip(page, out, **kwargs):
+        seen["prepare"] = kwargs["prepare"]
+        out.write_bytes(b"clip")
+
+    monkeypatch.setattr(templates_service, "make_overlay_clip", fake_clip)
+    client, db = api(tmp_path)
+    made = client.post(BASE, json={"name": "Title", "shape": "1:1"}).json()
+    client.put(
+        f"{BASE}/{made['id']}",
+        json={
+            "name": "Title",
+            "shape": "1:1",
+            "layers": [{"kind": "text", "text": "Hello", "x": 40, "y": 80, "width": 200, "height": 60, "color": "#ffffff", "fontSize": 48}],
+            "grid": {"visible": True, "snap": True, "columnsBy": "count", "columns": 4, "rowsBy": "count", "rows": 4, "margin": 0, "offsetX": 0, "offsetY": 0, "colour": "#ff0000", "opacity": 1},
+        },
+    )
+    from collector_server.templates.service import TemplateService
+    from collector_server.templates.store import TemplateStore
+
+    service = TemplateService(TemplateStore(db), ui_origin="http://127.0.0.1:9")
+    template = service.require(made["id"])
+    out = tmp_path / "overlay.mov"
+    service.draw_overlay(template, width=108, height=108, fps=10, seconds=0.2, out=str(out))
+    assert "grid" not in seen["prepare"]
+    assert "Hello" in seen["prepare"]
+    db.close()

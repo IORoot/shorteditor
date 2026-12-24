@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from collector_server.shared.errors import InvalidInputError, NotFoundError
-from collector_server.shared.templates import SHAPE_SIZE, SavedTemplate, TextLayer
+from collector_server.shared.templates import SHAPE_SIZE, GridSettings, SavedTemplate, TextLayer
 
 from .overlay import make_overlay_clip
 from .store import TemplateStore
@@ -46,7 +46,9 @@ class TemplateService:
         if shape not in _SHAPES:
             raise InvalidInputError("Choose a shape: 9:16, 4:5, 1:1 or 16:9")
         layers = [TextLayer.model_validate(item) for item in data.get("layers") or []]
-        return self._store.save(template_id, name, shape, layers)
+        current = self.require(template_id)
+        grid = GridSettings.model_validate(data["grid"]) if data.get("grid") is not None else current.grid
+        return self._store.save(template_id, name, shape, layers, grid)
 
     def draw_overlay(self, template: SavedTemplate, *, width: int, height: int, fps: float, seconds: float, out: str) -> None:
         payload = {

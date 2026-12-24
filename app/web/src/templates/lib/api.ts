@@ -1,5 +1,6 @@
 import { HttpClient } from '../../shared/lib/http';
 import type { Shape, TextLayer } from '../../shared/drawing/draw';
+import type { GridSettings } from '../grid';
 
 export interface FinishedVideo {
   id: number;
@@ -17,12 +18,14 @@ export interface TemplateSummary {
 
 export interface TemplateDetail extends TemplateSummary {
   layers: TextLayer[];
+  grid?: GridSettings;
 }
 
 export interface TemplateSave {
   name: string;
   shape: Shape;
   layers: TextLayer[];
+  grid: GridSettings;
 }
 
 export class TemplatesApi extends HttpClient {
