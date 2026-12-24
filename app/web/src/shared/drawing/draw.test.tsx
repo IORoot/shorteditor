@@ -25,4 +25,23 @@ describe('drawing a template', () => {
     expect(layer.style.color).toBe('rgb(255, 0, 255)');
     expect(layer.textContent).toBe('Hello');
   });
+
+  it('rotates a text layer around its centre', () => {
+    const root = document.createElement('div');
+    drawTemplate(root, {
+      shape: '1:1',
+      layers: [{ kind: 'text', text: 'Hello', x: 10, y: 10, width: 100, height: 40, color: '#ffffff', fontSize: 24, rotate: 30 }],
+    }, { width: 1080, height: 1080 });
+    const layer = root.querySelector('[data-layer]') as HTMLElement;
+    expect(layer.style.transform).toBe('rotate(30deg)');
+  });
+
+  it('lets layers sit outside the frame when clipping is off', () => {
+    const root = document.createElement('div');
+    drawTemplate(root, {
+      shape: '1:1',
+      layers: [{ kind: 'text', text: 'Hello', x: -20, y: -10, width: 100, height: 40, color: '#ffffff', fontSize: 24 }],
+    }, { width: 1080, height: 1080 }, { clip: false });
+    expect(root.style.overflow).toBe('visible');
+  });
 });
