@@ -25,7 +25,7 @@ from .postiz_client import PostizClient
 from .process_on_worker import INPUT_FOLDER, SCRATCH_ROOT, copy_clips_in, copy_video_back, finished_stages, is_process_on_worker, scratch_paths, split_still_needs_copies
 from .stage_api import DEFAULT_AI_MODEL, BlockedError, ExportStore, StageContext, StageError, StageStep
 from .stage_details import describe
-from .start_points import fingerprint, nas_copy_saved, output_problem, recorded_choices
+from .start_points import nas_copy_saved, output_problem, recorded_choices, saved_fingerprint
 from .stages import cut_versions
 from .ai_detect_log import ai_detect_entry
 from .ai_proxy import AiProxies
@@ -758,7 +758,7 @@ class PassRunner:
                 self._write_recipe(ctx.output_dir, {**cut_of(ctx.overrides), "madeAt": self._now()}, restore_id if restore else None, ctx.files)  # the cut's id, trims and source, for a later rollback
             stages[-1].update(status="done", finished_at=self._now(), details=details, output=data.model_dump(mode="json") if data is not None else None,
                               video=data.model_dump(mode="json") if isinstance(data, VideoData) else None,
-                              fingerprint=fingerprint(settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))
+                              **saved_fingerprint(step.key, settings.model_dump(mode="json", by_alias=True), recorded_choices(details)))
             self._passes.update(current.id, stages=stages)
             if step.key == "limit_length":
                 self._sync_part_cards(current, steps, ctx, stages, index, parts)  # a split makes the part cards; a run that does not split removes them

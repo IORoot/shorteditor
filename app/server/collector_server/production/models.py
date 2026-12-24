@@ -61,6 +61,7 @@ class StageRun(CamelModel):
     video: VideoData | None = None  # the video this stage left, kept so a later stage can run again without the earlier ones
     output: PiecesData | VideoData | None = None  # what this stage left, whatever it is: clip pieces, a video, or nothing
     fingerprint: str | None = None  # what the stage ran with (merged settings and cut-point choices), for telling when it has changed
+    fingerprint_names: list[str] | None = None  # the settings in the fingerprint; None on a row saved before these were kept
 
 
 class CopyTime(CamelModel):
