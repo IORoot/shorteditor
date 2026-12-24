@@ -1,4 +1,6 @@
 import subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 
 import pytest
 
@@ -38,15 +40,33 @@ def sound(path):
     return run("-i", path, "-map", "0:a", "-c", "copy", "-f", "md5", "-")
 
 
+class TrialPage(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        body = TRIAL_PAGE.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        return
+
+
 @pytest.mark.full
 def test_a_tilted_fading_layer_is_laid_over_a_video(tmp_path):
-    page, video, clip, out = tmp_path / "trial.html", tmp_path / "in.mov", tmp_path / "overlay.mov", tmp_path / "out.mov"
-    page.write_text(TRIAL_PAGE)
-    run("-f", "lavfi", "-i", f"color=0x008000:s={W}x{H}:r={FPS}:d=2,scale=out_color_matrix=bt709,format=yuv420p,setparams=colorspace=bt709",
-        "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libx264", "-crf", "5", "-c:a", "pcm_s16le", video)
+    video, clip, out = tmp_path / "in.mov", tmp_path / "overlay.mov", tmp_path / "out.mov"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TrialPage)
+    Thread(target=server.serve_forever, daemon=True).start()
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        run("-f", "lavfi", "-i", f"color=0x008000:s={W}x{H}:r={FPS}:d=2,scale=out_color_matrix=bt709,format=yuv420p,setparams=colorspace=bt709",
+            "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libx264", "-crf", "5", "-c:a", "pcm_s16le", video)
 
-    captured = make_overlay_clip(page.as_uri(), clip, width=W, height=H, fps=FPS, seconds=2)
-    FfmpegRunner(LocalWorker(), lambda _: None).run(lay_over_args(video, clip, out))
+        captured = make_overlay_clip(f"{origin}/trial.html", clip, width=W, height=H, fps=FPS, seconds=2, origin=origin)
+        FfmpegRunner(LocalWorker(), lambda _: None).run(lay_over_args(video, clip, out))
+    finally:
+        server.shutdown()
+        server.server_close()
 
     green, blue = (0, 128, 0), (0, 0, 255)
     inside, border, cut_by_tilt, outside = (180, 380), (180, 225), (65, 300), (20, 20)

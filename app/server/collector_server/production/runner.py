@@ -20,6 +20,7 @@ from .pieces import Piece, PiecesData, VideoData
 from .registry import StageRegistry
 from .repositories import BatchRepository, LogRepository, PassRepository
 from collector_server.shared.pipeline import PipelineSource
+from collector_server.shared.templates import TemplateLibrary
 
 from .postiz_client import PostizClient
 from .process_on_worker import INPUT_FOLDER, SCRATCH_ROOT, copy_clips_in, copy_video_back, finished_stages, is_process_on_worker, scratch_paths, split_still_needs_copies
@@ -220,7 +221,7 @@ class PassRunner:
                  now: Callable[[], str], ai_key: Callable[[], str | None] = lambda: None,
                  ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL, postiz: Callable[[], PostizClient | None] = lambda: None,
                  exports: ExportStore | None = None, final_root: str | None = None, cleanups: CleanupLedger | None = None,
-                 worker_scratch: str = SCRATCH_ROOT, proxies: ProxyCache | None = None) -> None:
+                 worker_scratch: str = SCRATCH_ROOT, proxies: ProxyCache | None = None, templates: TemplateLibrary | None = None) -> None:
         self._cleanups: CleanupLedger = cleanups if cleanups is not None else MemoryCleanups()  # part-written folders a disk that was away could not give up
         self._final_root = final_root  # the NAS folder a worker batch's final video is copied into; None leaves it on the worker
         self._worker_scratch = worker_scratch  # where a process_on_worker card keeps its copies on a worker with no work folder of its own
@@ -229,6 +230,7 @@ class PassRunner:
         self._ai_model = ai_model
         self._postiz, self._exports = postiz, exports
         self._proxies = proxies  # the kept AI proxies of the Detect action's proxy mode
+        self._templates = templates  # the overlay library the Template stage draws from
 
     def run(self, pass_id: int, worker: Worker) -> None:
         waiting = self._passes.get(pass_id)
@@ -296,7 +298,8 @@ class PassRunner:
                              exports=self._exports, postiz=self._postiz, card_id=claimed.id,
                              labels={"name": batch.name, "id": str(batch.id), "date": self._now()[:10], "part": str(claimed.part_number or 1), "parts": str(claimed.part_count or 1)},
                              overrides=claimed.overrides, source_path=os.path.relpath(claimed.folder or batch.input_folder, batch.input_folder).replace(os.sep, "/"), part_number=claimed.part_number, first_card_id=claimed.split_of,
-                             ai_proxies=None if self._proxies is None else AiProxies(self._proxies, batch.id, worker if worker_side else LocalWorker()))
+                             ai_proxies=None if self._proxies is None else AiProxies(self._proxies, batch.id, worker if worker_side else LocalWorker()),
+                             templates=self._templates)
             if process:  # the final video is copied back to the NAS, then the worker's copies are removed
                 copier = lambda found: self._copy_back(batch, claimed, found, worker, pipeline)  # noqa: E731
             else:

@@ -13,6 +13,7 @@ from .pieces import Kind, StageData
 
 if TYPE_CHECKING:
     from collector_server.shared.ffmpeg import FfmpegRunner
+    from collector_server.shared.templates import TemplateLibrary
     from collector_server.shared.worker import Worker
     from .postiz_client import PostizClient
     from .ai_proxy import AiProxies
@@ -66,6 +67,7 @@ class StageContext:
     first_card_id: int | None = None  # of a split video: the first card, which is part 1; its export record gives part 2 its time
     ai_proxies: AiProxies | None = None  # where the Detect action's proxies are kept and encoded, for its proxy send mode; None when there is no cache
     ai_calls: list[dict] = field(default_factory=list)  # one record per chunk the Detect action sends, for the AI detect log: model, mode, source times, answers, error
+    templates: TemplateLibrary | None = None  # the overlay library, for the Template stage only
 
 
 class ExportStore(Protocol):

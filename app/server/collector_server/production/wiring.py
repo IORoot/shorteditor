@@ -11,6 +11,7 @@ from fastapi import APIRouter
 
 from collector_server.shared.database import Database
 from collector_server.shared.pipeline import PipelineSource
+from collector_server.shared.templates import TemplateLibrary
 
 from .ai_preview import VideoFolderAllowance, preview_roots
 from .ai_test_run import AiTestRunner
@@ -104,7 +105,7 @@ def build_worker_for(store: WorkerStore, known_hosts: str | None, ssh_key: Calla
 def build_production(db: Database, default_output_root: str, library: StageLibrary, pipelines: PipelineSource, pictures: PictureCache, proxies: ProxyCache | None = None, ai_key: Callable[[], str | None] = lambda: None,
                      ai_model: Callable[[], str] = lambda: DEFAULT_AI_MODEL,
                      postiz: Callable[[], PostizClient | None] = lambda: None, data_dir: str | None = None, ssh_key: Callable[[str], str | None] = lambda worker_id: None,
-                     browse_root: Callable[[], str] = lambda: "") -> Production:
+                     browse_root: Callable[[], str] = lambda: "", templates: TemplateLibrary | None = None) -> Production:
     """Everything production needs, connected. The workers come from the Workers store, so edits apply without a restart."""
     ensure_schema(db)
     final_root = final_root_for(data_dir or os.path.dirname(os.path.abspath(default_output_root)))  # the NAS data folder
@@ -116,7 +117,7 @@ def build_production(db: Database, default_output_root: str, library: StageLibra
     checker = WorkerChecker(store, build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key, trust_new_host_keys=True), has_key=lambda worker_id: ssh_key(worker_id) is not None,
                             room_needed=lambda worker_id: smallest_reservation(passes, batches, worker_id))
     workers = StoredWorkers(store, build=build_worker_for(store, known_hosts=known_hosts, ssh_key=ssh_key), checker=checker)
-    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups, proxies=proxies), workers, _now, cleanups=cleanups)
+    queue = JobQueue(passes, batches, PassRunner(batches, passes, logs, library.registry, pipelines, _now, ai_key, ai_model, postiz, exports, final_root=final_root, cleanups=cleanups, proxies=proxies, templates=templates), workers, _now, cleanups=cleanups)
     service = ProductionService(batches, passes, logs, library, pipelines, _now, default_output_root, exports=exports, postiz=postiz, pictures=pictures, workers=workers, proxies=proxies, final_root=final_root)
     def prepare() -> None:
         ensure_schema(db)

@@ -8,6 +8,7 @@ const ICONS: Record<string, LucideIcon> = {
   limit_length: Timer,
   join_pieces: Merge,
   render_output: Film,
+  template: Layers,
   detect_action: Sparkles,
   ffmpeg: Terminal,
 };

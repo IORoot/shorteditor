@@ -7,6 +7,7 @@ import { fieldsOf, isShown, toText, type Field } from '../../lib/schemaForm';
 import { ColorField, FitRow, PresetRow } from './FitControls';
 import { PairsEditor } from './PairsEditor';
 import { PostizChannelsField, PostizFolderField, PostizPipelineField, type ChannelChoice } from './PostizPickers';
+import { TemplatePicker } from './TemplatePicker';
 import { iconOf } from '../../lib/stageMeta';
 import type { StageInfo, StageStep } from '../../lib/types';
 
@@ -197,6 +198,9 @@ function renderField(field: Field, step: StageStep, drafts: Record<string, strin
   }
   if (field.kind === 'widget' && field.widget === 'postiz_channels') {
     return <PostizChannelsField key={field.name} label={field.label} help={field.help} value={(value ?? field.defaultValue ?? []) as ChannelChoice[]} pipelineId={(step.settings[CHANNELS_PIPELINE[field.name] ?? 'pipelineId'] as string | null | undefined) ?? null} onChange={(next) => onValue(field, next)} />;
+  }
+  if (field.kind === 'widget' && field.widget === 'template') {
+    return <TemplatePicker key={field.name} label={field.label} help={field.help} value={(value as number | null | undefined) ?? null} onChange={(next) => onValue(field, next)} />;
   }
   if (field.kind === 'widget' && field.widget === 'color') {
     return <ColorField key={field.name} field={field} value={String(value ?? field.defaultValue ?? '#000000')} draft={drafts[field.name]} error={problems[field.name]} onText={(text) => onText(field, text)} />;

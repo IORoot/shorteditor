@@ -43,6 +43,13 @@ def validate_pipeline(registry: StageRegistry, steps: list[StageStep]) -> list[s
             errors.append(f"{stage.title} must be last")  # only other last stages may follow it, and only exports follow an export
         if getattr(stage, "export", False) and any(earlier.key == step.key for earlier in active[:index]):
             errors.append(f"{stage.title} can only be used once")
+        if step.key == "template" and any(earlier.key == "template" for earlier in active[:index]):
+            errors.append("Template can only be used once")
+        if step.key == "template":
+            before = [earlier.key for earlier in active[:index]]
+            after = [later.key for later in active[index + 1:]]
+            if "join_pieces" not in before or "render_output" not in after:
+                errors.append("Template must come after Join in order and before Render")
         if kind not in stage.transitions:
             needs = " or ".join(stage.transitions)
             before = "nothing comes before it" if kind == "none" else f"the step before it makes {_MAKES[kind]}"

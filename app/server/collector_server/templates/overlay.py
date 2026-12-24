@@ -9,36 +9,54 @@ from collections import deque
 from fractions import Fraction
 from itertools import groupby
 from pathlib import Path
+from urllib.parse import urlparse
 
 from playwright.async_api import CDPSession, async_playwright
 
 from collector_server.shared.ffmpeg import FfmpegError, _binary
+from collector_server.shared.templates import lay_over_args as _lay_over_args
 
 
-def make_overlay_clip(url: str, out: Path, *, width: int, height: int, fps: int | Fraction, seconds: float, pages: int = 4) -> int:
+class OwnAddressError(Exception):
+    """The hidden browser was asked to load an address that is not this app's."""
+
+
+def own_origin(url: str, origin: str | None = None) -> str:
+    """The app origin this page must stay on. Refuses anything that is not that origin."""
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise OwnAddressError("The hidden browser can load only this app's own addresses")
+    found = f"{parsed.scheme}://{parsed.netloc}"
+    allowed = (origin or found).rstrip("/")
+    if found != allowed:
+        raise OwnAddressError("The hidden browser can load only this app's own addresses")
+    return allowed
+
+
+def make_overlay_clip(url: str, out: Path, *, width: int, height: int, fps: int | Fraction, seconds: float, pages: int = 4, origin: str | None = None, prepare: str | None = None) -> int:
     """Write the page at `url` to `out`, a QuickTime Animation MOV with transparency. Returns how many pictures were captured.
 
     The page defines `showTime(t)`. It draws the moment `t` seconds and returns a string that is the same
     for two moments only if they look the same, so a stretch where nothing changes is captured once.
+    The hidden browser may load only this app's own addresses.
     """
-    return asyncio.run(_make_overlay_clip(url, out, width, height, fps, seconds, pages))
+    allowed = own_origin(url, origin)
+    return asyncio.run(_make_overlay_clip(url, out, width, height, fps, seconds, pages, allowed, prepare))
 
 
 def lay_over_args(video: Path, clip: Path, out: Path) -> list[str]:
     """FFmpeg options that lay the clip over the video from its start, near lossless, with the sound copied."""
-    # shortcut: the overlay's colours are converted for HD (BT.709) 8-bit video; read the video's own colour space when HDR or SD video needs it.
-    graph = "[1:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[layer];[0:v][layer]overlay=eof_action=pass[picture]"
-    return ["-i", str(video), "-i", str(clip), "-filter_complex", graph, "-map", "[picture]", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-c:a", "copy", str(out)]
+    return _lay_over_args(str(video), str(clip), str(out))
 
 
-async def _make_overlay_clip(url: str, out: Path, width: int, height: int, fps: int | Fraction, seconds: float, pages: int) -> int:
+async def _make_overlay_clip(url: str, out: Path, width: int, height: int, fps: int | Fraction, seconds: float, pages: int, origin: str, prepare: str | None) -> int:
     async with async_playwright() as playwright:
         # Docker has Debian's Chromium. Elsewhere None picks the one Playwright downloaded.
         browser = await playwright.chromium.launch(executable_path=shutil.which("chromium-headless-shell"))
         try:
             context = await browser.new_context(viewport={"width": width, "height": height})
-            sessions = [await _open(context, url) for _ in range(pages)]
+            await context.route("**/*", lambda route: _allow(route, origin))
+            sessions = [await _open(context, url, prepare) for _ in range(pages)]
             times = [float(n / fps) for n in range(round(seconds * fps))]
             looks = await _evaluate(sessions[0], f"{json.dumps(times)}.map(t => showTime(t))")
             stretches = [list(stretch) for _, stretch in groupby(range(len(times)), key=looks.__getitem__)]
@@ -48,11 +66,21 @@ async def _make_overlay_clip(url: str, out: Path, width: int, height: int, fps: 
             await browser.close()
 
 
-async def _open(context, url: str) -> CDPSession:
+async def _allow(route, origin: str) -> None:  # noqa: ANN001
+    url = route.request.url
+    if url.startswith(origin) or url in {"about:blank"}:
+        await route.continue_()
+        return
+    await route.abort()
+
+
+async def _open(context, url: str, prepare: str | None) -> CDPSession:
     page = await context.new_page()
     await page.goto(url)
     session = await context.new_cdp_session(page)
     await session.send("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
+    if prepare:
+        await _evaluate(session, prepare)
     await _evaluate(session, "document.fonts.ready.then(() => null)")
     return session
 
