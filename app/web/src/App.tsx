@@ -6,6 +6,8 @@ import { productionApi } from './production/lib/api';
 import { PipelinePage } from './pipeline/PipelinePage';
 import { pipelineApi } from './pipeline/lib/api';
 import { SettingsPage } from './settings/SettingsPage';
+import { TemplatesPage } from './templates/TemplatesPage';
+import { templatesApi } from './templates/lib/api';
 import { ReviewRoute } from './production/features/review/ReviewRoute';
 import { batchHash, batchIdFromHash, cardIdFromHash, goTo, useHash } from './shared/lib/route';
 import { settingsApi } from './settings/lib/api';
@@ -14,9 +16,10 @@ const TABS = [
   { id: 'collection', label: 'Collection', enabled: true },
   { id: 'pipeline', label: 'Pipeline', enabled: true },
   { id: 'production', label: 'Production', enabled: true },
+  { id: 'templates', label: 'Templates', enabled: true },
 ];
 
-type Section = 'collection' | 'pipeline' | 'production' | 'settings';
+type Section = 'collection' | 'pipeline' | 'production' | 'templates' | 'settings';
 
 export default function App() {
   const [section, setSection] = useState<Section>('collection');
@@ -48,6 +51,7 @@ export default function App() {
         <CollectionPage active={section === 'collection'} />
       </div>
       {section === 'pipeline' ? <PipelinePage api={pipelineApi} openId={openPipelineId} /> : null}
+      {section === 'templates' ? <TemplatesPage api={templatesApi} /> : null}
       {section === 'settings' ? <SettingsPage api={settingsApi} /> : null}
       {section === 'production' && cardId !== null ? (
         <ReviewRoute api={productionApi} cardId={cardId} onBack={(batch) => goTo(batch === null ? '' : batchHash(batch))} onOpenPipeline={(id) => { goTo(''); show('pipeline', id); }} />

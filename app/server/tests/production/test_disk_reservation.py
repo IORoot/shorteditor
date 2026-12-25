@@ -56,12 +56,15 @@ def env(db, tmp_path, fake_ssh):  # noqa: F811
         workers = FixedWorkers({worker_id: ssh_worker(worker_id) for worker_id in worker_ids})
         return JobQueue(passes, batches, runner, workers, lambda: NOW, scratch_root=scratch_root)
 
-    def add(run_on="ssh-1", input_bytes=0, mode="process_on_worker"):
+    def add(run_on="ssh-1", input_bytes=0, mode="process_on_worker", template=False):
         folder = tmp_path / f"in{next(numbers)}"
         folder.mkdir()
         if input_bytes:
             (folder / "clip.mp4").write_bytes(b"x" * input_bytes)
-        batch = batches.create("B", str(folder), None, [StageStep(key="scan_folder")], run_on, str(tmp_path / "out"), NOW, mode=mode)
+        steps = [StageStep(key="scan_folder")]
+        if template:
+            steps.append(StageStep(key="template", settings={"templateId": 1}))
+        batch = batches.create("B", str(folder), None, steps, run_on, str(tmp_path / "out"), NOW, mode=mode)
         return passes.create(batch.id, NOW).id
 
     return build, add, runner, passes, fake_ssh
@@ -87,6 +90,20 @@ def test_a_card_starts_when_free_space_covers_its_reservation_and_the_message_cl
     assert queue.tick() == [card]
     wait_started(runner, 1)
     assert passes.get(card).waiting_reason is None
+    runner.release(card)
+    queue.wait_idle()
+
+
+def test_a_card_with_a_template_reserves_room_for_the_overlay_clip(env):
+    build, add, runner, passes, ssh = env
+    ssh.free_space(1500)
+    queue = build("ssh-1")
+    card = add(input_bytes=1000, template=True)  # input + 50% is 1500, plus the overlay clip
+    assert queue.tick() == []
+    assert WAITING in (passes.get(card).waiting_reason or "").lower()
+    ssh.free_space(2500)  # 1500 plus the input again, for the overlay clip
+    assert queue.tick() == [card]
+    wait_started(runner, 1)
     runner.release(card)
     queue.wait_idle()
 

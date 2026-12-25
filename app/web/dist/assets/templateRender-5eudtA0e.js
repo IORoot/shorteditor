@@ -1,0 +1,1 @@
+import{n as e}from"./draw-Di_Tt2br.js";var t=null;window.setTemplate=e=>{t=e},window.showTime=()=>{let n=document.getElementById(`stage`);return!n||!t?``:e(n,t,{width:t.width,height:t.height})};

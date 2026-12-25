@@ -341,6 +341,20 @@ describe('App', () => {
   });
 });
 
+describe('Templates tab', () => {
+  it('opens the Templates list from the tab', async () => {
+    mockBackend({
+      '/api/collectors': () => jsonResponse([collector]),
+      '/api/collectors/1/runs': () => jsonResponse([]),
+      '/api/templates': () => jsonResponse([]),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
+    expect(await screen.findByRole('heading', { name: 'Templates' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Templates' })).toHaveAttribute('aria-current', 'page');
+  });
+});
+
 describe('Pipeline tab', () => {
   it('opens the Pipelines list from the tab', async () => {
     mockBackend({

@@ -2,6 +2,7 @@
 /// <reference types="node" />
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -13,6 +14,14 @@ export default defineConfig({
   cacheDir: path.join(localCache, 'vite'),
   plugins: [react(), tailwindcss()],
   server: { proxy: { '/api': 'http://localhost:8000' } },
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        templateRender: fileURLToPath(new URL('./template-render.html', import.meta.url)),
+      },
+    },
+  },
   test: {
     globals: false,
     // Essential tests run by default. Tests tagged `full` run only with `npm run test:full`.

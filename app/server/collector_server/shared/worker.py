@@ -38,6 +38,12 @@ def stop_when(check: Callable[[], bool]) -> Iterator[None]:
         _should_stop.reset(token)
 
 
+def stop_requested() -> bool:
+    """Whether the card on this thread has been paused, stopped or deleted."""
+    check = _should_stop.get()
+    return bool(check and check())
+
+
 @contextmanager
 def _stoppable(process: subprocess.Popen) -> Iterator[None]:
     check = _should_stop.get()

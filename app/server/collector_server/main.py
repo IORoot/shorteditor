@@ -41,6 +41,10 @@ from .production.postiz_client import PostizClient
 from .production.stage_api import DEFAULT_AI_MODEL
 from .settings.postiz_settings import POSTIZ_KEY, active_url, build_postiz_router
 from .production.wiring import build_library, build_production, build_usage, build_worker_for
+from .templates.api import build_router as build_templates_router
+from .templates.schema import ensure_schema as ensure_templates_schema
+from .templates.service import TemplateService
+from .templates.store import TemplateStore
 from .production.picture_cache import PictureCache
 from .production.proxy_cache import ProxyCache
 from .production.worker_check import WorkerChecker
@@ -56,6 +60,7 @@ SEED_DEMO_ENV = "SHORT_EDITOR_SEED_DEMO"  # on unless set to an off value; the c
 CACHE_ENV = "SHORT_EDITOR_CACHE"
 BACKUPS_ENV = "SHORT_EDITOR_BACKUPS"
 UI_ENV = "SHORT_EDITOR_UI"  # the built web app's folder; set in the image, unset in development where Vite serves the UI
+UI_ORIGIN_ENV = "SHORT_EDITOR_UI_ORIGIN"  # where the hidden browser loads the template render page
 _OFF_VALUES = {"0", "false", "no", "off"}
 
 
@@ -122,7 +127,10 @@ def create_default_app() -> FastAPI:
         return PostizClient(url, key) if url and key else None  # read when a card starts, so a saved change applies to the next card
 
     pictures = PictureCache(cache_dir)
-    production = build_production(db, output_root, library, pipeline.service, pictures, proxies=ProxyCache(os.path.join(cache_dir, "proxies")), ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir, ssh_key=ssh_keys.active_text, browse_root=FolderBrowser().root)
+    ensure_templates_schema(db)
+    ui_origin = os.environ.get(UI_ORIGIN_ENV) or ("http://127.0.0.1:8000" if os.environ.get(UI_ENV) else "http://127.0.0.1:5173")
+    templates = TemplateService(TemplateStore(db), ui_origin=ui_origin)
+    production = build_production(db, output_root, library, pipeline.service, pictures, proxies=ProxyCache(os.path.join(cache_dir, "proxies")), ai_key=lambda: app_settings.get(OPENROUTER_KEY), ai_model=lambda: app_settings.get(OPENROUTER_MODEL) or DEFAULT_AI_MODEL, postiz=postiz_client, data_dir=data_dir, ssh_key=ssh_keys.active_text, browse_root=FolderBrowser().root, templates=templates)
 
     migrate_ssh_collectors(db, worker_store)  # the workers table exists now that production is built
 
@@ -130,6 +138,7 @@ def create_default_app() -> FastAPI:
         """What start-up sets up, run again after an import replaces the database."""
         db.prepare()
         production.prepare()
+        ensure_templates_schema(db)
         migrate_ssh_collectors(db, worker_store)
         scheduler.forget_watches()
 
@@ -160,6 +169,7 @@ def create_default_app() -> FastAPI:
     app.include_router(build_router(service, FolderBrowser(), run_service, WorkerFolderBrowser(lambda worker_id: build_worker(worker_store.get(worker_id)))))
     app.include_router(pipeline.router)
     app.include_router(production.router)
+    app.include_router(build_templates_router(templates))
     app.include_router(build_settings_router(app_settings))
     app.include_router(build_version_router())
     app.include_router(build_postiz_router(app_settings, posted_count=production.posted_count, forget_posted=production.forget_posted))

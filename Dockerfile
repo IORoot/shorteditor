@@ -8,7 +8,8 @@ RUN npm ci
 COPY app/web/ ./
 RUN npm run build
 
-# Stage 2: the API server, FFmpeg, an OpenSSH client and timezone data, plus the built UI.
+# Stage 2: the API server, FFmpeg, Chromium, an OpenSSH client and timezone data, plus the built UI.
+# The headless shell, not the full chromium package: that one crashes when the user has no writable home folder.
 FROM python:3.14-slim AS runtime
 
 ARG SHORT_EDITOR_IMAGE_SHA=dev
@@ -26,7 +27,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SHORT_EDITOR_BUILD_NUMBER=${SHORT_EDITOR_BUILD_NUMBER}
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg openssh-client tzdata \
+    && apt-get install -y --no-install-recommends ffmpeg chromium-headless-shell openssh-client tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Fixed uid/gid so the NAS data folder can be owned by the same numbers.

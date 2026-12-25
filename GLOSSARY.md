@@ -54,7 +54,7 @@
 
 **Scratch folder (on the worker)**: the folder under a worker's work folder where a process-on-worker card keeps its copied clips and its work while it runs. One per batch, with one folder per card inside it. Removed when the card ends.
 
-**Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
+**Reserved space**: the disk space a running process-on-worker card holds on its worker, its input plus 50%. A card that draws a template also reserves its input again, for the overlay clip. A card starts only when the worker's free space, less what running cards reserve, covers its own reservation.
 
 **Concurrency limit**: how many process-on-worker cards run on one worker at once. Set per worker in Settings, from 1 to 10, default 2. A normal card still needs its worker to itself.
 
@@ -79,3 +79,13 @@
 **Session log**: the list of test runs in the AI test modal, kept only while the modal is open. Not the same as the AI detect log.
 
 **Comparison row**: a timeline row in the AI test modal that draws a selected test run's clips over the others, so the runs can be compared on one axis.
+
+**Template**: a saved overlay design with one shape, a length and a stack of layers.
+
+**Layer**: one item in a template, with its own look, position, timing and animations.
+
+**Placement**: one use of a template on a video: which template, when it starts, and which parts get it.
+
+**Asset**: an uploaded image, SVG, video or font, shared by all templates.
+
+**Overlay clip**: the transparent video made from the placements, which FFmpeg lays over the card's video.

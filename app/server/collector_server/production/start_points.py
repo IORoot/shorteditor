@@ -7,7 +7,7 @@ import hashlib
 import itertools
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Collection
 from typing import NamedTuple
 
 from collector_server.shared.worker_files import LOCAL_FILES, Files
@@ -20,7 +20,22 @@ from .stages import cut_versions
 from .validation import build_settings
 
 # settings for one run only: left out of the fingerprint, so a send again or a picked version does not count as a change
-ONE_RUN = ("resend", "use_stored_once", "picks", "caption_override", "choice")
+ONE_RUN = {"detect_action": ("resend", "useStoredOnce"), "review_by_hand": ("picks",), "postiz_export": ("choice", "captionOverride")}
+
+# Rows saved before each row kept its setting names: the settings such a row always has, and those added while rows like it were being
+# saved, which it may lack. Frozen: a setting added from now on is in no old row, so it does not belong here.
+_OLD_ROWS = {
+    "scan_folder": ("includeSubfolders extensions maxFiles minLength nameContains nameMode skipHiddenAndDuplicates", "source"),
+    "order_clips": ("orderBy direction seed fallback", "limit"),
+    "detect_action": ("prompt variables retryPrompt outputLimitRetryPrompt invalidTimestampPrompt framesPerSecond paddingBefore paddingAfter mergeGap minAction cutPoints",
+                      "noSectionsRetryPrompt sendMode proxyHeight proxyCrf proxyFps chunkSeconds chunkOverlap"),
+    "limit_length": ("maxSeconds trimFrom", "minRemainderSeconds"),
+    "apply_trims": ("trims", ""),
+    "join_pieces": ("width height fps fit loudness", "barColor"),
+    "render_output": ("preset quality fps audioKbps maxSizeMb fileName", ""),
+    "ffmpeg": ("runOn options", ""),
+    "postiz_export": ("mode folderId pipelineId channels caption sourcePattern approval postType", "partGapMinutes overflowCaption overflowApproval"),
+}
 
 
 class StartPoints(NamedTuple):
@@ -30,29 +45,56 @@ class StartPoints(NamedTuple):
 
 
 def fingerprint(settings: dict, choices: dict) -> str:
-    """What a stage ran with: its settings without the one-run fields, and the cut-point version each clip used."""
-    payload = {"settings": {name: value for name, value in settings.items() if name not in ONE_RUN}, "choices": choices}
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+    """What a stage ran with: its settings, and the cut-point version each clip used."""
+    return hashlib.sha256(json.dumps({"settings": settings, "choices": choices}, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def known_fingerprints(settings: dict, defaults: dict, choices: dict) -> Iterator[str]:
-    """Every fingerprint this run could have been saved with. A setting added after a run, left at its default, was not in that run's
-    fingerprint, so each subset of the default-valued settings is left out in turn. A run that changed a setting still does not match."""
-    at_default = [name for name in settings if name in defaults and defaults[name] == settings[name]]
-    for count in range(len(at_default) + 1):  # nothing left out first: the usual match
-        for left_out in itertools.combinations(at_default, count):
-            yield fingerprint({name: value for name, value in settings.items() if name not in left_out}, choices)
+def _lasting(key: str, settings: dict) -> dict:
+    """A stage's settings without the ones for one run only."""
+    return {name: value for name, value in settings.items() if name not in ONE_RUN.get(key, ())}
 
 
-def ran_with(saved: str, settings: dict, defaults: dict, choices: dict) -> bool:
-    """Was a run saved with this fingerprint one with these settings and choices? The answer is remembered: the board asks for every
-    card every couple of seconds, and there are two combinations to try for each setting left at its default."""
-    return _ran_with(saved, *(json.dumps(part, default=str) for part in (settings, defaults, choices)))
+def saved_fingerprint(key: str, settings: dict, choices: dict) -> dict:
+    """What a finished stage's row keeps to tell later whether the stage has changed."""
+    lasting = _lasting(key, settings)
+    return {"fingerprint": fingerprint(lasting, choices), "fingerprint_names": sorted(lasting)}
 
 
-@functools.lru_cache(maxsize=8192)
-def _ran_with(saved: str, settings: str, defaults: str, choices: str) -> bool:
-    return saved in known_fingerprints(json.loads(settings), json.loads(defaults), json.loads(choices))
+def _matches(saved: str, names: Collection[str], settings: dict, defaults: dict, choices: dict) -> bool:
+    """Was this fingerprint made from these settings, by a version that had only the named ones? The others must be at their defaults."""
+    if any(name not in defaults or defaults[name] != value for name, value in settings.items() if name not in names):
+        return False
+    return fingerprint({name: value for name, value in settings.items() if name in names}, choices) == saved
+
+
+def ran_with(row: StageRun, settings: dict, defaults: dict, choices: dict) -> bool:
+    """Did this row's run use these settings and choices?"""
+    if row.fingerprint is None:
+        return False  # a row from before fingerprints were kept has nothing to match
+    if row.fingerprint_names is not None:
+        return _matches(row.fingerprint, row.fingerprint_names, _lasting(row.key, settings), defaults, choices)
+    if row.key == "limit_length" and (row.details or {}).get("choice", settings["choice"]) != settings["choice"]:
+        return False  # an old fingerprint left the choice out, but the row's details have it
+    return _old_row_ran_with(row.key, row.fingerprint, *(json.dumps(part, default=str) for part in (settings, defaults, choices)))
+
+
+@functools.lru_cache(maxsize=8192)  # the board asks for every card every couple of seconds
+def _old_row_ran_with(key: str, saved: str, settings_json: str, defaults_json: str, choices_json: str) -> bool:
+    """`ran_with` for a row without its setting names: tries each set of names, and each one-run value, it could have been saved with."""
+    settings, defaults, choices = json.loads(settings_json), json.loads(defaults_json), json.loads(choices_json)
+    lasting = _lasting(key, settings)
+    if key == "limit_length":
+        del lasting["choice"]
+    always, added = (names.split() for names in _OLD_ROWS.get(key, (" ".join(lasting), "")))
+    # old fingerprints kept these two one-run settings by mistake
+    once = {"detect_action": [{"useStoredOnce": False}, {"useStoredOnce": True}],
+            "postiz_export": [{"captionOverride": None}, {"captionOverride": settings.get("captionOverride")}]}.get(key, [{}])
+    return any(
+        _matches(saved, {*always, *some, *extra}, {**lasting, **extra}, defaults, choices)
+        for count in range(len(added), -1, -1)  # nothing missing first: the usual match
+        for some in itertools.combinations(added, count)
+        for extra in once
+    )
 
 
 def defaults_of(stage) -> dict:  # noqa: ANN001
@@ -146,8 +188,7 @@ def start_points(status: str, card_id: int, overrides: dict, stages: list[StageR
         if values is None:
             continue
         choices = current_choices(cut_root, card_id, recorded_choices(row.details))
-        # a row from before fingerprints were kept has nothing to match; a run from before a setting existed matches without it
-        changed[index] = row.fingerprint is None or not ran_with(row.fingerprint, values, defaults_of(library.registry.get(step.key)), choices)
+        changed[index] = not ran_with(row, values, defaults_of(library.registry.get(step.key)), choices)
     reasons = [_refusal(status, index, stages, active, titles, changed, disk) for index in range(len(active))]
     return StartPoints([reason is None for reason in reasons], reasons, changed)
 

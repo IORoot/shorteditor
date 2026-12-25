@@ -23,6 +23,8 @@ from collector_server.production.service import ProductionService, StateError
 from collector_server.production.stage_api import StageError, StageStep
 from collector_server.production.stages import cut_versions
 from collector_server.production.stages.apply_trims import ApplyTrims
+from collector_server.production.stages.detect_action import DetectSettings
+from collector_server.production.stages.limit_length import LimitLength
 from collector_server.production.stages.postiz_export import STAGE as POSTIZ
 from collector_server.shared.worker import LocalWorker
 from collector_server.shared.camel_model import CamelModel
@@ -342,6 +344,27 @@ def test_one_run_fields_are_left_out_of_the_fingerprint(chain):
     cards = chain.service.cards()[0]
     assert cards.changed == [False, False, False, False]
     assert cards.start_reasons[3] is None
+
+
+def test_a_run_that_used_a_stored_version_once_does_not_read_as_changed(db, tmp_path):
+    detect = Detect()
+    detect.settings_model = DetectSettings
+    chain = _environment(db, tmp_path, [Make(), detect, Join(), Post()], ["make", "detect_action", "join", "post"])
+    chain.passes.update(chain.card.id, overrides={"detect_action": {"use_stored_once": True}})
+    chain.run()
+    cards = chain.service.cards()[0]
+    assert cards.changed == [False, False, False, False]
+    assert cards.start_reasons[2] is None
+
+
+def test_changing_limit_lengths_choice_marks_it_changed(db, tmp_path):
+    chain = _environment(db, tmp_path, [Make(), Detect(), LimitLength(), Join(), Post()], ["make", "detect_action", "limit_length", "join", "post"])
+    chain.run()
+    assert chain.service.cards()[0].changed == [False] * 5
+    chain.service.save_stage_settings(chain.card.id, "limit_length", {"choice": "split"})
+    cards = chain.service.cards()[0]
+    assert cards.changed == [False, False, True, False, False]
+    assert "Limit length changed since the last run" in cards.start_reasons[3]
 
 
 def test_a_partial_run_uses_the_card_settings_merged_into_its_own_copy_of_the_stages(chain):
